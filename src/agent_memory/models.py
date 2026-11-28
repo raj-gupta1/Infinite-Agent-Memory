@@ -1,0 +1,102 @@
+"""Data types shared by the store, the Dreaming agent and the answer agent."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Role = Literal["user", "assistant", "system", "tool"]
+NoteKind = Literal["fact", "preference", "event", "plan", "rule"]
+NoteStatus = Literal["active", "superseded", "retracted"]
+Confidence = Literal["verified", "unconfirmed"]
+
+
+class Session(BaseModel):
+    id: str
+    user_id: str
+    started_at: str | None = None  # ISO 8601; benchmark adapters normalise their formats
+    metadata: dict = Field(default_factory=dict)
+
+
+class Turn(BaseModel):
+    """One message in a session. Transcripts are append-only ground truth."""
+
+    id: str
+    session_id: str
+    user_id: str
+    idx: int
+    role: Role
+    content: str
+    ts: str | None = None
+
+
+class Note(BaseModel):
+    """An atomic fact, preference, event or rule distilled from transcripts.
+
+    Every note carries the transcript turns it came from (`source_turn_ids`),
+    which is what makes claims built on it traceable.
+    """
+
+    id: str
+    user_id: str
+    entity: str
+    kind: NoteKind
+    text: str
+    source_turn_ids: list[str]
+    event_date: str | None = None  # when the thing happened, if stated or derivable
+    observed_at: str | None = None  # when it was said (the source session's date)
+    valid_from: str | None = None
+    valid_to: str | None = None
+    superseded_by: str | None = None
+    status: NoteStatus = "active"
+    confidence: Confidence = "unconfirmed"
+    version: int = 1
+    access_count: int = 0
+    last_accessed: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class Page(BaseModel):
+    """A wiki page: what memory knows about one entity, built by dreaming."""
+
+    id: str
+    user_id: str
+    entity: str
+    title: str
+    body: str
+    source_note_ids: list[str] = Field(default_factory=list)
+    version: int = 1
+    updated_at: str | None = None
+
+
+class CoreMemory(BaseModel):
+    """Injected context: the small block loaded into every session."""
+
+    user_id: str
+    version: int
+    body: str
+    source_note_ids: list[str] = Field(default_factory=list)
+    run_id: str | None = None
+    updated_at: str | None = None
+
+
+class Claim(BaseModel):
+    """One factual statement in an answer, with the turns that support it."""
+
+    text: str
+    turn_ids: list[str] = Field(default_factory=list)
+
+
+class Answer(BaseModel):
+    id: str | None = None
+    user_id: str
+    question: str
+    answer: str
+    claims: list[Claim] = Field(default_factory=list)
+    abstained: bool = False
+    rejected_claims: list[Claim] = Field(default_factory=list)
+    evidence_turn_ids: list[str] = Field(default_factory=list)
+    asked_at: str | None = None
+    usage: dict = Field(default_factory=dict)
