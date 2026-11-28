@@ -266,7 +266,7 @@ HTTP API (FastAPI, `docs/API.md`). Pipeline tracing with live streaming (server-
 that shows every step as it runs. The evaluation pipeline on LongMemEval: no-memory, full-context and
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
-(`EVAL.md`). Tests: 127, all offline.
+(`EVAL.md`). Tests: 129, all offline.
 
 **Next:**
 1. **Run the evaluation with the real model** (needs `OPENAI_API_KEY`; `eval plan` estimates about 20M input

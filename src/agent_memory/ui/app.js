@@ -13,7 +13,8 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const DEMO_ONLY_VIEWS = new Set(['demo', 'eval']);
+const PROFILE_VIEW = { demo: SAMPLE_USER, how: REAL_USER };  // the guided demo is the demo's explainer; How it works is yours
+const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* private mode */ } },
@@ -64,6 +65,9 @@ const ICONS = {
   calendar: ['M3 5h18v16H3Z', 'M16 3v4', 'M8 3v4', 'M3 10h18'],
   chevron: ['M6 15l6-6 6 6'],
   plus: ['M12 5v14', 'M5 12h14'],
+  sidebar: ['M3 4h18v16H3Z', 'M9 4v16'],
+  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 16v-4', 'M12 8h.01'],
+  arrowDown: ['M12 5v14', 'M19 12l-7 7-7-7'],
   expand: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
   compress: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
   up: ['M12 19V5', 'M5 12l7-7 7 7'],
@@ -458,6 +462,18 @@ const pre = (text) => h('pre', { class: 'block' }, text ?? '');
 const kv = (pairs) => h('div', { class: 'kv' }, pairs.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', null, v)]));
 const BLOCK_COLORS = { instructions: 'var(--accent)', injected: 'var(--memory)', session: 'var(--good)', message: 'var(--warn)' };
 
+/** The prompt the model was sent, block by block, in the order prompt caching sees it. */
+function promptView(p, coreVersion) {
+  const block = (n, title, note, body, open = false) => h('details', { class: 'prompt-block', open },
+    h('summary', null, h('b', null, `${n}. ${title}`), ' ', h('span', { class: 'muted small' }, note)), body);
+  return h('div', { class: 'prompt-view' },
+    block(1, 'Instructions', 'the same for every user and every message: always a cache hit', pre(p.instructions)),
+    block(2, 'Injected context', p.injected ? `version ${coreVersion ?? '—'}: changes only when dreaming recompiles it` : 'none yet: the deep pass compiles it', p.injected ? pre(p.injected) : h('p', { class: 'muted small' }, '(empty)'), true),
+    block(3, 'This session so far', p.session.length ? `${plural(p.session.length, 'message')}; long sessions are compacted into a cited summary` : 'first message of the session',
+      p.session.length ? h('div', null, p.session.map((m) => h('div', { class: `pm-msg ${m.role}` }, h('span', { class: 'tag' }, m.role), ' ', m.content))) : h('p', { class: 'muted small' }, '(empty)')),
+    block(4, 'This message', 'the date, the evidence retrieval found, and the question: new every time', pre(p.message), true));
+}
+
 function stepDetail(e) {
   const d = e.data || {};
   switch (e.step) {
@@ -483,7 +499,7 @@ function stepDetail(e) {
         h('div', { class: 'legend' }, d.blocks.map((b) => h('span', { style: { '--c': BLOCK_COLORS[b.name] } }, `${b.name} ${b.tokens}t`))),
         table(['block', 'tokens', 'cache lifetime'], d.blocks.map((b) => [b.name, b.tokens, b.cache])),
         kv([['tools offered', d.tools.join(', ') || 'none'], ['skills offered', d.skills_offered.map((k) => k.name + (k.global ? '' : ' (learned)')).join(', ') || 'none'], ['citable turns', d.citable_turns]]),
-        injected?.text ? [h('div', { class: 'label' }, `Injected context (version ${injected.core_version ?? '—'}):`), pre(injected.text)] : h('div', { class: 'muted' }, 'No injected context yet (the deep pass compiles it).')];
+        d.prompt ? promptView(d.prompt, injected?.core_version) : injected?.text ? [h('div', { class: 'label' }, `Injected context (version ${injected.core_version ?? '—'}):`), pre(injected.text)] : h('div', { class: 'muted' }, 'No injected context yet (the deep pass compiles it).')];
     }
     case 'tool': return [kv([['tool', d.tool], ['arguments', JSON.stringify(d.args)]]),
       d.log?.new_turn_ids ? [h('div', { class: 'label' }, 'New turns now citable:'), h('div', null, d.log.new_turn_ids.map((t) => turnChip(t)))] : null,
@@ -528,17 +544,19 @@ function drawerIdle() {
   $('#pipeline-title').textContent = 'Pipeline';
   drawerTimeline.reset('waiting for a message');
 }
-const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation' };
+const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation', how: 'How it works' };
 const isDemo = () => state.user === SAMPLE_USER;
 
 function setView(view) {
-  if (DEMO_ONLY_VIEWS.has(view) && !isDemo()) view = 'chat';
+  if (PROFILE_VIEW[view] && PROFILE_VIEW[view] !== state.user) view = isDemo() ? 'demo' : 'chat';
   state.view = view;
-  $$('.side-link').forEach((b) => { b.hidden = b.dataset.profile === 'demo' && !isDemo(); });
+  $$('.side-link').forEach((b) => { b.hidden = Boolean(b.dataset.profile) && b.dataset.profile !== state.user; });
   for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = view === 'demo';
   $('#profile-tag').hidden = !isDemo();
   $('#app').classList.toggle('demo-mode', isDemo());
-  for (const v of ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of VIEWS) $(`#view-${v}`).hidden = v !== view;
+  const hash = `#/${view}${view === 'chat' && state.session ? `/${enc(state.session)}` : ''}`;
+  if (location.hash !== hash) history.pushState(null, '', hash);  // every page has its own address
   $$('.side-link').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#chat-actions').hidden = view !== 'chat';
   applyDrawer();
@@ -550,7 +568,30 @@ function setView(view) {
   else if (view === 'dreaming') renderDreaming();
   else if (view === 'data') renderData();
   else if (view === 'eval') renderEval();
+  else if (view === 'how') renderHow();
   renderChatList();
+}
+
+/* ================================================================== routing: #/memory, #/chat/<id>, #/doc/<id>, … */
+
+function parseRoute() {
+  const m = location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);
+  return m ? { view: m[1], id: m[2] ? decodeURIComponent(m[2]) : null } : { view: null, id: null };
+}
+
+async function applyRoute() {
+  const { view, id } = parseRoute();
+  if (view === 'chat' && id) { if (id !== state.session) await openChat(id); return; }
+  if (view === 'doc' && id) { const s = state.sessions.find((x) => x.id === id); if (s) await openDocument(s); else renderHero(); return; }
+  if (view === 'chat' || !VIEWS.includes(view)) { if (state.view !== 'chat' || state.session) renderHero(); return; }
+  if (view !== state.view) setView(view);
+}
+window.addEventListener('hashchange', applyRoute);
+
+/** Hide or show the sidebar (remembered). On phones it slides over the page instead. */
+function setSidebar(hidden) {
+  $('#app').classList.toggle('side-hidden', hidden);
+  store.set('am.sideHidden', hidden ? '1' : '0');
 }
 
 function setDrawer(open) {
@@ -608,10 +649,11 @@ async function switchUser(id) {
   state.user = id;
   store.set('am.user', id);
   state.session = null;
+  state.sessions = [];
   drawerIdle();
-  await loadUsers();
+  loadUsers();
+  if (isDemo()) setView('demo'); else renderHero();  // the new profile's page at once, not after the chat list loads
   await refreshChats();
-  if (isDemo()) setView('demo'); else renderHero();
 }
 
 /* ================================================================== chats */
@@ -732,6 +774,7 @@ async function openChat(id) {
 async function openDocument(summary) {
   state.session = null;
   setView('chat');
+  history.replaceState(null, '', `#/doc/${enc(summary.id)}`);
   $('#view-title').textContent = summary.title || 'Document';
   const box = $('#messages');
   try {
@@ -833,6 +876,7 @@ async function send(event) {
     if (!state.session) {
       const s = await createSession();
       state.session = s.id;
+      history.replaceState(null, '', `#/chat/${enc(s.id)}`);  // the new chat gets its own address
       if (box.querySelector('.hero, .doc-view')) box.replaceChildren();
       await refreshChats();
       updateChatTitle();
@@ -1549,6 +1593,127 @@ async function renderEval() {
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
 
+/* ================================================================== how it works: live activity (your profile) */
+
+const OP_LABEL = {
+  create: ['Learned', 'good'], supersede: ['Replaced by a newer fact', 'warn'], confirm: ['Confirmed again', 'acc'],
+  retract: ['Retracted', 'bad'], verify: ['Verified against the transcript', 'acc'], correct: ['Corrected', 'warn'],
+  corrected: ['Replaced by a correction', 'warn'], unsupported: ['Dropped: the transcript does not say it', 'bad'],
+  memory_write: ['Saved by the agent during the chat', 'mem'],
+};
+
+function lineDiff(before, after) {
+  const a = (before || '').split('\n'); const b = (after || '').split('\n');
+  const inA = new Set(a); const inB = new Set(b);
+  const lines = [...a.filter((l) => !inB.has(l) && l.trim()).map((l) => ['-', l]), ...b.map((l) => [inA.has(l) ? ' ' : '+', l]).filter(([, l]) => l.trim())];
+  return h('div', { class: 'diff' }, lines.map(([k, l]) => h('div', { class: `dl ${k === '+' ? 'add' : k === '-' ? 'del' : ''}` }, h('span', { class: 'dk' }, k), l)));
+}
+
+const sessionOfTurn = (turnId) => (turnId ? turnId.slice(0, turnId.lastIndexOf(':t')) : null);
+
+function activityItem(item, olderAnswer) {
+  const time = h('span', { class: 'tl-time' }, fmtTime(item.at).slice(0, 19));
+  if (item.type === 'answer') {
+    const more = h('div', { class: 'tl-more' });
+    const show = async (what) => {
+      more.replaceChildren(h('p', { class: 'muted small' }, 'Loading…'));
+      try {
+        const t = await api(userPath(`/answers/${enc(item.id)}`));
+        if (what === 'prompt') {
+          const ctx = (t.pipeline || []).find((e) => e.step === 'context');
+          more.replaceChildren(ctx?.data?.prompt ? promptView(ctx.data.prompt, item.core_version) : h('p', { class: 'muted small' }, 'This answer was saved before prompts were recorded.'));
+        } else {
+          const el = h('div', { class: 'pipe' });
+          more.replaceChildren(el);
+          new PipelineView(el).showAll(t.pipeline || [], 'stored');
+        }
+      } catch (err) { more.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+    };
+    const pt = item.prompt_tokens || {};
+    const changed = olderAnswer && olderAnswer.core_version !== item.core_version;
+    const session = sessionOfTurn(item.turn_id);
+    return h('div', { class: 'tl-item answer' }, h('div', { class: 'tl-dot' }, icon('bot')),
+      h('div', { class: 'tl-card' },
+        h('div', { class: 'tl-head' }, h('b', null, 'You asked: '), item.question, time),
+        h('div', { class: 'tl-line' }, h('span', { class: 'muted' }, 'Answer: '), short(item.answer, 220)),
+        h('div', { class: 'tags' },
+          item.abstained ? h('span', { class: 'tag warn' }, 'declined: no supporting memory') : h('span', { class: 'tag good' }, plural(item.claims, 'cited claim')),
+          item.removed ? h('span', { class: 'tag bad' }, `${item.removed} removed by the checks`) : null,
+          h('span', { class: 'tag' }, `evidence: ${plural(item.evidence_notes, 'note')}, ${plural(item.evidence_turns, 'turn')}`),
+          item.tool_calls ? h('span', { class: 'tag acc' }, plural(item.tool_calls, 'extra search')) : null,
+          h('span', { class: 'tag' }, `prompt: ${['instructions', 'injected', 'session', 'message'].map((k) => `${k} ${pt[k] ?? 0}`).join(' · ')} tokens`),
+          changed ? h('span', { class: 'tag mem' }, `prompt changed: injected context ${olderAnswer.core_version ? 'v' + olderAnswer.core_version : 'none'} → ${item.core_version ? 'v' + item.core_version : 'none'}`) : null),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost small', onclick: () => show('prompt') }, 'Show the prompt'),
+          h('button', { class: 'btn ghost small', onclick: () => show('pipeline') }, 'Show the pipeline'),
+          session ? h('a', { class: 'btn ghost small', href: `#/chat/${enc(session)}` }, 'Open the chat') : null),
+        more));
+  }
+  if (item.type === 'dream') {
+    const label = item.kind === 'deep' ? 'Deep pass: memory checked and reorganised' : 'Memory updated from new messages';
+    return h('div', { class: 'tl-item dream' }, h('div', { class: 'tl-dot' }, icon('moon')),
+      h('div', { class: 'tl-card' },
+        h('div', { class: 'tl-head' }, h('b', null, label), time),
+        h('div', { class: 'tl-line muted small' }, `${item.kind} pass · ${statsLine(item.stats)}`),
+        item.changes.length ? h('ul', { class: 'changes' }, item.changes.map((c) => {
+          const [text, cls] = OP_LABEL[c.op] || [c.op, ''];
+          return h('li', null, h('span', { class: `tag ${cls}` }, text), ' ', h('span', { class: c.status === 'active' ? '' : 'muted' }, `${c.entity}: ${c.text}`), ' ',
+            noteChip(c.note_id), (c.source_turn_ids || []).map((t) => turnChip(t)));
+        })) : null));
+  }
+  if (item.type === 'note') {
+    const [text, cls] = OP_LABEL[item.op] || [item.op, ''];
+    return h('div', { class: 'tl-item note' }, h('div', { class: 'tl-dot' }, icon('brain')),
+      h('div', { class: 'tl-card' }, h('div', { class: 'tl-head' }, h('span', { class: `tag ${cls}` }, text), time),
+        h('div', { class: 'tl-line' }, `${item.entity}: ${item.text} `, noteChip(item.note_id), (item.source_turn_ids || []).map((t) => turnChip(t)))));
+  }
+  return h('div', { class: 'tl-item core' }, h('div', { class: 'tl-dot' }, icon('flow')),
+    h('div', { class: 'tl-card' },
+      h('div', { class: 'tl-head' }, h('b', null, `The prompt changed: injected context v${item.version}`), time),
+      h('div', { class: 'tl-line muted small' }, 'This block goes into every prompt from now on. Lines added (+) and removed (−) since the previous version:'),
+      lineDiff(item.previous_body, item.body)));
+}
+
+async function loadActivity(box, quiet = false) {
+  try {
+    const { items } = await api(userPath('/activity?limit=60'));
+    const sig = items.map((i) => `${i.type}${i.at}${i.id || i.run_id || i.version || i.note_id}`).join('|');
+    if (quiet && box.dataset.sig === sig) return;  // nothing new: keep what is expanded
+    box.dataset.sig = sig;
+    if (!items.length) {
+      box.replaceChildren(h('div', { class: 'card' }, h('b', null, 'Nothing yet. '), 'Start a chat or use ', h('b', null, '+ Add to memory'),
+        ', then come back: every answer, every memory update and every change to the prompt appears here, newest first.'));
+      return;
+    }
+    const answers = items.filter((i) => i.type === 'answer');
+    box.replaceChildren(...items.map((item) => activityItem(item, item.type === 'answer' ? answers[answers.indexOf(item) + 1] : null)));
+  } catch (err) { if (!quiet) box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+async function renderHow() {
+  const page = $('#view-how');
+  const box = h('div', { class: 'timeline' }, h('p', { class: 'muted' }, 'Loading…'));
+  const stage = (title, sub) => h('div', { class: 'fs' }, h('b', null, title), h('span', null, sub));
+  const arrow = () => h('span', { class: 'fa' }, '→');
+  page.replaceChildren(h('div', { class: 'page-inner how' },
+    h('p', { class: 'page-intro' }, 'Watch your memory work. Ask something in a chat or add a note, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
+    h('div', { class: 'flow-summary' },
+      stage('You chat or add notes', 'logged as transcripts'), arrow(),
+      stage('Dreaming', 'notes, graph links, pages'), arrow(),
+      stage('Injected context', 'a briefing in every prompt'), arrow(),
+      stage('Retrieval', 'BM25 + vectors + graph'), arrow(),
+      stage('Answer', 'cited, then checked')),
+    h('div', { class: 'row how-bar' }, h('h3', { style: { margin: '0' } }, 'Live activity'), h('span', { class: 'muted small' }, 'newest first · refreshes every 5 seconds'),
+      h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/chat', onclick: () => renderHero() }, 'Start a chat')),
+    box));
+  await loadActivity(box);
+  clearInterval(state.howTimer);
+  state.howTimer = setInterval(() => {
+    if (state.view !== 'how') { clearInterval(state.howTimer); return; }
+    if (!document.hidden) loadActivity(box, true);
+  }, 5000);
+}
+
 /* ================================================================== wiring */
 
 function decorateIcons() {
@@ -1558,7 +1723,8 @@ function decorateIcons() {
 
 function bind() {
   $('#new-chat').addEventListener('click', newChat);
-  $$('.side-link').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  // sidebar links are real links (#/memory, …): they open in a new tab with a middle click, and the router handles a plain click
+  $$('.side-link').forEach((a) => a.addEventListener('click', () => { if (location.hash === a.getAttribute('href')) setView(a.dataset.view); }));
   $('#composer').addEventListener('submit', send);
   $('#message-input').addEventListener('input', autoGrow);
   $('#message-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
@@ -1572,8 +1738,10 @@ function bind() {
     h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => { $('#popover').hidden = true; compactNow(); } }, 'Compact now'))));
   $('#toggle-pipeline').addEventListener('click', () => setDrawer(!state.drawer));
   $('#close-drawer').addEventListener('click', () => setDrawer(false));
-  $('#open-sidebar').addEventListener('click', () => $('#app').classList.add('side-open'));
-  $('#close-sidebar').addEventListener('click', () => $('#app').classList.remove('side-open'));
+  const phone = () => window.matchMedia('(max-width: 760px)').matches;
+  $('#open-sidebar').addEventListener('click', () => (phone() ? $('#app').classList.add('side-open') : setSidebar(false)));
+  $('#close-sidebar').addEventListener('click', () => (phone() ? $('#app').classList.remove('side-open') : setSidebar(true)));
+  if (store.get('am.sideHidden') === '1') $('#app').classList.add('side-hidden');
   $('#scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
 }
 
@@ -1589,7 +1757,9 @@ async function init() {
   drawerIdle();
   await loadUsers();
   await refreshChats();
-  if (isDemo()) setView('demo'); else renderHero();
+  if (parseRoute().view) await applyRoute();  // opened at a page's address
+  else if (isDemo()) setView('demo');
+  else renderHero();
   setBusy(false);
 }
 

@@ -23,7 +23,7 @@ from ..config import Settings, estimate_tokens
 from ..domain import Answer, Skill, Turn
 from ..llm import LLM, LLMError
 from ..retrieval import Evidence, Retriever, format_evidence
-from ..storage import MemoryStore
+from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
 from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
@@ -114,6 +114,12 @@ class MemoryAgent:
             ],
             skills_offered=[{"id": k.id, "name": k.name, "global": k.is_global} for k in skills],
             tools=[d["name"] for d in definitions], citable_turns=len(evidence.turn_ids),
+            prompt={  # what the model is sent, in order (long texts are shortened for the trace)
+                "instructions": instructions,
+                "injected": injected or "",
+                "session": [{"role": m["role"], "content": m["content"][:2000]} for m in messages],
+                "message": user_content[:16000],
+            },
         )
         with trace.span("model", "Answer model") as out:
             result = self.llm.structured(
@@ -167,6 +173,7 @@ class MemoryAgent:
                 "compaction": context.as_record(),
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
+                "created_at": now_iso(),  # wall clock, same format as every other store timestamp
                 "pipeline": trace.events,
             })
             answer.id = self.store.answers.save(record)

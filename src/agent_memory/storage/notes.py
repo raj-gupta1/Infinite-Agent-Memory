@@ -182,6 +182,17 @@ class NoteRepository:
         if rows:
             self.db.executemany("UPDATE notes SET access_count = access_count + 1, last_accessed = ? WHERE seq = ?", rows)
 
+    def recent_changes(self, user_id: str, limit: int = 200) -> list[dict]:
+        """The user's latest note versions, newest first: what memory learned, changed or dropped, and when."""
+        import json
+
+        rows = self.db.execute(
+            "SELECT nv.note_seq, nv.version, nv.snapshot, nv.op, nv.run_id, nv.at FROM note_versions nv"
+            " JOIN notes n ON n.seq = nv.note_seq WHERE n.user_id = ? ORDER BY nv.at DESC, nv.note_seq DESC LIMIT ?",
+            (user_id, limit)).fetchall()
+        return [{"note_id": f"N{r['note_seq']}", "version": r["version"], "op": r["op"], "run_id": r["run_id"], "at": r["at"],
+                 "note": json.loads(r["snapshot"])} for r in rows]
+
     def history(self, nid: str) -> list[dict]:
         import json
 
