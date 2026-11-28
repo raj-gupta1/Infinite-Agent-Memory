@@ -52,5 +52,7 @@ class AnswerRepository:
             items.append({"id": f"A{r['seq']}", "question": rec["question"], "answer": rec.get("answer", ""),
                           "abstained": bool(rec.get("abstained")), "asked_at": rec.get("asked_at"),
                           "claims": len(rec.get("claims", [])), "removed": len(rec.get("rejected_claims", [])),
-                          "has_pipeline": bool(rec.get("pipeline"))})
+                          "has_pipeline": bool(rec.get("pipeline")),
+                          "turn_id": next((e["data"].get("turn_id") for e in rec.get("pipeline", [])
+                                           if e.get("step") == "message"), None)})
         return items, total

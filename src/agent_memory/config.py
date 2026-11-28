@@ -164,6 +164,15 @@ class Settings:
                 clean[key] = Path(str(clean[key]))
         return replace(base, **clean)
 
+    def missing_credentials(self) -> list[str]:
+        """Environment variables the configured backends need but do not have (names only, never values)."""
+        needed = []
+        if self.llm == "openai" or self.resolved_embedder() == "openai":
+            needed.append("OPENAI_API_KEY")
+        if self.llm == "anthropic":
+            needed.append("ANTHROPIC_API_KEY")
+        return [name for name in needed if not os.environ.get(name, "").strip()]
+
     def resolved_model(self) -> str:
         return self.model or DEFAULT_MODELS.get(self.llm, "")
 

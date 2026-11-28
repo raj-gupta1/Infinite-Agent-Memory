@@ -39,6 +39,8 @@ class Ready(BaseModel):
     llm: str
     model: str
     embedder: str
+    missing_credentials: list[str] = Field(default_factory=list,
+                                           description="API key variables the backend needs but the server lacks (names only)")
 
 
 # ---------------------------------------------------------------------- ingestion / sessions
@@ -65,6 +67,8 @@ class SessionSummary(BaseModel):
     user_id: str
     started_at: str | None
     turns: int
+    title: str | None = Field(None, description="the session's first user message, shortened")
+    last_at: str | None = Field(None, description="time of the latest turn")
 
 
 class CompactionState(BaseModel):
@@ -150,6 +154,7 @@ class AnswerSummary(BaseModel):
     claims: int
     removed: int
     has_pipeline: bool
+    turn_id: str | None = Field(None, description="the user turn this answered, in a live session")
 
 
 class AnswerList(BaseModel):
@@ -242,6 +247,7 @@ class ForgetResult(BaseModel):
     core_versions: int
     skills: int
     answers: int
+    answer_traces_redacted: int = 0
     vectors: int
     sessions_requeued: int
     dry_run: bool
