@@ -62,3 +62,12 @@ def clean_entity(entity: str | None, known: dict[str, str]) -> str:
     """Normalise whitespace and reuse an existing entity's spelling."""
     name = " ".join((entity or "").split()) or "user"
     return known.get(name.lower(), name)
+
+
+_PREDICATE = re.compile(r"[^a-z0-9]+")
+
+
+def clean_predicate(value: str | None) -> str | None:
+    """'Has Daughter!' -> 'has_daughter'; None when nothing usable is left."""
+    predicate = _PREDICATE.sub("_", (value or "").lower()).strip("_")[:48]
+    return predicate or None

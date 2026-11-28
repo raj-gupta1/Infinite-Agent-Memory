@@ -14,7 +14,7 @@ from ..llm import LLMError
 from ..storage import ConflictError, is_note_id
 from .context import DreamContext, DreamStats, format_notes, format_turns
 from .prompts import EXTRACT_INSTRUCTIONS, EXTRACT_SCHEMA
-from .staging import SUPPORT_THRESHOLD, clean_date, clean_entity, contains_secret, lexical_support
+from .staging import SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret, lexical_support
 
 PASS = "light"
 
@@ -109,9 +109,11 @@ class LightPass:
                 if existing is not None:
                     self.store.notes.update(existing.id, expected_version=existing.version, op="supersede", run_id=stats.run_id,
                                             status="superseded", valid_to=session.started_at, superseded_by=new.id)
+                    self.store.graph.retire_for_note(existing.id, "superseded", session.started_at)
                     stats.superseded += 1
                 else:
                     stats.added += 1
+                self._relations(op, new, session, stats)
             elif kind == "confirm" and existing is not None:
                 self.store.notes.update(existing.id, expected_version=existing.version, op="confirm", run_id=stats.run_id,
                                         add_sources=sources, confidence="verified")
@@ -119,8 +121,26 @@ class LightPass:
             elif kind == "retract" and existing is not None:
                 self.store.notes.update(existing.id, expected_version=existing.version, op="retract", run_id=stats.run_id,
                                         add_sources=sources, status="retracted", valid_to=session.started_at)
+                self.store.graph.retire_for_note(existing.id, "retracted", session.started_at)
                 stats.retracted += 1
             else:
                 stats.reject("unknown operation", op)
         except (ConflictError, ValueError) as exc:
             stats.reject(f"store refused: {exc}", op)
+
+    def _relations(self, op: dict, note: Note, session: Session, stats: DreamStats) -> None:
+        """Graph edges for a new note. They share the note's sources and fate."""
+        for rel in op.get("relations") or []:
+            subject = " ".join((rel.get("subject") or "").split())
+            obj = " ".join((rel.get("object") or "").split())
+            predicate = clean_predicate(rel.get("predicate"))
+            if not subject or not obj or not predicate:
+                stats.reject("incomplete relation", {"op": "relation", "text": f"{subject} {predicate} {obj}"})
+                continue
+            if contains_secret(obj):
+                stats.reject("looks like a credential", {"op": "relation", "text": predicate})
+                continue
+            self.store.graph.add_relation(
+                session.user_id, subject, predicate, obj, object_is_entity=bool(rel.get("object_is_entity")),
+                note_id=note.id, source_turn_ids=note.source_turn_ids, valid_from=note.valid_from)
+            stats.relations += 1

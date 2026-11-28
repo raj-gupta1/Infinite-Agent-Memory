@@ -40,9 +40,10 @@ class PageStep:
         return todo[: self.limit]
 
     def run(self, user_id: str, stats: DreamStats) -> None:
-        jobs = self.stale_entities(user_id)
+        # database reads on this thread; only the model calls run in parallel
+        jobs = [(entity, notes, self._graph_text(user_id, entity)) for entity, notes in self.stale_entities(user_id)]
         pages = parallel_map(self._ask, jobs, self.ctx.settings.concurrency)
-        for (entity, notes), page in zip(jobs, pages):
+        for (entity, notes, _), page in zip(jobs, pages):
             if isinstance(page, str):
                 stats.errors.append(page)
                 continue
@@ -55,12 +56,16 @@ class PageStep:
                                     sorted(allowed, key=lambda i: int(i[1:])))
             stats.pages += 1
 
-    def _ask(self, job: tuple[str, list[Note]]) -> dict | str:
-        entity, notes = job
+    def _graph_text(self, user_id: str, entity: str) -> str:
+        known = self.store.graph.find_entity(user_id, entity)
+        return "\n".join(r.render() for r in self.store.graph.relations_of([known.id])) if known else "(none)"
+
+    def _ask(self, job: tuple[str, list[Note], str]) -> dict | str:
+        entity, notes, graph = job
         try:
             return self.ctx.llm.structured(
                 route="page", instructions=PAGE_INSTRUCTIONS,
-                user_content=f"Entity: {entity}\n\nNotes (oldest first):\n{format_notes(notes)}",
+                user_content=f"Entity: {entity}\n\nNotes (oldest first):\n{format_notes(notes)}\n\nGraph relations:\n{graph}",
                 schema=PAGE_SCHEMA, effort=self.ctx.settings.dream_effort,
                 payload={"entity": entity, "notes": [n.model_dump() for n in notes]},
             ).data
