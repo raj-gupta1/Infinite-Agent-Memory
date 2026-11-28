@@ -181,3 +181,19 @@ def test_chats_are_titled_by_their_first_message(client):
     assert item["title"] == "Plan my trip to Lisbon in June, please" and item["turns"] == 2 and item["last_at"]
     answers = client.get("/v1/users/sam/answers").json()["items"]
     assert answers[0]["turn_id"] == "s1:t0"
+
+
+def test_compact_on_request_and_context_usage(client):
+    client.post("/v1/users/sam/sessions", json={"session_id": "s1"})
+    assert client.post("/v1/users/sam/sessions/s1/compact", json={}).json()["compacted"] is False  # nothing yet
+    for text in ("My daughter Priya starts kindergarten in September.", "I'm vegetarian.", "We moved to Lisbon in June."):
+        client.post("/v1/users/sam/sessions/s1/messages", json={"content": text})
+    before = client.get("/v1/users/sam/sessions/s1").json()["context"]
+    assert before["verbatim_turns"] == 6 and before["summarised_turns"] == 0 and before["budget_tokens"] == 6000
+    done = client.post("/v1/users/sam/sessions/s1/compact", json={"keep_turns": 2}).json()
+    assert done["compacted"] and done["compaction"]["summarised_turn_ids"] == ["s1:t0", "s1:t1", "s1:t2", "s1:t3"]
+    assert done["context"]["verbatim_turns"] == 2 and done["context"]["summarised_turns"] == 4
+    # the next message uses the summary, and compacted turns stay citable
+    reply = client.post("/v1/users/sam/sessions/s1/messages", json={"content": "When does Priya start kindergarten?"}).json()
+    assert reply["compaction"]["summarised_turns"] == 4
+    assert client.post("/v1/users/eve/sessions/s1/compact", json={}).status_code == 404

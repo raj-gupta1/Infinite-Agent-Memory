@@ -7,13 +7,19 @@
 'use strict';
 
 const API = '/v1';
-const SAMPLE_USER = 'sample';
+const SAMPLE_USER = 'demo';  // the demo profile: Kalki's sample conversations
+const REAL_USER = 'me';
+const PROFILES = [
+  { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
+  { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
+];
+const DEMO_ONLY_VIEWS = new Set(['demo', 'eval']);
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* private mode */ } },
 };
 const state = {
-  user: store.get('am.user'), session: null, sessions: [], view: 'chat', busy: false, ready: null,
+  user: PROFILES.some((p) => p.id === store.get('am.user')) ? store.get('am.user') : REAL_USER, session: null, sessions: [], view: 'chat', busy: false, ready: null,
   drawer: store.get('am.drawer', window.innerWidth > 1100 ? '1' : '0') === '1', memTab: 'core', notesAll: false,
 };
 
@@ -56,6 +62,7 @@ const ICONS = {
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   flow: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M18 9a9 9 0 0 1-9 9'],
   calendar: ['M3 5h18v16H3Z', 'M16 3v4', 'M8 3v4', 'M3 10h18'],
+  compress: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
   up: ['M12 19V5', 'M5 12l7-7 7 7'],
   trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
   copy: ['M9 9h11v11H9Z', 'M5 15H4V4h11v1'],
@@ -223,80 +230,170 @@ const NEXT_HINT = {
   deep_done: 'Updating the vector index', index: 'Finishing', adapt: 'Finishing',
 };
 
-class Timeline {
-  constructor(list, waterfall, status) { Object.assign(this, { list, waterfall, status, events: [], pending: null }); }
+/* The pipeline as connected stages: each lights up as the server reports its step. */
+const FLOWS = {
+  answer: [
+    { label: 'Log', steps: ['logged'], desc: 'The message is appended to the transcript, which is never rewritten.' },
+    { label: 'Compact', steps: ['session'], desc: 'In a long session, older turns become a cited summary; recent turns stay verbatim.' },
+    { label: 'Search', steps: ['signals'], desc: 'BM25 keywords, vector similarity and the memory graph each rank notes, pages and turns.' },
+    { label: 'Fuse', steps: ['fusion'], desc: 'The rankings are merged (reciprocal rank fusion) and cut to the evidence token budget.' },
+    { label: 'Prompt', steps: ['context'], desc: 'Instructions, injected context, session and message, in cache order.' },
+    { label: 'Model', steps: ['model', 'tool'], desc: 'The model answers in segments that cite turns, and may search memory again.' },
+    { label: 'Check', steps: ['check'], desc: 'Code drops any claim that cites nothing, or a turn the model was not shown.' },
+    { label: 'Ground', steps: ['ground'], desc: 'A second model check: do the cited turns really say it?' },
+    { label: 'Answer', steps: ['answer'], desc: 'The surviving segments become the reply, stored with this whole trace.' },
+  ],
+  dream: [
+    { label: 'Schedule', steps: ['schedule', 'adapt'], desc: 'Memory debt against the learned threshold decides which passes run.' },
+    { label: 'Extract', steps: ['light', 'extract', 'light_done'], desc: 'Light pass: notes and graph relations from each new session, checked by code.' },
+    { label: 'Verify', steps: ['deep', 'verify_notes', 'verify'], desc: 'Deep pass: unconfirmed notes checked against the transcript.' },
+    { label: 'Pages', steps: ['pages'], desc: 'Wiki pages rebuilt for entities whose notes changed.' },
+    { label: 'Skills', steps: ['skills'], desc: 'Skills learned from rules and preferences, behind a gate.' },
+    { label: 'Injected', steps: ['core', 'deep_done'], desc: 'The briefing every prompt starts with, recompiled within its budget.' },
+    { label: 'Index', steps: ['index'], desc: 'New notes and turns embedded for vector search.' },
+  ],
+};
+const DREAM_STEPS = new Set(FLOWS.dream.flatMap((s) => s.steps));
 
-  reset(note = '') {
-    this.events = [];
-    this.list.replaceChildren();
-    this.waterfall.replaceChildren();
-    if (this.status) this.status.textContent = note;
-    this.pending = null;
+const SKIP_REASON = {
+  Compact: 'first message of the session: nothing earlier to compact',
+  Ground: 'the grounding check is turned off',
+  Schedule: 'dreaming was started directly, not by the scheduler',
+  Extract: 'no new sessions to extract',
+  Verify: 'the scheduler decided the deep pass is not due yet',
+  Pages: 'the deep pass did not run', Skills: 'the deep pass did not run', Injected: 'the deep pass did not run',
+  Index: 'nothing new to embed',
+};
+
+/**
+ * The pipeline as one connected view: an overview strip of the stages, then a card per
+ * stage, in order, joined by a rail. Each card fills in as the server reports its step,
+ * with the key result inline, its timing, and the full details on demand.
+ */
+class PipelineView {
+  constructor(el, { describe = false } = {}) {
+    Object.assign(this, { el, describe });
+    this.reset();
   }
 
-  add(event) {
-    this.events.push(event);
-    this.pending?.remove();
-    this.list.append(renderStep(event));
-    this.setPending(NEXT_HINT[event.step]);
-    this.drawWaterfall();
-    if (this.list.closest('.drawer')) this.list.scrollTop = this.list.scrollHeight;
+  reset(note = '', kind = 'answer') {
+    Object.assign(this, { kind, note, events: [], started: false, finished: false, error: null, open: new Set() });
+    this.stages = FLOWS[kind].map((s) => ({ ...s, state: 'idle', items: [] }));
+    this.render();
   }
 
-  setPending(text) {
-    this.pending?.remove();
-    this.pending = null;
-    if (!text) return;
-    this.pending = h('li', { class: 'step running' }, h('span', { class: 'node' }), h('div', { class: 'head' }, h('span', { class: 'title muted' }, text + '…')));
-    this.list.append(this.pending);
+  add(event, { render = true } = {}) {
+    if (!this.started && DREAM_STEPS.has(event.step) && this.kind !== 'dream') this.reset(this.note, 'dream');
+    this.started = true;
+    const index = this.events.push(event) - 1;
+    let i = this.stages.findIndex((s) => s.steps.includes(event.step));
+    const last = this.stages.at(-1);
+    if (event.step === 'logged' && ['done', 'warn'].includes(last.state)) i = this.stages.length - 1;  // the reply is logged after the answer
+    if (i < 0) return;
+    this.stages.forEach((s, j) => { if (j < i && ['idle', 'active'].includes(s.state)) s.state = 'skipped'; });
+    const st = this.stages[i];
+    const d = event.data || {};
+    if (event.step === 'ground' && d.status === 'off') st.state = 'skipped';
+    else if (d.error) st.state = 'failed';
+    else if ((event.step === 'check' && d.removed) || (event.step === 'ground' && (d.removed || []).length)) st.state = 'warn';
+    else if (!['warn', 'failed'].includes(st.state)) st.state = 'done';
+    st.items.push(index);
+    const next = this.stages[i + 1];
+    if (next && next.state === 'idle') next.state = 'active';
+    if (render) this.render();
   }
 
   finish(note) {
-    this.setPending(null);
-    if (this.status) {
-      const last = this.events.at(-1);
-      this.status.textContent = [note, last ? `total ${fmtMs(last.at_ms)}` : ''].filter(Boolean).join(' · ');
-    }
+    for (const s of this.stages) if (s.state === 'active' || (s.state === 'idle' && this.started)) s.state = 'skipped';
+    this.finished = true;
+    if (note != null) this.note = note;
+    this.render();
   }
 
   fail(message) {
-    this.setPending(null);
-    this.list.append(h('li', { class: 'step bad open' }, h('span', { class: 'node' }), h('div', { class: 'head' }, h('span', { class: 'title' }, 'Failed')), h('div', { class: 'detail' }, message)));
-    if (this.status) this.status.textContent = 'failed';
+    for (const s of this.stages) if (s.state === 'active') s.state = 'failed';
+    Object.assign(this, { error: message, finished: true, note: 'failed' });
+    this.render();
   }
 
   showAll(events, note) {
-    this.reset();
-    for (const e of events) { this.events.push(e); this.list.append(renderStep(e)); }
-    this.drawWaterfall();
+    this.reset(note);
+    for (const e of events) this.add(e, { render: false });
     this.finish(note);
   }
 
-  drawWaterfall() {
+  render() {
     const total = Math.max(1, ...this.events.map((e) => e.at_ms));
-    const spans = this.events.filter((e) => e.data && e.data.duration_ms != null);
-    this.waterfall.replaceChildren(...nodes(spans.map((e) => {
-      const end = e.at_ms;
-      const start = Math.max(0, end - e.data.duration_ms);
-      return h('div', { class: 'bar-row', title: `${e.title}: ${fmtMs(e.data.duration_ms)}` }, h('span', null, short(e.title, 20)),
-        h('div', { class: 'track' }, h('div', { class: 'fill' + (['model', 'ground', 'extract'].includes(e.step) ? ' model' : ''),
-          style: { left: `${(start / total) * 100}%`, width: `${((end - start) / total) * 100}%` } })));
-    })));
+    const done = this.stages.filter((s) => ['done', 'warn'].includes(s.state)).length;
+    const mark = (s, i) => (s.state === 'done' ? icon('check') : s.state === 'warn' ? '!' : s.state === 'failed' ? '×'
+      : s.state === 'active' ? h('span', { class: 'spinner' }) : String(i + 1));
+    const cards = new Map();
+    const status = this.error ? 'failed' : this.finished ? `${this.note || 'done'} · ${fmtMs(this.events.at(-1)?.at_ms)}` : this.started ? 'running…' : (this.note || 'waiting');
+    const strip = h('div', { class: 'flow-row' }, this.stages.map((s, i) => h('div', {
+      class: `flow-node ${s.state}`, title: `${s.label}: ${s.desc}${s.state === 'skipped' ? ` (skipped: ${SKIP_REASON[s.label] || 'not needed'})` : ''}`,
+      onclick: () => cards.get(i)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+    }, h('div', { class: 'dot2' }, mark(s, i)), h('div', { class: 'lbl' }, s.label))));
+    const list = this.started ? h('ol', { class: 'pcards' }, this.stages.map((s, i) => {
+      const evs = s.items.map((k) => [k, this.events[k]]);
+      const start = Math.min(...evs.map(([, e]) => e.at_ms - (e.data?.duration_ms || 0)));
+      const end = Math.max(...evs.map(([, e]) => e.at_ms));
+      const ms = evs.reduce((a, [, e]) => a + (e.data?.duration_ms || 0), 0);
+      const card = h('li', { class: `pcard ${s.state}` },
+        h('div', { class: 'pc-rail' }, h('div', { class: 'dot2' }, mark(s, i))),
+        h('div', { class: 'pc-body' },
+          h('div', { class: 'pc-head' }, h('b', null, s.label), h('span', { class: 'pc-desc' }, s.desc), h('span', { class: 'pc-ms' }, ms ? fmtMs(ms) : evs.length ? `@${fmtMs(end)}` : '')),
+          evs.length ? h('div', { class: 'pc-time', title: `${fmtMs(start)} → ${fmtMs(end)} of ${fmtMs(total)}` },
+            h('div', { style: { left: `${(Math.max(0, start) / total) * 100}%`, width: `${Math.max(0.8, ((end - Math.max(0, start)) / total) * 100)}%` } })) : null,
+          s.state === 'skipped' ? h('div', { class: 'pc-note' }, `Skipped: ${SKIP_REASON[s.label] || 'not needed this time'}.`) : null,
+          s.state === 'active' ? h('div', { class: 'pc-note' }, 'Working…') : null,
+          evs.map(([k, e]) => this.item(k, e, evs.length > 1))));
+      cards.set(i, card);
+      return card;
+    })) : null;
+    this.el.replaceChildren(...nodes(
+      h('div', { class: 'pipe-head' }, h('span', null, this.kind === 'dream' ? 'Dreaming pipeline' : 'Answer pipeline'),
+        h('span', null, this.started ? `${done}/${this.stages.length} stages · ${status}` : status)),
+      strip,
+      this.describe && !this.started ? [h('ol', { class: 'flow-desc' }, this.stages.map((s, i) => h('li', null, h('span', { class: 'n2' }, i + 1), h('span', null, h('b', null, s.label), ': ', s.desc)))),
+        h('p', { class: 'muted small' }, 'Send a message: each stage lights up as the server finishes it, with its result. Click Pipeline under any earlier answer to replay it.')] : null,
+      list,
+      this.error ? h('div', { class: 'notice' }, this.error) : null));
+    if (this.el.closest('.drawer') && !this.finished) this.el.querySelector('.pcard.active, .pcard:last-child')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  item(k, e, showTitle) {
+    const detail = h('div', { class: 'pc-detail', hidden: !this.open.has(k) });
+    if (this.open.has(k)) detail.append(...nodes(stepDetail(e)));
+    const toggle = h('button', { class: 'pc-more', onclick: () => {
+      if (this.open.has(k)) { this.open.delete(k); detail.hidden = true; toggle.textContent = 'Details'; return; }
+      this.open.add(k);
+      if (!detail.childNodes.length) detail.append(...nodes(stepDetail(e)));
+      detail.hidden = false;
+      toggle.textContent = 'Hide details';
+    } }, this.open.has(k) ? 'Hide details' : 'Details');
+    return h('div', { class: 'pc-item' },
+      showTitle ? h('div', { class: 'pc-title' }, e.title) : null,
+      h('div', { class: 'pc-sum' }, stepSummary(e)),
+      stageVisual(e), toggle, detail);
   }
 }
 
-function renderStep(event) {
-  const d = event.data || {};
-  const bad = (event.step === 'check' && d.removed) || (event.step === 'ground' && (d.removed || []).length) || d.error;
-  const li = h('li', { class: `step kind-${event.step}${bad ? ' bad' : ''}` });
-  const detail = h('div', { class: 'detail' });
-  let built = false;
-  li.append(h('span', { class: 'node' }),
-    h('div', { class: 'head', onclick: () => { if (!built) { detail.append(...nodes(stepDetail(event))); built = true; } li.classList.toggle('open'); } },
-      h('span', { class: 'title' }, event.title),
-      h('span', { class: 'time' }, d.duration_ms != null ? `${fmtMs(d.duration_ms)} · @${fmtMs(event.at_ms)}` : `@${fmtMs(event.at_ms)}`)),
-    h('div', { class: 'summary' }, stepSummary(event)), detail);
-  return li;
+/** A small picture of the step's key result, inline in its card. */
+function stageVisual(e) {
+  const d = e.data || {};
+  switch (e.step) {
+    case 'fusion': return h('div', { class: 'meter', title: `${d.used_tokens} of ${d.budget_tokens} evidence tokens` }, h('div', { style: { width: `${Math.min(100, (d.used_tokens / d.budget_tokens) * 100)}%` } }));
+    case 'context': {
+      const total = d.blocks.reduce((a, b) => a + b.tokens, 0) || 1;
+      return h('div', null, h('div', { class: 'stack' }, d.blocks.map((b) => h('div', { title: `${b.name}: ${b.tokens} tokens · ${b.cache}`, style: { width: `${(b.tokens / total) * 100}%`, background: BLOCK_COLORS[b.name] } }))),
+        h('div', { class: 'legend' }, d.blocks.map((b) => h('span', { style: { '--c': BLOCK_COLORS[b.name] } }, `${b.name} ${b.tokens}`))));
+    }
+    case 'check': return h('div', { class: 'tags' }, d.segments.map((s) => h('span', { class: `tag ${s.kept ? 'good' : 'bad'}`, title: s.reason || s.text }, `${s.source} ${s.kept ? 'kept' : 'removed'}`)));
+    case 'ground': return (d.verdicts || []).length ? h('div', { class: 'tags' }, d.verdicts.map((v) => h('span', { class: `tag ${v.supported === false || v.about_past ? 'bad' : 'good'}`, title: v.reason || '' }, `#${v.index} ${v.supported === false ? 'unsupported' : v.about_past ? 'uncited past fact' : 'ok'}`))) : null;
+    case 'answer': return h('div', { class: 'pc-quote' }, short(d.answer, 220));
+    case 'extract': return (d.proposed || []).length ? h('div', { class: 'tags' }, d.proposed.map((o) => h('span', { class: 'tag acc', title: o.text || '' }, `${o.op} ${short(o.entity || '', 14)}`))) : null;
+    default: return null;
+  }
 }
 
 function usageText(u) {
@@ -425,14 +522,26 @@ function stepDetail(e) {
 
 /* ================================================================== shell: views, sidebar, drawer, notice */
 
-const drawerTimeline = new Timeline($('#steps'), $('#waterfall'), $('#pipeline-status'));
+const drawerTimeline = new PipelineView($('#pipeline'), { describe: true });
+
+/** The panel before anything has run: the stages a message will go through. */
+function drawerIdle() {
+  $('#pipeline-title').textContent = 'Pipeline';
+  drawerTimeline.reset('waiting for a message');
+}
 const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation' };
+const isDemo = () => state.user === SAMPLE_USER;
 
 function setView(view) {
+  if (DEMO_ONLY_VIEWS.has(view) && !isDemo()) view = 'chat';
   state.view = view;
+  $$('.side-link').forEach((b) => { b.hidden = b.dataset.profile === 'demo' && !isDemo(); });
+  $('#profile-tag').hidden = !isDemo();
+  $('#app').classList.toggle('demo-mode', isDemo());
   for (const v of ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval']) $(`#view-${v}`).hidden = v !== view;
   $$('.side-link').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#chat-actions').hidden = view !== 'chat';
+  applyDrawer();
   $('#app').classList.remove('side-open');
   if (view === 'chat') updateChatTitle();
   else $('#view-title').textContent = VIEW_TITLES[view];
@@ -445,11 +554,18 @@ function setView(view) {
 }
 
 function setDrawer(open) {
+  if (open && !drawerTimeline.events.length && !state.busy) drawerIdle();
   state.drawer = open;
   store.set('am.drawer', open ? '1' : '0');
-  $('#drawer').hidden = !open;
-  $('#app').classList.toggle('with-drawer', open);
-  $('#toggle-pipeline').classList.toggle('on', open);
+  applyDrawer();
+}
+
+/** The pipeline panel belongs to the chat: other pages have their own pipelines inline. */
+function applyDrawer() {
+  const shown = state.drawer && state.view === 'chat';
+  $('#drawer').hidden = !shown;
+  $('#app').classList.toggle('with-drawer', shown);
+  $('#toggle-pipeline').classList.toggle('on', state.drawer);
 }
 
 function showNotice() {
@@ -471,24 +587,23 @@ function showNotice() {
   } else box.hidden = true;
 }
 
+/** Two separate profiles: your own memory, and the demo (Kalki's sample data, guided demo, evaluation). */
 async function loadUsers() {
-  let users = [];
-  try { users = await api('/users'); } catch (err) { toast(err.message, true); }
-  const ids = users.map((u) => u.user_id);
-  if (!state.user) state.user = ids.find((u) => u !== SAMPLE_USER) || ids[0] || 'me';
-  if (!ids.includes(state.user)) ids.unshift(state.user);
-  $('#user-select').replaceChildren(...ids.map((id) => h('option', { value: id, selected: id === state.user }, id === SAMPLE_USER ? 'sample (Ana, demo data)' : id)),
-    h('option', { value: '__new' }, '＋ New user…'));
-  $('#user-avatar').textContent = (state.user || '?').slice(0, 1).toUpperCase();
+  $('#profiles').replaceChildren(...PROFILES.map((p) => h('button', {
+    class: `seg ${p.id === state.user ? 'active' : ''}`, role: 'radio', 'aria-checked': String(p.id === state.user), title: p.hint,
+    onclick: () => { if (p.id !== state.user) switchUser(p.id); },
+  }, h('span', { class: `avatar ${p.cls}` }, p.label.slice(0, 1)), p.label)));
+  $('#profile-hint').textContent = PROFILES.find((p) => p.id === state.user)?.hint || '';
 }
 
 async function switchUser(id) {
   state.user = id;
   store.set('am.user', id);
   state.session = null;
+  drawerIdle();
   await loadUsers();
   await refreshChats();
-  if (state.view === 'chat') renderHero(); else setView(state.view);
+  if (isDemo()) setView('demo'); else renderHero();
 }
 
 /* ================================================================== chats */
@@ -513,8 +628,42 @@ function renderChatList() {
 
 function updateChatTitle() {
   const s = state.sessions.find((x) => x.id === state.session);
-  $('#view-title').textContent = state.session ? (s?.title || state.session) : 'New chat';
+  $('#view-title').textContent = state.session ? (s?.title || 'New chat') : 'New chat';
   $('#end-session').disabled = state.busy || !state.session;
+  if (!state.session) { $('#context-meter').hidden = true; $('#compact').hidden = true; }
+}
+
+const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** Context usage of the open session, like the context indicator in Claude's apps. */
+function showContext(ctx) {
+  const meter = $('#context-meter');
+  if (!ctx || !state.session) { meter.hidden = true; $('#compact').hidden = true; return; }
+  const share = ctx.tokens / ctx.budget_tokens;
+  meter.className = `ctx ${share > 0.8 ? 'high' : ''}`;
+  meter.replaceChildren(h('span', { class: 'bar' }, h('div', { style: { width: `${Math.min(100, share * 100)}%` } })), `${kTok(ctx.tokens)} / ${kTok(ctx.budget_tokens)}`);
+  meter.title = `This session adds about ${ctx.tokens} tokens to the next prompt (${ctx.verbatim_turns} turns verbatim`
+    + (ctx.summarised_turns ? `, plus a summary of ${ctx.summarised_turns} earlier turns` : '') + `). Above ${ctx.budget_tokens}, older turns are compacted automatically.`;
+  meter.hidden = false;
+  $('#compact').hidden = ctx.verbatim_turns <= 2;
+  $('#composer-hint').textContent = share > 0.8 ? 'Context almost full: older turns will be compacted on the next message.' : '';
+}
+
+async function compactNow() {
+  if (!state.session || state.busy) return;
+  setBusy(true);
+  try {
+    const r = await api(userPath(`/sessions/${enc(state.session)}/compact`), { method: 'POST', body: { keep_turns: 2 } });
+    toast(r.compacted ? `Compacted: ${r.detail}` : r.detail, false);
+    if (r.compacted) await openChat(state.session);
+  } catch (err) { toast(err.message, true); } finally { setBusy(false); }
+}
+
+/** Where the summary takes over, like Claude's "conversation compacted" marker. */
+function compactionDivider(c) {
+  return h('div', { class: 'compact-divider' },
+    h('div', { class: 'line' }, icon('compress'), `Conversation compacted · ${plural(c.summarised_turn_ids.length, 'earlier turn')} summarised (v${c.version})`),
+    h('details', null, h('summary', null, 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
 }
 
 function renderHero() {
@@ -524,13 +673,13 @@ function renderHero() {
     ? [['When is the Atlas launch now?', 'a fact that changed'], ['When does my daughter start school, and where?', 'two hops through the graph'],
       ['Can you suggest a quick dinner recipe?', 'a standing preference'], ["What's my sister's name?", 'never said: it should decline']]
     : [['What do you remember about me?', 'from your past chats'], ['What did we talk about last time?', 'recent sessions'],
-      ['My dog is called Biscuit and he loves the beach.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
+      ['I prefer morning meetings, before 11am.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
   $('#messages').replaceChildren(h('div', { class: 'hero' },
-    h('h2', null, sample ? 'Ask Ana\'s agent anything' : 'What can I help with?'),
-    h('p', null, `Talking as ${state.user}. Answers come from memory of past chats, with citations to the exact turns.`),
+    h('h2', null, sample ? 'Ask Kalki\'s agent anything' : 'What can I help with?'),
+    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, run steps 1 and 2 of the guided demo first.' : 'Answers come from your memory of past chats, with citations to the exact turns. End a chat to have it remembered.'),
     h('div', { class: 'suggestions' }, ideas.map(([q, hint]) => h('button', { class: 'suggestion', onclick: () => { $('#message-input').value = q; send(); } }, h('b', null, q), h('span', null, hint)))),
-    h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
-      h('span', null, h('b', null, 'New here? Run the guided demo. '), 'It loads six sample conversations, builds memory, and walks through ten steps you can watch.'))));
+    sample ? h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
+      h('span', null, h('b', null, 'Guided demo. '), 'Load the sample conversations (or your own), build memory, and watch ten steps run through the pipeline.')) : null));
   setView('chat');
 }
 
@@ -543,16 +692,23 @@ async function openChat(id) {
     const [s, answers] = await Promise.all([api(userPath(`/sessions/${enc(id)}`)), api(userPath('/answers?limit=500'))]);
     const answerFor = Object.fromEntries(answers.items.filter((a) => a.turn_id).map((a) => [a.turn_id, a.id]));
     box.replaceChildren();
-    if (s.compaction) box.append(h('p', { class: 'muted small', style: { textAlign: 'center' } }, `Compacted: summary v${s.compaction.version} stands in for ${plural(s.compaction.summarised_turn_ids.length, 'earlier turn')} in the prompt; they stay in the transcript and stay citable.`));
+    showContext(s.context);
+    const lastSummarised = s.compaction ? s.compaction.summarised_turn_ids.at(-1) : null;
     const hydrate = [];
     let lastUser = null;
     for (const t of s.transcript) {
-      if (t.role === 'user') { box.append(userTurn(t.content)); lastUser = t.id; continue; }
+      if (t.role === 'user') {
+        box.append(userTurn(t.content));
+        lastUser = t.id;
+        if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
+        continue;
+      }
       const answerId = lastUser && answerFor[lastUser];
       const bot = botTurn({ text: t.content });
       box.append(bot.el);
       if (answerId) hydrate.push([bot, answerId]);
       lastUser = null;
+      if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
     }
     if (!s.transcript.length) box.append(h('p', { class: 'muted', style: { textAlign: 'center', marginTop: '20vh' } }, 'Empty chat. Say something.'));
     box.scrollTop = box.scrollHeight;
@@ -662,15 +818,19 @@ async function send(event) {
     box.scrollTop = box.scrollHeight;
     $('#pipeline-title').textContent = 'Pipeline (live)';
     drawerTimeline.reset('running');
-    const now = $('#now-input').value;
-    const result = await streamPost(userPath(`/sessions/${enc(state.session)}/messages/stream`), { content, now: now || null }, (step) => {
+    const result = await streamPost(userPath(`/sessions/${enc(state.session)}/messages/stream`), { content }, (step) => {
       drawerTimeline.add(step);
       bot.status(NEXT_HINT[step.step] || step.title);
       box.scrollTop = box.scrollHeight;
     });
     drawerTimeline.finish('done');
     bot.fill({ ...result.answer, pipeline: drawerTimeline.events.slice() });
-    if (result.compaction?.compacted_now) toast('This message compacted the session: see "Session context" in the pipeline.');
+    const detail = await api(userPath(`/sessions/${enc(state.session)}`));
+    showContext(detail.context);
+    if (result.compaction?.compacted_now) {
+      box.insertBefore(compactionDivider(detail.compaction), box.lastElementChild.previousElementSibling);
+      toast('The session was compacted: older turns are now a cited summary.');
+    }
     box.scrollTop = box.scrollHeight;
   } catch (err) {
     drawerTimeline.fail(err.message);
@@ -684,18 +844,18 @@ async function send(event) {
 
 async function endSession() {
   if (!state.session || state.busy) return;
-  const mode = $('#end-mode').value;
   const session = state.session;
   setBusy(true);
   setDrawer(true);
   $('#pipeline-title').textContent = 'Dreaming after this session';
   drawerTimeline.reset('running');
   try {
-    const result = await streamPost(userPath(`/sessions/${enc(session)}/end/stream`), { dream: mode }, (step) => drawerTimeline.add(step));
+    const result = await streamPost(userPath(`/sessions/${enc(session)}/end/stream`), { dream: 'auto' }, (step) => drawerTimeline.add(step));
     const ran = result.runs.map((r) => r.kind).join(' + ');
-    drawerTimeline.finish(ran ? `${ran} pass` : 'no dreaming needed');
-    $('#messages').append(h('p', { class: 'muted small', style: { textAlign: 'center' } },
-      `Session ended. ${ran ? `Dreaming ran (${ran}): ${result.runs.map((r) => statsLine(r)).join('; ')}.` : 'No dreaming was needed.'} Start a new chat to see memory used.`));
+    drawerTimeline.finish(ran ? `${ran} pass` : 'memory already up to date');
+    $('#messages').append(h('div', { class: 'end-divider' }, h('b', null, 'Session ended. '),
+      ran ? `Dreaming ran the ${ran} pass: ${result.runs.map((r) => statsLine(r)).join('; ')}. ` : 'Memory was already up to date. ',
+      'Start a new chat to see it remembered.'));
     state.session = null;
     updateChatTitle();
   } catch (err) { drawerTimeline.fail(err.message); } finally { setBusy(false); refreshChats(); }
@@ -721,6 +881,7 @@ function setBusy(busy) {
   state.busy = busy;
   $('#send').disabled = busy;
   $('#end-session').disabled = busy || !state.session;
+  $('#compact').disabled = busy;
   $$('[data-busy]').forEach((b) => { b.disabled = busy; });
 }
 
@@ -730,56 +891,76 @@ function autoGrow() {
   t.style.height = `${Math.min(220, t.scrollHeight)}px`;
 }
 
-/* ================================================================== guided demo */
+/* ================================================================== guided demo (demo profile only) */
 
-const demo = { session: null, session2: null, status: {}, outputs: {} };
+const demo = { session: null, session2: null, trySession: null, status: {}, outputs: {}, source: 'sample', custom: '' };
+const SAMPLE_PREVIEW_DATE = '2026-04-10T09:00:00';
+
+/** Stream one call into a demo step: the pipeline fills in right there, stage by stage. */
+async function demoStream(out, path, body) {
+  const el = h('div', { class: 'pipe' });
+  out.append(el);
+  const view = new PipelineView(el);
+  view.reset('running');
+  try {
+    const result = await streamPost(userPath(path, SAMPLE_USER), body, (e) => view.add(e));
+    view.finish('done');
+    return result;
+  } catch (err) { view.fail(err.message); throw err; }
+}
 
 async function demoAsk(out, sessionId, question) {
-  const r = await demoStream(out, `/sessions/${enc(sessionId)}/messages/stream`, { content: question }, question);
-  out.insertBefore(h('div', { class: 'turn bot-turn' }, h('div', { class: 'bot-avatar' }, icon('bot')), h('div', { class: 'bot' }, answerView({ ...r.answer }, SAMPLE_USER))),
-    out.querySelector('.demo-trace:last-of-type'));
+  out.append(h('div', { class: 'q' }, question));
+  const slot = h('div', { class: 'turn bot-turn' }, h('div', { class: 'bot-avatar' }, icon('bot')), h('div', { class: 'bot' }, h('div', { class: 'status-line' }, h('span', { class: 'spinner' }), 'Running the pipeline…')));
+  out.append(slot);
+  const r = await demoStream(out, `/sessions/${enc(sessionId)}/messages/stream`, { content: question });
+  $('.bot', slot).replaceChildren(...nodes(answerView({ ...r.answer }, SAMPLE_USER)));
   return r;
 }
 
-/** Stream one call into a demo step's output: a live mini pipeline, collapsed afterwards for questions. */
-async function demoStream(out, path, body, question) {
-  if (question) out.append(h('div', { class: 'q' }, question));
-  const list = h('ol', { class: 'steps' });
-  const wf = h('div', { class: 'waterfall' });
-  const status = h('span', { class: 'muted small' });
-  const details = h('details', { class: 'demo-trace', open: true }, h('summary', null, 'Pipeline ', status), wf, list);
-  out.append(details);
-  const t = new Timeline(list, wf, status);
-  t.reset('running');
-  try {
-    const result = await streamPost(userPath(path, SAMPLE_USER), body, (e) => t.add(e));
-    t.finish('done');
-    if (question) details.open = false;
-    return result;
-  } catch (err) { t.fail(err.message); throw err; }
-}
+const askSession = async (key, startedAt) => demo[key] || (demo[key] = (await createSession(SAMPLE_USER, `kalki-chat-${Date.now().toString(36)}`, startedAt)).id);
 
-const askSession = async (key, startedAt) => demo[key] || (demo[key] = (await createSession(SAMPLE_USER, `sample-chat-${Date.now().toString(36)}`, startedAt)).id);
+function parseSessions(text) {
+  let sessions = JSON.parse(text);
+  if (!Array.isArray(sessions)) sessions = sessions.sessions || [sessions];
+  const stamp = Date.now().toString(36);
+  return sessions.map((s, i) => ({ ...s, user_id: SAMPLE_USER, session_id: s.session_id || `custom-${stamp}-${i + 1}` }));
+}
 
 const DEMO_STEPS = [
   {
-    title: 'Load six past conversations',
-    text: 'Ana talked to the agent six times between January and April: a new puppy, a work launch that moved, her daughter\'s school, a rule about units, a vet visit, a trip.',
+    title: 'Load past conversations',
+    text: 'Start from Kalki\'s six sample conversations (a new puppy, a work launch that moved, a daughter starting school, a rule about units, a vet visit, a trip), or paste your own.',
     watch: 'Ingestion only appends transcripts. Nothing is understood yet: there are no notes until dreaming runs.',
+    controls() {
+      const custom = h('textarea', { class: 'input', rows: 7, placeholder: '[{"session_id": "s1", "started_at": "2026-05-01T10:00:00", "turns": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}]' }, demo.custom);
+      custom.addEventListener('input', () => { demo.custom = custom.value; });
+      const box = h('div', { class: 'custom-box', hidden: demo.source !== 'custom' },
+        h('p', { class: 'muted small' }, 'A JSON list of sessions. They load into the demo profile only. Steps 4–10 ask about the sample conversations; with your own data, ask your own questions under "Try it yourself" at the bottom.'),
+        h('div', { class: 'row' }, h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => { const f = e.target.files[0]; if (f) { custom.value = await f.text(); demo.custom = custom.value; } } }),
+          h('button', { class: 'btn ghost small', onclick: async () => { custom.value = await (await fetch('sample-data.json')).text(); demo.custom = custom.value; } }, 'Start from the sample as a template')),
+        custom);
+      const pick = (value) => { demo.source = value; box.hidden = value !== 'custom'; };
+      return h('div', { class: 'source-pick' },
+        h('label', null, h('input', { type: 'radio', name: 'demo-source', checked: demo.source === 'sample', onchange: () => pick('sample') }), ' Kalki\'s sample conversations'),
+        h('label', null, h('input', { type: 'radio', name: 'demo-source', checked: demo.source === 'custom', onchange: () => pick('custom') }), ' My own conversations'),
+        box);
+    },
     async run(out) {
-      const sessions = await (await fetch('sample-data.json')).json();
+      const sessions = demo.source === 'custom' ? parseSessions(demo.custom || '[]') : await (await fetch('sample-data.json')).json();
+      if (!sessions.length) throw new Error('paste at least one session');
       const r = await api('/ingest', { method: 'POST', body: { sessions } });
       out.append(h('p', null, `${r.sessions_added} new sessions, ${r.turns_added} new turns (running it again adds nothing: ingestion is idempotent).`),
-        table(['session', 'date', 'first message'], sessions.map((s) => [s.session_id, s.started_at.slice(0, 10), s.turns[0].content])));
+        table(['session', 'date', 'first message'], sessions.map((s) => [s.session_id, (s.started_at || '').slice(0, 10), short(s.turns[0]?.content || '', 120)])));
     },
   },
   {
     title: 'Let the Dreaming agent build memory',
     text: 'The light pass reads each session, oldest first, and proposes notes and graph relations; plain code checks every proposal. The deep pass verifies notes against the transcript, writes wiki pages, learns skills and compiles the injected context.',
-    watch: 'Open "Extract: sample-4": the Atlas launch note is superseded (February 28 becomes March 15). Open "Recompile injected context" to read the briefing every future prompt starts with.',
+    watch: 'In Extract, the card for kalki-4 supersedes the Atlas note (February 28 becomes March 15). The Injected card holds the briefing every future prompt starts with.',
     async run(out) {
       const r = await demoStream(out, '/dream/stream', { mode: 'deep' });
-      out.append(h('p', null, r.runs.map((run) => `${run.kind}: ${statsLine(run)}`).join(' · ')));
+      out.append(h('p', { class: 'result' }, r.runs.map((run) => `${run.kind} pass: ${statsLine(run)}`).join(' · ')));
     },
   },
   {
@@ -796,37 +977,37 @@ const DEMO_STEPS = [
   {
     title: 'Ask about a fact that changed',
     text: 'A new chat, dated 10 April 2026. The launch date changed in the fourth conversation.',
-    watch: 'The answer should give March 15 and cite sample-4, not the old February 28. In the pipeline, open "Fused evidence" to see both notes, the old one marked superseded.',
-    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'When is the Atlas launch now?'); },
+    watch: 'The answer should give March 15 and cite kalki-4, not the old February 28. The Fuse card lists both notes, the old one marked superseded.',
+    async run(out) { await demoAsk(out, await askSession('session', SAMPLE_PREVIEW_DATE), 'When is the Atlas launch now?'); },
   },
   {
     title: 'A question that needs two hops',
     text: 'The question says "my daughter", but the turn with the answer only says "Priya".',
-    watch: 'In "Search signals", the graph links user → daughter → Priya → kindergarten. That is how the right turn is found without shared words.',
-    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'When does my daughter start school, and where?'); },
+    watch: 'In the Search card, the graph signal links user → daughter → Priya → kindergarten. That is how the right turn is found without shared words.',
+    async run(out) { await demoAsk(out, await askSession('session', SAMPLE_PREVIEW_DATE), 'When does my daughter start school, and where?'); },
   },
   {
     title: 'A preference it should apply unasked',
-    text: 'Ana said in January that she is vegetarian. She doesn\'t mention it now.',
-    watch: 'The suggestion should be vegetarian, citing the January turn. "Prompt assembly" shows the injected context that carries standing preferences into every prompt.',
-    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'Can you suggest a quick dinner recipe for tonight?'); },
+    text: 'Kalki said in January to never suggest recipes with meat, and doesn\'t mention it now.',
+    watch: 'The suggestion should be vegetarian, citing the January turn. The Prompt card shows the injected context that carries standing preferences into every prompt.',
+    async run(out) { await demoAsk(out, await askSession('session', SAMPLE_PREVIEW_DATE), 'Can you suggest a quick dinner recipe for tonight?'); },
   },
   {
-    title: 'Something she never said',
-    text: 'Ana never mentioned a sister.',
+    title: 'Something never said',
+    text: 'Kalki never mentioned a sister.',
     watch: 'The agent should decline instead of guessing: every fact about the past must cite a turn, and there is none to cite.',
-    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), "What's my sister's name?"); },
+    async run(out) { await demoAsk(out, await askSession('session', SAMPLE_PREVIEW_DATE), "What's my sister's name?"); },
   },
   {
     title: 'Tell it something new, then end the session',
     text: 'A new fact arrives in the live chat. When the session ends, the scheduler decides what dreaming runs.',
-    watch: '"Scheduler decision" shows memory debt against the learned threshold. The light pass extracts the new date and supersedes the September note.',
+    watch: 'The Schedule card shows memory debt against the learned threshold. Extract picks up the new date and supersedes the September note.',
     async run(out) {
-      const session = await askSession('session', '2026-04-10T09:00:00');
+      const session = await askSession('session', SAMPLE_PREVIEW_DATE);
       await demoAsk(out, session, "Update: Priya's first day of kindergarten moved to August 28.");
-      out.append(h('p', { class: 'label' }, 'Ending the session (dreaming: the scheduler decides):'));
+      out.append(h('p', { class: 'label' }, 'Ending the session (the scheduler decides what dreaming runs):'));
       const r = await demoStream(out, `/sessions/${enc(session)}/end/stream`, { dream: 'auto' });
-      out.append(h('p', null, r.runs.length ? r.runs.map((run) => `${run.kind}: ${statsLine(run)}`).join(' · ') : 'No dreaming needed.'));
+      out.append(h('p', { class: 'result' }, r.runs.length ? r.runs.map((run) => `${run.kind} pass: ${statsLine(run)}`).join(' · ') : 'Memory was already up to date.'));
     },
   },
   {
@@ -837,14 +1018,14 @@ const DEMO_STEPS = [
   },
   {
     title: 'Forget a conversation',
-    text: 'Ana asks to delete the March 20 chat about the vet visit. Forgetting cascades: notes, graph relations, pages, injected context and answers built on it go too.',
+    text: 'Kalki asks to delete the March 20 chat about the vet visit. Forgetting cascades: notes, graph relations, pages and injected context built on it go too.',
     watch: 'A dry run first lists what would be deleted. Afterwards the agent no longer knows Biscuit\'s weight.',
     async run(out) {
-      const path = userPath('/sessions/sample-5', SAMPLE_USER);
+      const path = userPath('/sessions/kalki-5', SAMPLE_USER);
       const dry = await api(`${path}?dry_run=true`, { method: 'DELETE' });
       out.append(h('p', { class: 'label' }, 'Dry run:'), table(['layer', 'would delete'], Object.entries(dry).filter(([k]) => k !== 'dry_run').map(([k, v]) => [k.replaceAll('_', ' '), v])));
       await api(`${path}?dry_run=false`, { method: 'DELETE' });
-      out.append(h('p', null, 'Deleted.'));
+      out.append(h('p', { class: 'result' }, 'Deleted.'));
       await demoAsk(out, await askSession('session2', '2026-04-12T09:00:00'), 'How much does Biscuit weigh?');
     },
   },
@@ -860,29 +1041,56 @@ function renderDemo() {
     }
   };
   const reset = async () => {
-    const ok = await confirmDialog('Reset the demo?', h('p', null, 'This forgets everything about the sample user (Ana): transcripts, notes, graph, pages, skills and answers.'), { confirm: 'Reset', danger: true });
+    const ok = await confirmDialog('Reset the demo?', h('p', null, 'This forgets everything in the demo profile (Kalki): transcripts, notes, graph, pages, skills and answers. Your own profile is not touched.'), { confirm: 'Reset', danger: true });
     if (!ok) return;
     try { await api(`${userPath('', SAMPLE_USER)}?dry_run=false`, { method: 'DELETE' }); } catch (err) { toast(err.message, true); return; }
-    Object.assign(demo, { session: null, session2: null, status: {}, outputs: {} });
+    Object.assign(demo, { session: null, session2: null, trySession: null, status: {}, outputs: {} });
     toast('Demo reset');
-    await loadUsers();
-    if (state.user === SAMPLE_USER) await refreshChats();
+    await refreshChats();
     renderDemo();
   };
+  // try it yourself: any message to Kalki's memory, with its pipeline
+  const tryInput = h('input', { type: 'text', class: 'try-input', placeholder: 'Ask Kalki\'s memory anything, or tell it something new…' });
+  const tryOut = demo.outputs.try || (demo.outputs.try = h('div', { class: 'demo-out' }));
+  const tryAsk = async () => {
+    const q = tryInput.value.trim();
+    if (!q || state.busy) return;
+    tryInput.value = '';
+    setBusy(true);
+    try { await demoAsk(tryOut, await askSession('trySession', null), q); } catch (err) { tryOut.append(h('div', { class: 'notice' }, err.message)); } finally { setBusy(false); refreshChats(); }
+  };
+  const tryEnd = async () => {
+    if (!demo.trySession || state.busy) return;
+    setBusy(true);
+    try {
+      tryOut.append(h('p', { class: 'label' }, 'Ending this session (the scheduler decides what dreaming runs):'));
+      const r = await demoStream(tryOut, `/sessions/${enc(demo.trySession)}/end/stream`, { dream: 'auto' });
+      tryOut.append(h('p', { class: 'result' }, r.runs.length ? r.runs.map((run) => `${run.kind} pass: ${statsLine(run)}`).join(' · ') : 'Memory was already up to date.'));
+      demo.trySession = null;
+    } catch (err) { tryOut.append(h('div', { class: 'notice' }, err.message)); } finally { setBusy(false); }
+  };
+  tryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryAsk(); });
   page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, 'Ten steps on sample data, each a real call to this server. Run them one by one, or all at once, and open any pipeline step to see what happened inside. ',
+    h('p', { class: 'page-intro' }, 'Ten steps on sample data, each a real call to this server. Every step shows its pipeline filling in stage by stage, then the result. ',
+      'Everything here stays in the demo profile. ',
       state.ready?.llm === 'offline' ? h('b', null, 'With the offline stub model the flow is real but the answers are crude; with your OpenAI key they are real answers.') : null),
     h('div', { class: 'demo-head' },
       h('button', { class: 'btn', 'data-busy': true, onclick: runAll }, icon('play'), 'Run all steps'),
-      h('button', { class: 'btn ghost', onclick: () => switchUser(SAMPLE_USER).then(() => setView('chat')) }, 'Open Ana\'s chats'),
+      h('button', { class: 'btn ghost', onclick: () => renderHero() }, 'Chat as Kalki'),
       h('button', { class: 'btn ghost', 'data-busy': true, onclick: reset }, 'Reset demo')),
     DEMO_STEPS.map((step, i) => {
       const out = demo.outputs[i] || (demo.outputs[i] = h('div', { class: 'demo-out' }));
       return h('div', { class: `demo-step ${demo.status[i] || ''}`, id: `demo-step-${i}` },
         h('div', { class: 'n' }, demo.status[i] === 'done' ? icon('check') : i + 1),
         h('div', { style: { minWidth: '0' } }, h('h3', null, step.title), h('p', null, step.text), h('div', { class: 'watch' }, h('b', null, 'Watch for: '), step.watch),
-          h('button', { class: 'btn ghost small', 'data-busy': true, onclick: () => runDemoStep(i) }, icon('play'), demo.status[i] === 'done' ? 'Run again' : 'Run this step'), out));
-    })));
+          step.controls ? step.controls() : null,
+          h('button', { class: 'btn ghost small run-step', 'data-busy': true, onclick: () => runDemoStep(i) }, icon('play'), demo.status[i] === 'done' ? 'Run again' : 'Run this step'), out));
+    }),
+    h('div', { class: 'demo-step' }, h('div', { class: 'n' }, icon('edit')),
+      h('div', { style: { minWidth: '0' } }, h('h3', null, 'Try it yourself'),
+        h('p', null, 'Ask anything about the loaded conversations, or tell it something new. Each message runs the full pipeline; end the session to have it remembered.'),
+        h('div', { class: 'row' }, tryInput, h('button', { class: 'btn', 'data-busy': true, onclick: tryAsk }, 'Send'), h('button', { class: 'btn ghost', 'data-busy': true, onclick: tryEnd }, 'End session')),
+        tryOut))));
   setBusy(state.busy);
 }
 
@@ -907,9 +1115,13 @@ async function runDemoStep(i) {
   } finally {
     setBusy(false);
     const c = $(`#demo-step-${i}`);
-    if (c) { c.classList.remove('running'); c.classList.add(demo.status[i]); $('.n', c).replaceChildren(...nodes(demo.status[i] === 'done' ? icon('check') : String(i + 1))); }
-    if (i === 0) await loadUsers();
-    if (state.user === SAMPLE_USER) refreshChats();
+    if (c) {
+      c.classList.remove('running');
+      c.classList.add(demo.status[i]);
+      $('.n', c).replaceChildren(...nodes(demo.status[i] === 'done' ? icon('check') : String(i + 1)));
+      $('.run-step', c)?.replaceChildren(icon('play'), demo.status[i] === 'done' ? 'Run again' : 'Run this step');
+    }
+    refreshChats();
   }
   return ok;
 }
@@ -1059,10 +1271,9 @@ async function memSkills() {
 
 async function renderDreaming() {
   const page = $('#view-dreaming');
-  const list = h('ol', { class: 'steps' }, h('li', { class: 'empty' }, 'Run dreaming to watch each step.'));
-  const wf = h('div', { class: 'waterfall' });
-  const timeline = new Timeline(list, wf, null);
-  const mode = h('select', null, h('option', { value: 'deep' }, 'light + deep pass'), h('option', { value: 'light' }, 'light pass only'), h('option', { value: 'auto' }, 'auto: scheduler decides'));
+  const pipeEl = h('div', { class: 'pipe' });
+  const timeline = new PipelineView(pipeEl);
+  timeline.reset('press Run dreaming', 'dream');
   const schedCard = h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Loading…'));
   const history = h('div');
   const loadSched = async () => {
@@ -1081,21 +1292,22 @@ async function renderDreaming() {
   };
   const run = async () => {
     setBusy(true);
-    timeline.reset();
+    timeline.reset('', 'dream');
     try {
-      const r = await streamPost(userPath('/dream/stream'), { mode: mode.value }, (e) => timeline.add(e));
+      const r = await streamPost(userPath('/dream/stream'), { mode: 'deep' }, (e) => timeline.add(e));
       timeline.finish();
       toast(r.runs.length ? `Dreaming finished: ${r.runs.map((x) => x.kind).join(' + ')}` : 'Nothing to do');
     } catch (err) { timeline.fail(err.message); } finally { setBusy(false); loadSched(); }
   };
   page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, `Dreaming turns ${state.user}'s transcripts into memory between sessions. The light pass runs after every session; the deep pass runs when memory debt reaches a threshold the scheduler learns.`),
+    h('p', { class: 'page-intro' }, `Dreaming turns ${isDemo() ? 'Kalki\'s' : 'your'} transcripts into memory between sessions. The light pass runs after every session; the deep pass runs when memory debt reaches a threshold the scheduler learns.`),
     h('div', { class: 'cols' },
       h('div', null, schedCard,
-        h('div', { class: 'card' }, h('h3', null, 'Run dreaming now'), h('div', { class: 'row' }, mode, h('button', { class: 'btn', 'data-busy': true, onclick: run }, icon('play'), 'Run')),
-          h('p', { class: 'muted small' }, 'Light: extract notes from sessions not yet processed. Deep: verify unconfirmed notes against transcripts, rebuild pages, learn skills (gated), recompile the injected context.')),
+        h('div', { class: 'card' }, h('h3', null, 'Run dreaming now'),
+          h('p', { class: 'muted small' }, 'Normally this runs by itself when a chat ends. This runs both passes now: the light pass extracts notes from sessions not yet processed; the deep pass verifies notes against the transcripts, rebuilds pages, learns skills and recompiles the injected context.'),
+          h('div', { class: 'row' }, h('button', { class: 'btn', 'data-busy': true, onclick: run }, icon('play'), 'Run dreaming'))),
         h('div', { class: 'card' }, h('h3', null, 'Run history'), history)),
-      h('div', { class: 'card' }, h('h3', null, 'Live run'), wf, list))));
+      h('div', { class: 'card' }, h('h3', null, 'Live run'), pipeEl))));
   setBusy(state.busy);
   loadSched();
 }
@@ -1113,6 +1325,7 @@ async function renderData() {
     let sessions;
     try { sessions = JSON.parse(text.value); } catch (err) { toast(`Not valid JSON: ${err.message}`, true); return; }
     if (!Array.isArray(sessions)) sessions = sessions.sessions || [sessions];
+    sessions = sessions.map((s) => ({ ...s, user_id: state.user }));  // always into the current profile
     try {
       const r = await api('/ingest', { method: 'POST', body: { sessions } });
       result.textContent = `${r.sessions_added} new sessions, ${r.turns_added} new turns (${r.sessions_seen} seen).`;
@@ -1137,10 +1350,10 @@ async function renderData() {
   const r = state.ready || {};
   page.replaceChildren(h('div', { class: 'page-inner' }, h('div', { class: 'cols-2' },
     h('div', { class: 'card' }, h('h3', null, 'Load past conversations'),
-      h('p', { class: 'muted small' }, 'A JSON list of sessions: ', h('code', null, '[{"session_id", "user_id", "started_at", "turns": [{"role", "content"}]}]'), '. Loading is idempotent.'),
+      h('p', { class: 'muted small' }, `Loads into ${isDemo() ? 'the demo profile (Kalki)' : 'your profile'} only. A JSON list of sessions: `,
+        h('code', null, '[{"session_id", "started_at", "turns": [{"role", "content"}]}]'), '. Loading is idempotent.'),
       h('div', { class: 'row' },
-        h('button', { class: 'btn ghost small', onclick: async () => { text.value = await (await fetch('sample-data.json')).text(); } }, 'Sample: Ana (6 sessions)'),
-        h('button', { class: 'btn ghost small', onclick: async () => { text.value = await (await fetch('demo-sessions.json')).text(); } }, 'Sample: alice (3 sessions)'),
+        isDemo() ? h('button', { class: 'btn ghost small', onclick: async () => { text.value = await (await fetch('sample-data.json')).text(); } }, 'Kalki\'s sample conversations') : null,
         h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => { const f = e.target.files[0]; if (f) text.value = await f.text(); } })),
       text, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: ingest }, 'Ingest'), result)),
     h('div', { class: 'card' }, h('h3', null, 'Forget'),
@@ -1151,7 +1364,7 @@ async function renderData() {
       h('p', null, h('a', { href: '/docs', target: '_blank' }, 'API docs (Swagger)'), ' · ', h('a', { href: '/redoc', target: '_blank' }, 'ReDoc'))))));
   try {
     const sessions = await api(userPath('/sessions?limit=500'));
-    target.replaceChildren(h('option', { value: '' }, `the whole user "${state.user}"`), ...sessions.items.map((s) => h('option', { value: s.id }, `${s.id}${s.title ? ' · ' + short(s.title, 40) : ''}`)));
+    target.replaceChildren(h('option', { value: '' }, isDemo() ? 'everything in the demo profile' : 'everything in your profile'), ...sessions.items.map((s) => h('option', { value: s.id }, `${s.id}${s.title ? ' · ' + short(s.title, 40) : ''}`)));
   } catch (err) { toast(err.message, true); }
 }
 
@@ -1215,17 +1428,13 @@ function decorateIcons() {
 function bind() {
   $('#new-chat').addEventListener('click', newChat);
   $$('.side-link').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
-  $('#user-select').addEventListener('change', async (e) => {
-    if (e.target.value === '__new') {
-      const id = (prompt('New user id (letters, digits, - or _):') || '').trim();
-      if (!id) { e.target.value = state.user; return; }
-      await switchUser(id);
-    } else await switchUser(e.target.value);
-  });
   $('#composer').addEventListener('submit', send);
   $('#message-input').addEventListener('input', autoGrow);
   $('#message-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   $('#end-session').addEventListener('click', endSession);
+  $('#compact').addEventListener('click', compactNow);
+  $('#context-meter').addEventListener('click', (e) => openPopover(e, h('div', null, $('#context-meter').title),
+    h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => { $('#popover').hidden = true; compactNow(); } }, 'Compact now'))));
   $('#toggle-pipeline').addEventListener('click', () => setDrawer(!state.drawer));
   $('#close-drawer').addEventListener('click', () => setDrawer(false));
   $('#open-sidebar').addEventListener('click', () => $('#app').classList.add('side-open'));
@@ -1242,11 +1451,10 @@ async function init() {
   $('#backend').replaceChildren(h('span', { class: `dot ${dot}` }), !r ? 'server unreachable' : r.llm === 'offline' ? 'offline stub model' : `${r.model} · ${r.embedder}`);
   showNotice();
   setDrawer(state.drawer);
-  drawerTimeline.reset();
-  $('#steps').append(h('li', { class: 'empty' }, 'Send a message to watch it go through compaction, retrieval, prompt assembly, the model and both provenance checks.'));
+  drawerIdle();
   await loadUsers();
   await refreshChats();
-  renderHero();
+  if (isDemo()) setView('demo'); else renderHero();
   setBusy(false);
 }
 

@@ -15,19 +15,17 @@
         <div class="brand"><span class="logo"></span><span>Agent Memory</span></div>
         <button id="close-sidebar" class="icon-btn only-mobile" aria-label="Close sidebar" data-icon="close"></button>
       </div>
+      <div id="profiles" class="profile-switch" role="radiogroup" aria-label="Profile"></div>
+      <div id="profile-hint" class="profile-hint"></div>
       <button id="new-chat" class="side-action" data-icon-left="edit">New chat</button>
-      <button class="side-link" data-view="demo" data-icon-left="spark">Guided demo</button>
+      <button class="side-link" data-view="demo" data-profile="demo" data-icon-left="spark">Guided demo</button>
       <div class="side-label">Chats</div>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="side-bottom">
         <button class="side-link" data-view="memory" data-icon-left="brain">Memory</button>
         <button class="side-link" data-view="dreaming" data-icon-left="moon">Dreaming</button>
         <button class="side-link" data-view="data" data-icon-left="database">Data</button>
-        <button class="side-link" data-view="eval" data-icon-left="chart">Evaluation</button>
-        <div class="user-box">
-          <span id="user-avatar" class="avatar"></span>
-          <select id="user-select" aria-label="User"></select>
-        </div>
+        <button class="side-link" data-view="eval" data-profile="demo" data-icon-left="chart">Evaluation</button>
         <div id="backend" class="backend"></div>
       </div>
     </aside>
@@ -38,14 +36,11 @@
       <header class="topbar">
         <button id="open-sidebar" class="icon-btn only-mobile" aria-label="Open sidebar" data-icon="menu"></button>
         <h1 id="view-title">New chat</h1>
+        <span id="profile-tag" class="profile-tag" hidden>Demo profile · Kalki</span>
         <div class="top-actions" id="chat-actions">
-          <select id="end-mode" title="What dreaming does when the session ends" aria-label="Dreaming mode">
-            <option value="auto">Dream: scheduler decides</option>
-            <option value="light">Dream: light pass</option>
-            <option value="deep">Dream: light + deep</option>
-            <option value="none">No dreaming</option>
-          </select>
-          <button id="end-session" class="btn ghost">End session</button>
+          <button id="context-meter" class="ctx" hidden title="How much of the session's context budget the next prompt uses"></button>
+          <button id="compact" class="btn ghost" hidden title="Summarise earlier turns now (like /compact)">Compact</button>
+          <button id="end-session" class="btn ghost" title="End the session: dreaming turns it into memory">End session</button>
           <button id="toggle-pipeline" class="btn ghost" data-icon-left="flow">Pipeline</button>
         </div>
       </header>
@@ -57,9 +52,7 @@
           <div class="composer-box">
             <textarea id="message-input" rows="1" placeholder="Message your agent…" aria-label="Message"></textarea>
             <div class="composer-row">
-              <label class="date-chip" title="The date the agent reasons with (empty: the session's start date)">
-                <span data-icon-left="calendar"></span><input id="now-input" type="date" aria-label="Current date">
-              </label>
+              <span id="composer-hint" class="muted small"></span>
               <button id="send" class="send" type="submit" aria-label="Send" data-icon="up"></button>
             </div>
           </div>
@@ -77,11 +70,10 @@
     <!-- Pipeline drawer -->
     <aside id="drawer" class="drawer" hidden>
       <div class="drawer-head">
-        <div><h2 id="pipeline-title">Pipeline</h2><div id="pipeline-status" class="muted small"></div></div>
+        <h2 id="pipeline-title">Pipeline</h2>
         <button id="close-drawer" class="icon-btn" aria-label="Close pipeline" data-icon="close"></button>
       </div>
-      <div id="waterfall" class="waterfall"></div>
-      <ol id="steps" class="steps"></ol>
+      <div id="pipeline" class="pipe drawer-pipe"></div>
     </aside>
   </div>
 

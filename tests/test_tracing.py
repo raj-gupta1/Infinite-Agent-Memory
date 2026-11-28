@@ -143,4 +143,4 @@ def test_web_console_is_served(tmp_path):
         assert home.status_code == 307 and home.headers["location"] == "/ui/"
         page = c.get("/ui/")
         assert page.status_code == 200 and "Agent Memory Console" in page.text
-        assert c.get("/ui/app.js").status_code == 200 and c.get("/ui/demo-sessions.json").json()[0]["user_id"] == "alice"
+        assert c.get("/ui/app.js").status_code == 200 and c.get("/ui/sample-data.json").json()[0]["user_id"] == "demo"

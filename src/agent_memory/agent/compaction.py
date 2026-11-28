@@ -77,18 +77,23 @@ class Compactor:
             out["window_turn_ids"] = [t.id for t in context.window]
         return context
 
-    def _prepare(self, session_id: str, history: list[Turn]) -> SessionContext:
+    def compact_now(self, session_id: str, history: list[Turn], keep_turns: int = 2) -> SessionContext:
+        """Compact on request (like /compact in Claude's apps): everything but the last
+        `keep_turns` turns goes into the cited summary, whatever the budget."""
+        return self._prepare(session_id, history, force_keep=max(0, keep_turns))
+
+    def _prepare(self, session_id: str, history: list[Turn], force_keep: int | None = None) -> SessionContext:
         s = self.settings
-        if not s.compaction:
+        if not s.compaction and force_keep is None:
             return SessionContext(window=recent_window(history, s.history_budget_tokens), note="compaction off")
         latest = self.store.compactions.latest(session_id)
         upto = latest.upto_idx if latest else -1
         pending = [t for t in history if t.idx > upto]
         base = SessionContext(window=pending, summary=latest.summary if latest else None,
                               summary_turn_ids=list(latest.turn_ids) if latest else [], version=latest.version if latest else None)
-        if _tokens(pending) <= s.history_budget_tokens:
+        if force_keep is None and _tokens(pending) <= s.history_budget_tokens:
             return base  # within budget: reuse the stored summary unchanged (cache-stable)
-        keep = recent_window(pending, s.compact_keep_tokens)
+        keep = pending[len(pending) - force_keep:] if force_keep is not None else recent_window(pending, s.compact_keep_tokens)
         to_compact = pending[: len(pending) - len(keep)]
         if not to_compact:
             return base
