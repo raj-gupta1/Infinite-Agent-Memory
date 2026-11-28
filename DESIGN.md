@@ -19,9 +19,9 @@ file (`.memory/memory.db`), scoped by `user_id`.
 
 | Layer | Holds | Written by | Read by |
 |---|---|---|---|
-| **Transcripts** | Every turn, append-only, with session dates. Ground truth | Ingestion, live chat | Retrieval (BM25), dreaming |
-| **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25), page and core compilation |
-| **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25) |
+| **Transcripts** | Every turn, append-only, with session dates. Ground truth | Ingestion, live chat | Retrieval (BM25 + vectors), dreaming |
+| **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
+| **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
 | **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
 
 ### Data flow
@@ -37,9 +37,13 @@ file (`.memory/memory.db`), scoped by `user_id`.
      turns. Each is confirmed, corrected or retracted.
    - Wiki pages are rebuilt for entities whose notes changed.
    - The injected context is recompiled within its budget. It is rewritten only if the text changes.
-4. **Answer.** For each message, hybrid retrieval searches notes, pages and turns:
-   - note hits expand to the turns they cite;
-   - those are merged with direct turn hits by reciprocal rank fusion and cut to an evidence budget.
+4. **Answer (retrieval-augmented generation).** For each message, hybrid retrieval searches notes, pages and
+   turns, each two ways:
+   - BM25 keyword search (SQLite FTS5);
+   - cosine similarity over `text-embedding-3-small` vectors.
+
+   The two rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
+   cite and are merged with direct turn hits the same way, then cut to an evidence budget.
 
    The model sees the injected context and that evidence, and may call `memory_search` for more. In a live
    chat it may also call `memory_write`. It returns an answer plus claims, each citing turn ids.
@@ -92,10 +96,17 @@ file (`.memory/memory.db`), scoped by `user_id`.
 ("record only failures") cut a frontier model's memory gain. The extract, verify, page, core and answer
 prompts state the purpose and leave salience to the model.
 
-**SQLite with FTS5.**
-- One file, no services, transactions, BM25 search.
-- The store survives restarts by construction and can be inspected with any SQLite client.
-- Embeddings are deliberately left out of the first version, so the evaluation can measure what they add.
+**SQLite with FTS5 for keywords, vectors in the same file, exact search in numpy.**
+- One file, no services, transactions. The store survives restarts by construction and can be inspected with
+  any SQLite client.
+- BM25 catches exact names, ids and dates. Embeddings catch paraphrase ("what sport am I preparing for?"
+  versus "I'm training for a half marathon"). Neither alone is enough, so retrieval fuses both.
+- Vectors are cached by model and content hash, so identical text is embedded once across users and runs.
+  The index is synced incrementally before a search, so only new or changed items are embedded.
+- Search is an exact cosine scan in numpy rather than an approximate index or a separate vector database.
+  Per-user memory is hundreds to tens of thousands of items, so a scan takes milliseconds, results are
+  deterministic, and there is one store to persist and back up. Past a few hundred thousand items per user, an
+  ANN index (`sqlite-vec`, pgvector) becomes worth its complexity.
 
 **Our own agent loop behind a provider-neutral interface.** A hosted memory product would hide exactly what
 this project is meant to design and evaluate. Every model call goes through one `structured()` function with
@@ -129,7 +140,8 @@ recall against benchmark gold evidence.
 | Extract notes per session (light pass) | Small, current, searchable facts; changes become supersessions | One model call per session at ingestion time |
 | Keep and search raw turns too | Robust to extraction misses; citable evidence | More tokens per answer than notes alone |
 | Remove unsupported claims | Hard provenance guarantee | Occasionally drops a correct claim the model failed to cite |
-| BM25 only (no vectors yet) | No embedding service; deterministic | Misses paraphrases with no shared words. `memory_search` lets the model retry with other words |
+| Hybrid BM25 + vectors | Exact terms and paraphrase both retrieved | One embedding call per new item and per query; requires `OPENAI_API_KEY` (BM25-only mode works without it) |
+| Exact numpy scan, no ANN index | Deterministic, no extra service | Linear in items per user; fine at this scale, revisit past ~10^5 items |
 | Injected context fixed for a session | Cache hits; no mid-session drift | New facts reach it only at the next session. In-session they are reached through retrieval |
 | One strong model for every route | Best judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`); a cheaper model for dreaming is a planned experiment |
 
@@ -156,13 +168,12 @@ recall against benchmark gold evidence.
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
-and Claude backends. Tests: 42, all offline.
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Tests: 51, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,
-   full-context and RAG baselines, ablations (no dreaming, notes-only, no injected context, no tool search),
-   and one command that rebuilds results from raw outputs.
-2. Deep dreaming through the Message Batches API.
-3. Optional embeddings, as an ablation.
-4. Entity merging.
-5. Deletion that cascades from a turn to the notes, pages and injected context built on it.
+   full-context and RAG baselines, ablations (BM25 vs vectors vs hybrid, no dreaming, notes-only, no
+   injected context, no tool search), and one command that rebuilds results from raw outputs.
+2. Deep dreaming through a batch API.
+3. Entity merging.
+4. Deletion that cascades from a turn to the notes, pages and injected context built on it.

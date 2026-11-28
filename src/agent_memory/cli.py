@@ -10,6 +10,7 @@ from . import __version__
 from .agent import MemoryAgent
 from .config import Settings
 from .dreaming import Dreamer
+from .embeddings import VectorIndex, make_embedder
 from .llm import make_llm
 from .ingest import ingest_sessions, load_sessions, log_turn
 from .models import Answer, Session
@@ -21,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"agent-memory {__version__}")
     parser.add_argument("--db", help="path to the memory database (default: $AGENT_MEMORY_DB or .memory/memory.db)")
     parser.add_argument("--llm", choices=["openai", "anthropic", "offline"], help="model backend (default: openai)")
+    parser.add_argument("--retrieval", choices=["hybrid", "bm25", "vector"], help="retrieval mode (default: hybrid)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("config", help="print the resolved configuration")
@@ -34,6 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("dream", help="run the Dreaming agent for a user")
     p.add_argument("--user", required=True)
     p.add_argument("--light-only", action="store_true", help="extract notes only; skip verify, pages and core")
+
+    p = sub.add_parser("index", help="embed a user's turns, notes and pages for vector search (incremental)")
+    p.add_argument("--user", help="one user (default: every user)")
 
     p = sub.add_parser("notes", help="list a user's memory notes")
     p.add_argument("--user", required=True)
@@ -66,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def settings_from_args(args: argparse.Namespace) -> Settings:
-    return Settings.from_env(db_path=args.db, llm=args.llm)
+    return Settings.from_env(db_path=args.db, llm=args.llm, retrieval=args.retrieval)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -89,7 +94,22 @@ def main(argv: list[str] | None = None) -> int:
             llm = make_llm(settings)
             dreamer = Dreamer(store, llm, settings)
             runs = [dreamer.light_pass(args.user)] if args.light_only else dreamer.run(args.user)
-            print(json.dumps({"runs": [r.as_dict() for r in runs], "usage": llm.usage_log.as_dict()}, indent=2))
+            out = {"runs": [r.as_dict() for r in runs], "usage": llm.usage_log.as_dict()}
+            embedder = make_embedder(settings)
+            if embedder is not None:  # keep vector search current with the new notes and pages
+                out["indexed"] = VectorIndex(store, embedder).sync(args.user)
+                out["embedding_usage"] = embedder.usage
+            print(json.dumps(out, indent=2))
+            return 0
+        if args.command == "index":
+            embedder = make_embedder(settings)
+            if embedder is None:
+                print("vector search is off (retrieval=bm25 or embedder=none)", file=sys.stderr)
+                return 1
+            index = VectorIndex(store, embedder)
+            users = [args.user] if args.user else store.list_users()
+            out = {"model": embedder.model, "indexed": {u: index.sync(u) for u in users}, "embedding_usage": embedder.usage}
+            print(json.dumps(out, indent=2))
             return 0
         if args.command == "notes":
             for n in store.notes_for_user(args.user, status=None if args.all else "active"):
