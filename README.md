@@ -19,7 +19,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 59 tests, offline, about 1 second
+uv run pytest          # 67 tests, offline, about 1 second
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -50,6 +50,7 @@ uv run agent-memory notes --user alice --all     # notes with their source turns
 uv run agent-memory note N3                      # one note: sources and version history
 uv run agent-memory pages --user alice
 uv run agent-memory core --user alice            # the injected context
+uv run agent-memory graph --user alice           # entities and dated relations
 
 # 4. Ask a question; every claim cites turn ids
 uv run agent-memory ask --user alice "When is the Atlas launch now?"
@@ -95,6 +96,7 @@ dreaming scheduler decides what runs (see below). `--dream none|light|deep` over
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID]` | Each claim with its source turns, session dates and derived notes |
+| `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
 | `config` | Print the resolved configuration |
 
@@ -111,6 +113,7 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_MAX_TOOL_ROUNDS`;
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
+- `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
 - `AGENT_MEMORY_DREAM_POLICY` and `AGENT_MEMORY_DREAM_EVERY_N`;
 - `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8).
 
@@ -140,6 +143,7 @@ src/agent_memory/
     transcripts.py       sessions + turns (append-only, BM25)
     notes.py             notes, source links, version history, optimistic concurrency
     representations.py   wiki pages and injected context (versioned)
+    graph.py             memory graph: entities, aliases, dated relations, bounded neighbourhood walk
     vectors.py           embedding cache + per-user vector index
     runs.py              dreaming runs, processed sessions, scheduler state
     answers.py           answer records for provenance tracing

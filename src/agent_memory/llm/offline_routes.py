@@ -44,6 +44,8 @@ def _extract(payload: dict) -> dict:
         ops.append({
             "op": op, "note_id": match["id"] if op == "supersede" else "", "entity": entity, "kind": "fact",
             "text": turn["content"][:240], "event_date": "", "source_turn_ids": [turn["id"]], "reason": "offline stub",
+            "relations": ([] if entity == "user" else
+                          [{"subject": "user", "predicate": "mentioned", "object": entity, "object_is_entity": True}]),
         })
     return {"operations": ops}
 

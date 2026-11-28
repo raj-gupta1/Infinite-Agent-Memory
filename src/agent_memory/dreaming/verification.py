@@ -78,7 +78,9 @@ class VerifyStep:
                     op="correct", run_id=run)
                 self.store.notes.update(note.id, expected_version=note.version, op="corrected", run_id=run,
                                         status="superseded", superseded_by=new.id)
+                self.store.graph.retire_for_note(note.id, "superseded", None)
                 stats.corrected += 1
                 return
             self.store.notes.update(note.id, expected_version=note.version, op="unsupported", run_id=run, status="retracted")
+            self.store.graph.retire_for_note(note.id, "retracted", None)
             stats.unsupported += 1

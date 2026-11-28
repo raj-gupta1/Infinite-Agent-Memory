@@ -83,6 +83,44 @@ class CoreMemory(BaseModel):
     updated_at: str | None = None
 
 
+class Entity(BaseModel):
+    """A node of the memory graph: a person, pet, place, project or thing."""
+
+    id: str
+    user_id: str
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+
+
+class Relation(BaseModel):
+    """A dated edge of the memory graph: subject --predicate--> object.
+
+    The object is another entity or a literal value (a date, an amount).
+    Every relation comes from one note and keeps that note's source turns, so
+    a graph fact is as traceable as the note it was extracted with; when the
+    note is superseded or retracted, so is the relation.
+    """
+
+    id: str
+    user_id: str
+    subject_id: str
+    subject: str
+    predicate: str
+    object_id: str | None = None  # None when the object is a literal value
+    object: str
+    valid_from: str | None = None
+    valid_to: str | None = None
+    status: NoteStatus = "active"
+    note_id: str | None = None
+    source_turn_ids: list[str] = Field(default_factory=list)
+    hop: int = 0  # distance from the query's entities, set by neighbourhood search
+
+    def render(self) -> str:
+        when = f" (from {self.valid_from}" + (f" until {self.valid_to})" if self.valid_to else ")") if self.valid_from else ""
+        state = "" if self.status == "active" else f" [{self.status}]"
+        return f"{self.subject} --{self.predicate}--> {self.object}{when}{state}"
+
+
 class Claim(BaseModel):
     """One factual statement in an answer, with the turns that support it."""
 

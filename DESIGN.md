@@ -22,6 +22,7 @@ file (`.memory/memory.db`), scoped by `user_id`.
 | **Transcripts** | Every turn, append-only, with session dates. Ground truth | Ingestion, live chat | Retrieval (BM25 + vectors), dreaming |
 | **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
 | **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
+| **Memory graph** | Entities (with aliases) and dated relations such as `user --has_daughter--> Priya`. Each relation belongs to a note and copies its source turns | Dreaming (light pass, in the same call as the notes); retired when its note is superseded or retracted | Retrieval (BM25 seeds + a walk of one or two links) |
 | **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
 
 ### Data flow
@@ -42,7 +43,8 @@ file (`.memory/memory.db`), scoped by `user_id`.
    - BM25 keyword search (SQLite FTS5);
    - cosine similarity over `text-embedding-3-small` vectors.
 
-   The two rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
+   The memory graph adds one more ranking: relations within two links of the entities the message mentions,
+   each pointing to its note and source turns. All rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
    cite and are merged with direct turn hits the same way, then cut to an evidence budget.
 
    The model sees the injected context and that evidence, and may call `memory_search` for more. In a live
@@ -105,6 +107,17 @@ file (`.memory/memory.db`), scoped by `user_id`.
 - The Anthropic post leaves cadence open and suggests tuning it, for example by how often memories are
   accessed. Online adaptation handles drift. The starting threshold and the weights are hyper-parameters,
   tuned on the evaluation's dev split.
+
+**A memory graph next to the wiki pages, inside the same SQLite file.**
+- **What it adds:** reasoning, more than speed. Per-user lookups were already milliseconds. Links let
+  retrieval cross sessions: "my daughter" leads to a `has_daughter` relation, then to Priya, then to the turn
+  about her kindergarten date, which shares no words with the question (`tests/test_graph.py`).
+- **Time and provenance:** relations carry validity windows and their note's provenance, and retire with it.
+- **Cost:** the light pass emits relations in the call it already makes, so no extra model call.
+- **Storage:** two tables and a bounded breadth-first walk, which caps relations per node so the "user" hub
+  doesn't flood results. A separate graph database would add a service and split persistence for no gain at
+  this size.
+- **Evaluation:** pages only, graph only, and both are compared before deciding what stays.
 
 **Modular by component.**
 - Each architecture component is its own package: `storage` (one repository per layer), `ingestion`, `llm`,
@@ -190,7 +203,7 @@ recall against benchmark gold evidence.
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
-and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Tests: 59, all offline.
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Tests: 67, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,

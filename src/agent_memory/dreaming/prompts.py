@@ -42,7 +42,26 @@ Express every change as an operation:
 - confirm: this session restates an existing note without changing it.
 - retract: this session shows an existing note was wrong and there is nothing to replace it with.
 Every operation cites the ids of the turns in THIS session that support it. Use the entity name already used
-by existing notes when it is the same entity. Return an empty list if nothing is worth remembering."""
+by existing notes when it is the same entity. Return an empty list if nothing is worth remembering.
+
+For add and supersede, also state the note as relations (subject, predicate, object), so later questions can
+follow links between people, places and things across sessions. Subject and object are entity names; use
+"user" for the user. When the object is a value rather than an entity (a date, a number, an amount), set
+object_is_entity to false. Predicates are short snake_case phrases such as has_daughter, works_at or
+launch_date. To record that two names mean the same entity (a nickname, "my mom" and her name), use the
+predicate same_as. Leave relations empty when the note is not about a relationship or attribute."""
+
+RELATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "subject": {"type": "string"},
+        "predicate": {"type": "string", "description": "snake_case, e.g. has_daughter, launch_date, same_as"},
+        "object": {"type": "string"},
+        "object_is_entity": {"type": "boolean"},
+    },
+    "required": ["subject", "predicate", "object", "object_is_entity"],
+    "additionalProperties": False,
+}
 
 OPERATION_SCHEMA = {
     "type": "object",
@@ -55,8 +74,9 @@ OPERATION_SCHEMA = {
         "event_date": {"type": "string", "description": "YYYY-MM-DD or YYYY-MM, or empty"},
         "source_turn_ids": {"type": "array", "items": {"type": "string"}},
         "reason": {"type": "string"},
+        "relations": {"type": "array", "items": RELATION_SCHEMA},
     },
-    "required": ["op", "note_id", "entity", "kind", "text", "event_date", "source_turn_ids", "reason"],
+    "required": ["op", "note_id", "entity", "kind", "text", "event_date", "source_turn_ids", "reason", "relations"],
     "additionalProperties": False,
 }
 

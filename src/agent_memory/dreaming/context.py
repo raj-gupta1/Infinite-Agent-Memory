@@ -20,6 +20,7 @@ class DreamStats:
     superseded: int = 0
     confirmed: int = 0
     retracted: int = 0
+    relations: int = 0
     checked: int = 0
     verified: int = 0
     corrected: int = 0
