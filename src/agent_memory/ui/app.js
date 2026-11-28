@@ -13,7 +13,7 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER, eval: SAMPLE_USER };  // explainers live in the demo profile; yours is just your memory
+const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER };  // Evaluation is in both: real runs in yours, free practice runs in the demo  // explainers live in the demo profile; yours is just your memory
 const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
@@ -1566,8 +1566,14 @@ async function renderEval() {
     h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body));
   renderRunControls(runBox);
   try {
-    const runs = await api('/eval/runs');
-    if (!runs.length) { body.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No results yet. Run a config above; the offline smoke tests are free.'))); return; }
+    const runs = (await api('/eval/runs')).filter((x) => (isDemo() ? x.llm === 'offline' : x.llm !== 'offline'));
+    if (!runs.length) {
+      sel.hidden = true;
+      body.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'muted' }, isDemo()
+        ? 'No practice runs yet. Start one above: it is free.'
+        : 'No results yet. Real runs need an API key in .env; start with LoCoMo (the cheapest). The free practice runs are in the demo profile.')));
+      return;
+    }
     const current = store.get('am.evalRun');
     const name = runs.some((x) => x.name === current) ? current : runs.at(-1).name;
     sel.replaceChildren(...runs.map((x) => h('option', { value: x.name, selected: x.name === name }, `${x.name} · ${x.dataset} · ${x.questions} questions${x.llm === 'offline' ? ' · offline stub' : ''}`)));
@@ -1595,7 +1601,10 @@ function evalMethod() {
 async function renderRunControls(box) {
   let configs = [];
   try { configs = await api('/eval/configs'); } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); return; }
-  const pick = h('select', null, configs.filter((c) => !c.error).map((c) => h('option', { value: c.id },
+  configs = configs.filter((c) => !c.error && (isDemo() ? c.llm === 'offline' : c.llm !== 'offline'));  // demo: free practice runs; yours: real ones
+  if (!configs.length) { box.replaceChildren(h('p', { class: 'muted' }, 'No configs for this profile in evals/.')); return; }
+  const preferred = configs.find((c) => c.id === 'locomo')?.id;  // the cheapest real run comes first
+  const pick = h('select', null, configs.filter((c) => !c.error).map((c) => h('option', { value: c.id, selected: c.id === preferred },
     `${c.id} · ${c.benchmark === 'locomo' ? 'LoCoMo' : 'LongMemEval'} · ${c.n || 'all'} questions · ${c.llm === 'offline' ? 'free (offline stub)' : `${c.model}`}`)));
   const info = h('div');
   const progress = h('div');
@@ -1625,7 +1634,11 @@ async function renderRunControls(box) {
     }
     try { followJob(await api('/eval/run', { method: 'POST', body: { config: c.id, confirm } }), progress); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
   };
-  box.replaceChildren(h('h3', null, 'Run an evaluation'), h('div', { class: 'row' }, pick, planBtn, runBtn), info, progress);
+  box.replaceChildren(h('h3', null, isDemo() ? 'Practice run (free)' : 'Run an evaluation'),
+    h('p', { class: 'muted small' }, isDemo()
+      ? 'Runs the whole pipeline on a small sample with the offline stub model: no key, no cost. The numbers show that every step works, not how good the memory is. Real runs are in your own profile.'
+      : 'Runs a benchmark with your model and judge. It costs money: Plan shows the size first, and Run asks before spending.'),
+    h('div', { class: 'row' }, pick, planBtn, runBtn), info, progress);
   describe();
   setBusy(state.busy);
 }
@@ -1855,9 +1868,10 @@ async function init() {
   drawerIdle();
   await loadUsers();
   await refreshChats();
-  if (parseRoute().view) await applyRoute();  // opened at a page's address
-  else if (isDemo()) setView('demo');
-  else renderHero();
+  const route = parseRoute();
+  if (route.view && !(route.view === 'chat' && !route.id)) await applyRoute();  // opened at a page's address
+  else if (isDemo() && !route.view) setView('demo');
+  else renderHero();  // always renders a view, which also shows only this profile's links
   setBusy(false);
 }
 
