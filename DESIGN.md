@@ -267,7 +267,8 @@ that shows every step as it runs. The evaluation pipeline on LongMemEval: no-mem
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
 (`EVAL.md`), now also LoCoMo, with Mem0 run in the same harness as a competitor and the
-runs startable from the console. Tests: 135, all offline.
+runs startable from the console. Tests: 135, all offline, plus 25 browser tests of the console
+(`tests/test_console_ui.py`, headless Chromium) that pin down what each profile shows and the main flows.
 
 **Next:**
 1. **Run the evaluation with a real model** (needs an API key): LoCoMo first (about 9.7M input tokens for 200
