@@ -14,23 +14,28 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..config import Settings
-from ..domain import Answer, Turn
+from ..domain import Answer, Skill, Turn
 from ..llm import LLM
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
-from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA
+from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, skills_index
 from .provenance import check_claims, claim_support, final_answer_text
 from .tools import MemoryTools, history_messages
 
 
-def injected_block(store: MemoryStore, user_id: str) -> str | None:
-    """The injected context as one stable text block (same bytes until dreaming changes it)."""
+def injected_block(store: MemoryStore, user_id: str, learned_skills: list[Skill] | None = None) -> str | None:
+    """Per-user context as one stable block: the injected briefing plus the
+    index of this user's learned skills. Same bytes until dreaming changes it,
+    so it stays a prompt-cache hit for the whole session."""
+    parts = []
     core = store.core.get(user_id)
-    if core is None or not core.body.strip():
-        return None
-    sources = "\n".join(f"[{n.id}] -> {', '.join(n.source_turn_ids)}" for n in store.notes.get_many(core.source_note_ids))
-    return (f"Injected context (memory briefing, version {core.version}):\n{core.body}\n\n"
-            f"Sources of the notes cited above (cite these turn ids):\n{sources or '(none)'}")
+    if core is not None and core.body.strip():
+        sources = "\n".join(f"[{n.id}] -> {', '.join(n.source_turn_ids)}" for n in store.notes.get_many(core.source_note_ids))
+        parts.append(f"Injected context (memory briefing, version {core.version}):\n{core.body}\n\n"
+                     f"Sources of the notes cited above (cite these turn ids):\n{sources or '(none)'}")
+    if learned_skills:
+        parts.append("Skills learned for this user (load with load_skill):\n" + skills_index(learned_skills))
+    return "\n\n".join(parts) or None
 
 
 class MemoryAgent:
@@ -40,8 +45,11 @@ class MemoryAgent:
         self.settings = settings
         self.retriever = retriever
 
+    def skills_for(self, user_id: str) -> list[Skill]:
+        return self.store.skills.active_for(user_id) if self.settings.skills else []
+
     def answer(self, user_id: str, question: str, *, now: str | None = None, history: list[Turn] | None = None,
-               current_turn: Turn | None = None, save: bool = True) -> Answer:
+               current_turn: Turn | None = None, save: bool = True, skills: list[Skill] | None = None) -> Answer:
         """Answer one message. In a live chat, `history` holds the session's
         earlier turns and `current_turn` the logged turn of this message;
         both are citable, and memory_write is offered."""
@@ -58,12 +66,18 @@ class MemoryAgent:
             evidence.merge(Evidence(turns=self.store.transcripts.get_turns(t for n in core_notes for t in n.source_turn_ids)))
         evidence.merge(Evidence(turns=live))  # the session's own turns are visible in the conversation
 
+        skills = self.skills_for(user_id) if skills is None else skills  # an override lets the gate compare
+        global_skills = [k for k in skills if k.is_global]
+        learned = [k for k in skills if not k.is_global]
+        instructions = ANSWER_INSTRUCTIONS
+        if global_skills:  # global skills change only on deploy: they belong to the frozen first block
+            instructions += "\n\nSkills index:\n" + skills_index(global_skills)
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            live_ids if current_turn else set())
+                            live_ids if current_turn else set(), skills)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
         result = self.llm.structured(
-            route="answer", instructions=ANSWER_INSTRUCTIONS, injected=injected_block(self.store, user_id),
+            route="answer", instructions=instructions, injected=injected_block(self.store, user_id, learned),
             user_content=f"Current date: {now}\n\nEvidence retrieved for this message:\n"
                          f"{format_evidence(self.store, shown)}\n\n{label}: {question}",
             history=history_messages(history), schema=ANSWER_SCHEMA, effort=self.settings.answer_effort,
@@ -87,6 +101,8 @@ class MemoryAgent:
                 "core_version": core.version if core else None,
                 "tool_calls": tools.log,
                 "notes_written": tools.written,
+                "skills_offered": [k.id for k in skills],
+                "skills_loaded": tools.loaded_skills,
                 "model": result.model,
             })
             answer.id = self.store.answers.save(record)

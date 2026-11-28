@@ -121,6 +121,36 @@ class Relation(BaseModel):
         return f"{self.subject} --{self.predicate}--> {self.object}{when}{state}"
 
 
+SkillStatus = Literal["proposed", "active", "rejected", "superseded", "retired"]
+
+
+class Skill(BaseModel):
+    """Procedural memory: how to act for a kind of request.
+
+    Global skills (user_id "*") ship with the system as SKILL.md files. Learned
+    skills are written by dreaming from one user's rules and preferences; they
+    cite the notes (and so the turns) they rest on, start as proposals, and
+    become active only after passing the skill gate.
+    """
+
+    id: str
+    user_id: str
+    name: str
+    description: str  # when to use it: the only part the model sees until it loads the skill
+    body: str
+    status: SkillStatus = "proposed"
+    origin: Literal["seed", "learned", "manual"] = "learned"
+    source_note_ids: list[str] = Field(default_factory=list)
+    gate_report: dict = Field(default_factory=dict)
+    version: int = 1
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    @property
+    def is_global(self) -> bool:
+        return self.user_id == "*"
+
+
 class Claim(BaseModel):
     """One factual statement in an answer, with the turns that support it."""
 

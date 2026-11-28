@@ -11,7 +11,8 @@ configuration, and tests can inject fakes.
       embedder   embeddings.make_embedder      text-embedding-3-small | offline | none
       index      embeddings.VectorIndex
       retriever  retrieval.Retriever           hybrid | bm25 | vector
-      dreamer    dreaming.Dreamer              light + deep passes
+      dreamer    dreaming.Dreamer              light + deep passes (verify, pages, skills, core)
+      skill_gate dreaming.make_gate            replay | manual | auto
       scheduler  dreaming.DreamScheduler       adaptive | fixed
       agent      agent.MemoryAgent             answers with provenance
 
@@ -30,14 +31,14 @@ from typing import TypeVar
 from .agent import MemoryAgent
 from .concurrency import parallel_map
 from .config import Settings
-from .dreaming import Dreamer, DreamScheduler, DreamStats
+from .dreaming import Dreamer, DreamScheduler, DreamStats, SkillGate, make_gate
 from .dreaming.scheduler import ScheduleOutcome
 from .embeddings import Embedder, VectorIndex, make_embedder
 from .ingestion import IngestReport, SessionInput, ingest_sessions, load_sessions
 from .llm import LLM, make_llm
 from .retrieval import Retriever
 from .storage import MemoryStore
-from .domain import Answer
+from .domain import Answer, Skill
 
 T = TypeVar("T")
 _UNSET = object()
@@ -78,8 +79,15 @@ class MemorySystem:
         return Retriever(self.store, self.settings, self.index if self.settings.retrieval != "bm25" else None)
 
     @cached_property
+    def skill_gate(self) -> SkillGate:
+        def replay_answer(user_id: str, question: str, now: str | None, skills: list[Skill]) -> str:
+            return self.agent.answer(user_id, question, now=now, save=False, skills=skills).answer
+
+        return make_gate(self.settings, self.store, self.llm, replay_answer)
+
+    @cached_property
     def dreamer(self) -> Dreamer:
-        return Dreamer(self.store, self.llm, self.settings)
+        return Dreamer(self.store, self.llm, self.settings, self.skill_gate if self.settings.skills else None)
 
     @cached_property
     def scheduler(self) -> DreamScheduler:
@@ -87,7 +95,14 @@ class MemorySystem:
 
     @cached_property
     def agent(self) -> MemoryAgent:
+        self.seed_skills()
         return MemoryAgent(self.store, self.llm, self.settings, self.retriever)
+
+    def seed_skills(self) -> list[Skill]:
+        """Load built-in skills from settings.skills_dir (idempotent: unchanged files are skipped)."""
+        if not self.settings.skills:
+            return []
+        return self.store.skills.sync_global(self.settings.skills_dir)
 
     # ------------------------------------------------------------------ use cases
 
@@ -144,6 +159,7 @@ def for_each_user(settings: Settings, user_ids: list[str], fn: Callable[[MemoryS
     """
     shared = MemorySystem(settings, llm=llm, embedder=embedder)
     model, emb = shared.llm, shared.embedder
+    shared.seed_skills()  # once, before workers start, so they never race to seed
     shared.close()
 
     def work(user_id: str) -> T:

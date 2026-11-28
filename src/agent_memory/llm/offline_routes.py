@@ -86,3 +86,32 @@ def _answer(payload: dict) -> dict:
     if not claims:
         return {"answer": "I don't remember that.", "claims": [], "abstain": True}
     return {"answer": " ".join(c["text"] for c in claims), "claims": claims, "abstain": False}
+
+
+@offline_route("skill")
+def _skill(payload: dict) -> dict:
+    """One 'user-preferences' skill listing the user's rule and preference notes."""
+    notes = payload.get("notes", [])
+    if not notes:
+        return {"operations": []}
+    body = "Follow these standing instructions from the user:\n" + "\n".join(f"- {n['text']} [{n['id']}]" for n in notes)
+    current = {k["name"]: k for k in payload.get("skills", [])}
+    if current.get("user-preferences", {}).get("body") == body:
+        return {"operations": []}
+    op = "update" if "user-preferences" in current else "create"
+    return {"operations": [{
+        "op": op, "name": "user-preferences",
+        "description": "Use for any recommendation, plan or formatting request: the user's standing instructions.",
+        "body": body, "source_note_ids": [n["id"] for n in notes], "reason": "offline stub",
+    }]}
+
+
+@offline_route("skill_judge")
+def _skill_judge(payload: dict) -> dict:
+    """Prefer the reply that echoes more of the user's rules; tie otherwise."""
+    from ..text import content_words
+
+    rules = set().union(*(content_words(r) for r in payload.get("rules", []))) if payload.get("rules") else set()
+    a = len(rules & content_words(payload.get("a", "")))
+    b = len(rules & content_words(payload.get("b", "")))
+    return {"better": "A" if a > b else "B" if b > a else "tie", "reason": f"rule overlap {a} vs {b}"}
