@@ -32,7 +32,7 @@ file (`.memory/memory.db`), scoped by `user_id`.
    notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
    drops any operation whose sources are not turns of that session, that contains a credential, or that
    references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
-3. **Deep dreaming (nightly, or every N sessions).**
+3. **Deep dreaming (when the scheduler says it is due).**
    - Notes marked unconfirmed (weak lexical support, or written in-session) are verified against their source
      turns. Each is confirmed, corrected or retracted.
    - Wiki pages are rebuilt for entities whose notes changed.
@@ -91,6 +91,27 @@ file (`.memory/memory.db`), scoped by `user_id`.
 - Selecting work, validating sources, scanning for secrets, enforcing the budget and committing versions are
   deterministic code.
 - A model mistake therefore cannot write an unsourced note, a credential, or a note for another user.
+
+**Dreaming is scheduled by memory debt, and the schedule learns per user.**
+- The light pass runs after every session: it costs one call and keeps notes current.
+- The deep pass costs more, so it runs when debt reaches a threshold. Debt is sessions since the last deep
+  pass, plus 0.5 × unconfirmed notes, plus 0.1 × notes changed since then.
+- After each deep pass the threshold adapts to its correction rate:
+  - over 20% of checked notes corrected or retracted: memory drifts for this user, so the threshold is
+    multiplied by 0.7 (dream sooner);
+  - under 5%: deep passes are wasted, so it is multiplied by 1.3 (dream later);
+  - always within bounds.
+- A fixed policy ("every N sessions") is available as a baseline.
+- The Anthropic post leaves cadence open and suggests tuning it, for example by how often memories are
+  accessed. Online adaptation handles drift. The starting threshold and the weights are hyper-parameters,
+  tuned on the evaluation's dev split.
+
+**Modular by component.**
+- Each architecture component is its own package: `storage` (one repository per layer), `ingestion`, `llm`,
+  `embeddings`, `retrieval`, `dreaming` (one module per step), `agent`.
+- Each depends only on `domain` types and on interfaces (`LLM`, `Embedder`, `DreamPolicy`).
+- A single composition root (`app.py`) wires concrete implementations from settings.
+- Backends, retrieval modes and policies change by configuration. Tests inject fakes through constructors.
 
 **Prompts say what memory is for, not how to use it.** The Anthropic post reports that a prescriptive rule
 ("record only failures") cut a frontier model's memory gain. The extract, verify, page, core and answer
@@ -160,7 +181,8 @@ recall against benchmark gold evidence.
 - **Prompt injection through transcripts.** Turn text is shown as quoted data in user content. It never enters
   the system prompt, and tools can only read or append memory for the same user.
 - **Cost of dreaming on long histories.** One call per session plus deep-pass calls. Mitigations: incremental
-  passes (processed sessions are skipped), caching, and the Batch API (planned) for offline runs.
+  passes (processed sessions are skipped), a deep pass only when due, deep-pass model calls run in parallel,
+  users processed in parallel, and caching. A batch API is planned for offline runs.
 - **The offline stub is not a model.** It exists so tests and demos run without a key. It is never used for
   reported numbers.
 
@@ -168,7 +190,7 @@ recall against benchmark gold evidence.
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
-and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Tests: 51, all offline.
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Tests: 59, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,

@@ -19,12 +19,16 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 51 tests, offline, about 1 second
+uv run pytest          # 59 tests, offline, about 1 second
+cp .env.example .env   # then put your OpenAI key in .env
 ```
 
-The default backend is OpenAI. Set your key in your shell (`export OPENAI_API_KEY=...`) and choose the
-model with `AGENT_MEMORY_MODEL` (default `gpt-5.5`). If the model doesn't accept `reasoning_effort`, set
-`AGENT_MEMORY_REASONING=0`. To use Claude instead, pass `--llm anthropic` and set `ANTHROPIC_API_KEY`.
+Configuration lives in `.env`, which is git-ignored. `.env.example` lists every setting. Variables exported
+in your shell override the file. The default backend is OpenAI with `gpt-5.5` for the model and
+`text-embedding-3-small` for embeddings.
+
+- If the model doesn't accept `reasoning_effort`, set `AGENT_MEMORY_REASONING=0`.
+- To use Claude instead, set `AGENT_MEMORY_LLM=anthropic` and `ANTHROPIC_API_KEY`.
 
 Without a key, add `--llm offline` (or `export AGENT_MEMORY_LLM=offline`) to use the deterministic stub
 model. It runs every command end to end, but its answers are crude. It exists for tests and demos, not for
@@ -36,7 +40,9 @@ results.
 # 1. Ingest three example sessions for user "alice"
 uv run agent-memory ingest examples/sessions.json
 
-# 2. Run the Dreaming agent: light pass (extract notes) + deep pass (verify, pages, injected context)
+# 2. Run the Dreaming agent: light pass (extract notes) + deep pass (verify, pages, injected context).
+#    Use --auto to let the scheduler decide whether a deep pass is due, or --all-users to process every
+#    user in parallel.
 uv run agent-memory dream --user alice
 
 # 3. Inspect memory
@@ -62,8 +68,22 @@ uv run agent-memory chat --user sam --message "My daughter Priya starts kinderga
 uv run agent-memory chat --user sam --message "When does Priya start kindergarten?"
 ```
 
-Run `chat` without `--message` for an interactive session (type `exit` to end it). `--dream deep` also runs
-the deep pass at the end.
+Run `chat` without `--message` for an interactive session (type `exit` to end it). When a session ends, the
+dreaming scheduler decides what runs (see below). `--dream none|light|deep` overrides it.
+
+### When dreaming runs
+
+- **Light pass:** after every session. It costs one model call per new session and keeps notes current.
+- **Deep pass:** runs when the scheduler's policy says it is due (`AGENT_MEMORY_DREAM_POLICY`):
+  - `fixed`: every `AGENT_MEMORY_DREAM_EVERY_N` sessions.
+  - `adaptive` (default): when the "memory debt" reaches a threshold. Debt counts sessions since the last
+    deep pass, plus weighted counts of unconfirmed notes and changed notes. The threshold adapts per user:
+    - many corrections in a deep pass: deep passes come sooner;
+    - almost none: they come later.
+
+    The threshold is stored in the database, so what is learned survives restarts. The starting threshold
+    is `AGENT_MEMORY_DREAM_EVERY_N`. The full rules are in
+    [dreaming/scheduler.py](src/agent_memory/dreaming/scheduler.py).
 
 ## Commands
 
@@ -71,9 +91,9 @@ the deep pass at the end.
 |---|---|
 | `ingest PATH` | Load sessions (JSON list or JSONL) into transcripts. Idempotent |
 | `index [--user U]` | Embed new or changed turns, notes and pages for vector search (also runs lazily before each search) |
-| `dream --user U [--light-only]` | Run the Dreaming agent. Prints per-run stats and token usage, including cache reads |
+| `dream --user U \| --all-users [--light-only \| --auto]` | Run the Dreaming agent (`--auto`: the scheduler decides). Prints per-run stats and token usage, including cache reads |
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
-| `chat --user U [--message M ...] [--dream none\|light\|deep]` | A live session. Every turn is logged |
+| `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID]` | Each claim with its source turns, session dates and derived notes |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
 | `config` | Print the resolved configuration |
@@ -83,14 +103,16 @@ Global options:
 - `--llm openai|anthropic|offline` (default `openai`, or `$AGENT_MEMORY_LLM`);
 - `--retrieval hybrid|bm25|vector` (default `hybrid`, or `$AGENT_MEMORY_RETRIEVAL`).
 
-Other settings come from environment variables, all read in `src/agent_memory/config.py`:
+Other settings come from `.env` or the environment, all read in `src/agent_memory/config.py`:
 - `AGENT_MEMORY_MODEL` and `AGENT_MEMORY_REASONING`;
 - `AGENT_MEMORY_ANSWER_EFFORT` and `AGENT_MEMORY_DREAM_EFFORT`;
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
 - `AGENT_MEMORY_MAX_TOOL_ROUNDS`;
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
-  `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`.
+  `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
+- `AGENT_MEMORY_DREAM_POLICY` and `AGENT_MEMORY_DREAM_EVERY_N`;
+- `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8).
 
 ## Input format
 
@@ -105,25 +127,55 @@ Other settings come from environment variables, all read in `src/agent_memory/co
 
 ## Layout
 
+One package per architecture component. Dependencies point inward: `domain` and `config` depend on nothing,
+`storage` depends on `domain`, and the use-case packages depend on interfaces, never on each other's
+internals. `app.py` is the only place that wires concrete classes together.
+
 ```
 src/agent_memory/
-  store.py        SQLite + FTS5: transcripts, notes (+versions), pages, injected context, answer records
-  ingest.py       session ingestion and live turn logging
-  dreaming.py     the Dreaming agent: light pass (extract/reconcile), deep pass (verify, pages, core)
-  staging.py      plain-code checks applied to everything dreaming proposes
-  retrieval.py    hybrid retrieval: BM25 + vector rankings fused (RRF), note-to-turn expansion, evidence budget
-  embeddings.py   text-embedding-3-small embedder, vector cache and per-user index in SQLite, cosine search
-  agent.py        answering with memory_search / memory_write tools
-  provenance.py   claim validation and the abstention rule
-  llm.py          model interface + Claude backend; usage log
-  openai_llm.py   OpenAI backend (default): strict structured output, tool loop, prompt_cache_key
-  prompts.py      frozen instructions and output schemas for every model route
-  fake_llm.py, offline_routes.py   deterministic stub model for tests and key-less demos
-  cli.py          the agent-memory command
-docs/             architecture notes and diagrams
-examples/         sample sessions
-tests/            offline test suite
+  config.py            settings from .env / environment (every knob in one place)
+  domain/              data types: Session, Turn, Note, Page, CoreMemory, Claim, Answer
+  storage/             one SQLite file; one repository per memory layer over a shared Database
+    database.py          connection, WAL, busy timeout, transactions
+    transcripts.py       sessions + turns (append-only, BM25)
+    notes.py             notes, source links, version history, optimistic concurrency
+    representations.py   wiki pages and injected context (versioned)
+    vectors.py           embedding cache + per-user vector index
+    runs.py              dreaming runs, processed sessions, scheduler state
+    answers.py           answer records for provenance tracing
+  ingestion/           sessions in (idempotent), live turn logging
+  llm/                 LLM interface (base.py) + OpenAI, Claude and offline backends
+  embeddings/          Embedder interface + OpenAI (text-embedding-3-small) and offline embedders; VectorIndex
+  retrieval/           hybrid BM25 + vector retrieval, RRF fusion, evidence rendering
+  dreaming/            the Dreaming agent
+    extraction.py        light pass: extract + reconcile notes per session
+    verification.py      deep pass: verify unconfirmed notes against transcripts
+    representations.py   deep pass: rebuild wiki pages
+    injected.py          deep pass: recompile the injected context within budget
+    staging.py           plain-code checks on everything the model proposes
+    scheduler.py         when to dream: fixed or adaptive (learned) policy
+    dreamer.py           orchestrates the passes
+  agent/               answering: answerer, memory_search / memory_write tools, provenance
+  app.py               composition root (MemorySystem) + parallel runner for many users
+  cli.py               thin command-line layer over MemorySystem
+docs/                  architecture notes and diagrams
+examples/              sample sessions
+tests/                 offline test suite
 ```
+
+## Performance
+
+- **Model calls overlap.** Deep-pass steps make their model calls in parallel (`AGENT_MEMORY_CONCURRENCY`),
+  then apply results in order on one connection, so the output is identical to a sequential run. A test
+  checks this.
+- **Users run in parallel.** `dream --all-users` and `app.for_each_user` process users concurrently. Each
+  worker has its own SQLite connection to the same file; WAL mode lets them read concurrently, and a busy
+  timeout queues their writes.
+- **Embeddings are batched and cached** by content hash, so identical text is never embedded twice.
+- **Vector search is an exact numpy scan** with an O(n) top-k selection.
+- **SQLite runs in WAL mode with `synchronous=NORMAL`** for fast commits.
+- **The light pass for one user stays sequential.** A later session can supersede an earlier one, so order
+  matters.
 
 ## Cost and runtime
 
