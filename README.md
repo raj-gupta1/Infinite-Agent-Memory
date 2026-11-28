@@ -19,7 +19,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 67 tests, offline, about 1 second
+uv run pytest          # 78 tests, offline, about 1 second
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -72,6 +72,27 @@ uv run agent-memory chat --user sam --message "When does Priya start kindergarte
 Run `chat` without `--message` for an interactive session (type `exit` to end it). When a session ends, the
 dreaming scheduler decides what runs (see below). `--dream none|light|deep` overrides it.
 
+### Procedural memory (skills)
+
+Skills are procedures for kinds of requests: a name, a one-line "when to use it", and a body of instructions.
+- **Built-in skills:** live in `skills/<name>/SKILL.md` and apply to every user. Three ship with the project:
+  reasoning about time, handling changed facts, knowing when to abstain.
+- **Learned skills:** written by the deep pass from a user's rule and preference notes (for example "Ana is
+  vegetarian" plus "use grams, not cups" becomes a recipe-suggestions skill). Each cites the notes, and
+  through them the turns, it was learned from.
+- **Loading:** only names and descriptions sit in the prompt. Built-in skills go in the frozen first block and
+  learned ones in the per-user block, so both stay prompt-cache hits. The agent reads a full body with the
+  `load_skill` tool, only when needed.
+- **The gate:** a learned skill starts as a proposal and goes live only if it passes the gate
+  (`AGENT_MEMORY_SKILL_GATE`):
+  - `replay` (default): re-answers a few of the user's past requests with and without the skill. A judge
+    compares the replies against the user's stated rules, with the A/B order alternating per case, and the
+    skill is accepted only if it wins more comparisons than it loses.
+  - `manual`: waits for `agent-memory skills approve ID`.
+  - `auto`: accepts without a check.
+
+  The decision and its reasons are stored with the skill (`agent-memory skills show NAME --user U`).
+
 ### When dreaming runs
 
 - **Light pass:** after every session. It costs one model call per new session and keeps notes current.
@@ -96,6 +117,7 @@ dreaming scheduler decides what runs (see below). `--dream none|light|deep` over
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID]` | Each claim with its source turns, session dates and derived notes |
+| `skills list\|show\|approve\|reject\|sync [NAME\|ID] [--user U] [--all]` | Procedural memory: built-in and learned skills, their source notes and gate reports; approve or reject pending proposals |
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
 | `config` | Print the resolved configuration |
@@ -114,6 +136,8 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
 - `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
+- `AGENT_MEMORY_SKILLS` (1 or 0), `AGENT_MEMORY_SKILLS_DIR` (default `skills`), `AGENT_MEMORY_SKILL_GATE`
+  (`replay`, `manual` or `auto`) and `AGENT_MEMORY_SKILL_GATE_CASES`;
 - `AGENT_MEMORY_DREAM_POLICY` and `AGENT_MEMORY_DREAM_EVERY_N`;
 - `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8).
 
@@ -144,6 +168,7 @@ src/agent_memory/
     notes.py             notes, source links, version history, optimistic concurrency
     representations.py   wiki pages and injected context (versioned)
     graph.py             memory graph: entities, aliases, dated relations, bounded neighbourhood walk
+    skills.py            procedural memory: versioned skills (built-in and learned)
     vectors.py           embedding cache + per-user vector index
     runs.py              dreaming runs, processed sessions, scheduler state
     answers.py           answer records for provenance tracing
@@ -155,6 +180,8 @@ src/agent_memory/
     extraction.py        light pass: extract + reconcile notes per session
     verification.py      deep pass: verify unconfirmed notes against transcripts
     representations.py   deep pass: rebuild wiki pages
+    skills.py            deep pass: learn skills from rule and preference notes
+    skill_gate.py        replay A/B gate (or manual / auto) before a learned skill goes live
     injected.py          deep pass: recompile the injected context within budget
     staging.py           plain-code checks on everything the model proposes
     scheduler.py         when to dream: fixed or adaptive (learned) policy
@@ -162,6 +189,7 @@ src/agent_memory/
   agent/               answering: answerer, memory_search / memory_write tools, provenance
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
+skills/                built-in skills (one SKILL.md per skill)
 docs/                  architecture notes and diagrams
 examples/              sample sessions
 tests/                 offline test suite

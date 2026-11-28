@@ -23,6 +23,7 @@ file (`.memory/memory.db`), scoped by `user_id`.
 | **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
 | **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
 | **Memory graph** | Entities (with aliases) and dated relations such as `user --has_daughter--> Priya`. Each relation belongs to a note and copies its source turns | Dreaming (light pass, in the same call as the notes); retired when its note is superseded or retracted | Retrieval (BM25 seeds + a walk of one or two links) |
+| **Procedural memory (skills)** | Procedures for kinds of requests: built-in `SKILL.md` files, plus skills learned per user from rule and preference notes. Versioned; learned ones cite their notes | Dreaming (deep pass), gated; people via `skills approve` | The answer agent: index in the prompt, bodies via `load_skill` |
 | **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
 
 ### Data flow
@@ -107,6 +108,16 @@ file (`.memory/memory.db`), scoped by `user_id`.
 - The Anthropic post leaves cadence open and suggests tuning it, for example by how often memories are
   accessed. Online adaptation handles drift. The starting threshold and the weights are hyper-parameters,
   tuned on the evaluation's dev split.
+
+**Procedural memory is learned, but only kept when it helps.**
+- **Learned:** the deep pass turns rule and preference notes into skills, for example vegetarian plus grams
+  becomes a recipe-suggestions skill.
+- **Gated:** a skill goes live only after a replay test. The user's own past requests are answered with and
+  without it, and a judge compares the replies against the rules the skill came from, with the A/B order
+  alternating to cancel position bias. This implements the "eval-gated" step the original design left
+  abstract. A skill that cannot win stays out of every future prompt.
+- **Cheap in context:** only skill names and descriptions sit in the cached prompt blocks; bodies load on
+  demand.
 
 **A memory graph next to the wiki pages, inside the same SQLite file.**
 - **What it adds:** reasoning, more than speed. Per-user lookups were already milliseconds. Links let
@@ -203,7 +214,7 @@ recall against benchmark gold evidence.
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
-and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Tests: 67, all offline.
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Tests: 78, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,
