@@ -482,6 +482,107 @@
         }
       }
     },
+    "/v1/users/{user_id}/sessions/{session_id}/compact": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Compact a session now (like /compact)",
+        "description": "Folds everything but the last `keep_turns` turns into the session's cited running summary,\nwhatever the budget. Long sessions are compacted automatically; this does it on request.\nThe turns stay in the transcript and stay citable.",
+        "operationId": "compact_session_v1_users__user_id__sessions__session_id__compact_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompactRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/sessions/{session_id}/messages": {
       "post": {
         "tags": [
@@ -3122,6 +3223,52 @@
         "title": "Claim",
         "description": "One factual statement in an answer, with the turns that support it."
       },
+      "CompactRequest": {
+        "properties": {
+          "keep_turns": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Keep Turns",
+            "description": "recent turns to keep verbatim",
+            "default": 2
+          }
+        },
+        "type": "object",
+        "title": "CompactRequest"
+      },
+      "CompactResult": {
+        "properties": {
+          "compacted": {
+            "type": "boolean",
+            "title": "Compacted"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "compaction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompactionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context": {
+            "$ref": "#/components/schemas/ContextState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "compacted",
+          "detail",
+          "context"
+        ],
+        "title": "CompactResult"
+      },
       "CompactionState": {
         "properties": {
           "version": {
@@ -3147,6 +3294,42 @@
           "summarised_turn_ids"
         ],
         "title": "CompactionState"
+      },
+      "ContextState": {
+        "properties": {
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens",
+            "description": "estimated tokens the session adds to the next prompt: summary + verbatim turns"
+          },
+          "budget_tokens": {
+            "type": "integer",
+            "title": "Budget Tokens",
+            "description": "compaction happens automatically above this"
+          },
+          "summary_tokens": {
+            "type": "integer",
+            "title": "Summary Tokens"
+          },
+          "verbatim_turns": {
+            "type": "integer",
+            "title": "Verbatim Turns"
+          },
+          "summarised_turns": {
+            "type": "integer",
+            "title": "Summarised Turns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tokens",
+          "budget_tokens",
+          "summary_tokens",
+          "verbatim_turns",
+          "summarised_turns"
+        ],
+        "title": "ContextState",
+        "description": "How much of the context budget the session uses in the next prompt."
       },
       "CoreMemory": {
         "properties": {
@@ -4204,6 +4387,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CompactionState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextState"
               },
               {
                 "type": "null"

@@ -77,9 +77,30 @@ class CompactionState(BaseModel):
     summarised_turn_ids: list[str]
 
 
+class ContextState(BaseModel):
+    """How much of the context budget the session uses in the next prompt."""
+    tokens: int = Field(description="estimated tokens the session adds to the next prompt: summary + verbatim turns")
+    budget_tokens: int = Field(description="compaction happens automatically above this")
+    summary_tokens: int
+    verbatim_turns: int
+    summarised_turns: int
+
+
 class SessionDetail(SessionSummary):
     transcript: list[Turn]
     compaction: CompactionState | None = None
+    context: ContextState | None = None
+
+
+class CompactRequest(BaseModel):
+    keep_turns: int = Field(2, ge=0, le=50, description="recent turns to keep verbatim")
+
+
+class CompactResult(BaseModel):
+    compacted: bool
+    detail: str
+    compaction: CompactionState | None = None
+    context: ContextState
 
 
 class SessionList(BaseModel):

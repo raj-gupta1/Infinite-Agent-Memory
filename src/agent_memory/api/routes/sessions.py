@@ -15,7 +15,8 @@ from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..streaming import SSE_RESPONSES, stream
 from ..schemas import (
-    CompactionState,
+    CompactRequest,
+    CompactResult,
     DreamResult,
     EndSession,
     ForgetResult,
@@ -29,7 +30,7 @@ from ..schemas import (
     SessionList,
     SessionSummary,
 )
-from .common import answer_out, require_session, session_summary
+from .common import answer_out, compaction_state, context_state, require_session, session_summary
 from .dreaming import dream_work
 
 router = APIRouter(tags=["sessions"])
@@ -67,11 +68,29 @@ def list_sessions(user_id: str, system: System, limit: Annotated[int, Query(ge=1
 def get_session(user_id: str, session_id: str, system: System) -> SessionDetail:
     session = require_session(system, user_id, session_id)
     turns = system.store.transcripts.session_turns(session_id)
-    latest = system.store.compactions.latest(session_id)
-    compaction = (CompactionState(version=latest.version, summary=latest.summary, summarised_turn_ids=latest.turn_ids)
-                  if latest else None)
-    return SessionDetail(id=session.id, user_id=session.user_id, started_at=session.started_at, turns=len(turns),
-                         transcript=turns, compaction=compaction)
+    summary = session_summary(system, session)
+    return SessionDetail(**summary.model_dump(), transcript=turns, compaction=compaction_state(system, session_id),
+                         context=context_state(system, session_id))
+
+
+@router.post("/users/{user_id}/sessions/{session_id}/compact", response_model=CompactResult,
+             summary="Compact a session now (like /compact)")
+def compact_session(user_id: str, session_id: str, system: System, body: CompactRequest | None = None) -> CompactResult:
+    """Folds everything but the last `keep_turns` turns into the session's cited running summary,
+    whatever the budget. Long sessions are compacted automatically; this does it on request.
+    The turns stay in the transcript and stay citable."""
+    require_session(system, user_id, session_id)
+    keep = (body or CompactRequest()).keep_turns
+    turns = system.store.transcripts.session_turns(session_id)
+    before = system.store.compactions.latest(session_id)
+    upto = before.upto_idx if before else -1
+    pending = [t for t in turns if t.idx > upto]
+    if len(pending) <= keep:
+        return CompactResult(compacted=False, detail=f"nothing to compact: {len(pending)} turns since the last summary, {keep} kept verbatim",
+                             compaction=compaction_state(system, session_id), context=context_state(system, session_id))
+    result = system.agent.compactor.compact_now(session_id, turns, keep)
+    return CompactResult(compacted=result.compacted_now, detail=result.note or f"summary v{result.version} now stands in for {len(result.summary_turn_ids)} turns",
+                         compaction=compaction_state(system, session_id), context=context_state(system, session_id))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/messages", response_model=MessageResult,
