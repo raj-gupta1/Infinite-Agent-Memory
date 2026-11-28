@@ -71,6 +71,46 @@ def core(user_id: str, system: System) -> CoreMemory:
     return current
 
 
+@router.get("/users/{user_id}/activity", summary="What memory did, newest first")
+def activity(user_id: str, system: System, limit: Annotated[int, Query(ge=1, le=200)] = 60) -> dict:
+    """One timeline of how memory works for this user: each answer (with the injected-context
+    version its prompt carried and how much evidence it used), each dreaming run with the notes
+    it added, changed or dropped, notes the agent saved itself, and each new version of the
+    injected context with the previous one to compare."""
+    store = system.store
+    items: list[dict] = []
+    answers, _ = store.answers.for_user(user_id, limit, 0)
+    for a in answers:
+        rec = store.answers.get(a["id"]) or {}
+        context = next((e["data"] for e in rec.get("pipeline", []) if e.get("step") == "context"), {})
+        items.append({"type": "answer", "at": rec.get("created_at") or rec.get("asked_at"), **a,
+                      "core_version": rec.get("core_version"), "evidence_turns": len(rec.get("evidence_turn_ids", [])),
+                      "evidence_notes": len(rec.get("evidence_note_ids", [])), "tool_calls": len(rec.get("tool_calls", [])),
+                      "prompt_tokens": {b["name"]: b["tokens"] for b in context.get("blocks", [])}})
+    runs = {r["id"]: r for r in store.runs.for_user(user_id)}
+    by_run: dict[str, list[dict]] = {}
+    for change in store.notes.recent_changes(user_id, limit * 4):
+        note = change["note"]
+        entry = {"note_id": change["note_id"], "op": change["op"], "version": change["version"], "at": change["at"],
+                 "text": note.get("text"), "entity": note.get("entity"), "status": note.get("status"),
+                 "source_turn_ids": note.get("source_turn_ids", [])}
+        if change["run_id"] and change["run_id"] in runs:
+            by_run.setdefault(change["run_id"], []).append(entry)
+        else:
+            items.append({"type": "note", **entry})  # saved by the agent during a chat (memory_write)
+    for run_id, run in runs.items():
+        if run["kind"] == "light" and not by_run.get(run_id):
+            continue  # a light pass that learned nothing (e.g. after a plain question) is not news
+        items.append({"type": "dream", "at": run.get("finished_at") or run["started_at"], "run_id": run_id, "kind": run["kind"],
+                      "stats": run["stats"], "changes": sorted(by_run.get(run_id, []), key=lambda c: c["at"])})
+    versions = store.core.versions(user_id)
+    for i, core in enumerate(versions):
+        items.append({"type": "core", "at": core.updated_at, "version": core.version, "body": core.body, "run_id": core.run_id,
+                      "previous_body": versions[i - 1].body if i else ""})
+    items.sort(key=lambda x: x.get("at") or "", reverse=True)
+    return {"items": items[:limit * 2]}
+
+
 @router.get("/users/{user_id}/stats", response_model=Stats, summary="Counts per layer")
 def stats(user_id: str, system: System) -> Stats:
     return Stats(**{t: system.store.count(t, user_id) for t in ("sessions", "turns", "notes", "pages", "answers")})

@@ -101,6 +101,12 @@ class CoreMemoryRepository:
         assert core is not None
         return core
 
+    def versions(self, user_id: str) -> list[CoreMemory]:
+        """Every version of the injected context, oldest first."""
+        rows = self.db.execute("SELECT * FROM core_memory WHERE user_id = ? ORDER BY version", (user_id,)).fetchall()
+        return [CoreMemory(user_id=r["user_id"], version=r["version"], body=r["body"], source_note_ids=json.loads(r["source_note_ids"]),
+                           run_id=r["run_id"], updated_at=r["updated_at"]) for r in rows]
+
     def get(self, user_id: str, version: int | None = None) -> CoreMemory | None:
         if version is None:
             row = self.db.execute("SELECT * FROM core_memory WHERE user_id = ? ORDER BY version DESC LIMIT 1", (user_id,)).fetchone()
