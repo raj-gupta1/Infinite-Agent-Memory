@@ -25,8 +25,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from .models import Role, Session, Turn
-from .store import MemoryStore
+from ..domain import Role, Session, Turn
+from ..storage import MemoryStore
 
 
 class TurnInput(BaseModel):
@@ -82,7 +82,7 @@ def ingest_sessions(store: MemoryStore, sessions: list[SessionInput]) -> IngestR
     with store.transaction():
         for s in sessions:
             report.sessions_seen += 1
-            added = store.add_session(Session(id=s.session_id, user_id=s.user_id, started_at=s.started_at, metadata=s.metadata))
+            added = store.transcripts.add_session(Session(id=s.session_id, user_id=s.user_id, started_at=s.started_at, metadata=s.metadata))
             if added:
                 report.sessions_added += 1
                 report.new_session_ids.append(s.session_id)
@@ -97,7 +97,7 @@ def ingest_sessions(store: MemoryStore, sessions: list[SessionInput]) -> IngestR
                     content=t.content,
                     ts=t.ts or s.started_at,
                 )
-                if store.add_turn(turn):
+                if store.transcripts.add_turn(turn):
                     report.turns_added += 1
     return report
 
@@ -105,9 +105,9 @@ def ingest_sessions(store: MemoryStore, sessions: list[SessionInput]) -> IngestR
 def log_turn(store: MemoryStore, session: Session, role: Role, content: str, ts: str | None = None) -> Turn:
     """Append one live turn to a session (used by the chat loop)."""
     with store.transaction():
-        store.add_session(session)
-        idx = store.next_turn_idx(session.id)
+        store.transcripts.add_session(session)
+        idx = store.transcripts.next_turn_idx(session.id)
         turn = Turn(id=turn_id_for(session.id, idx), session_id=session.id, user_id=session.user_id, idx=idx,
                     role=role, content=content, ts=ts or session.started_at)
-        store.add_turn(turn)
+        store.transcripts.add_turn(turn)
     return turn

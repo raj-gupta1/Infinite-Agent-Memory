@@ -6,9 +6,9 @@ import pytest
 from agent_memory.config import Settings
 from agent_memory.dreaming import Dreamer
 from agent_memory.embeddings import HashEmbedder, OpenAIEmbedder, VectorIndex, make_embedder
-from agent_memory.fake_llm import OfflineLLM
+from agent_memory.llm import OfflineLLM
 from agent_memory.retrieval import Retriever, rrf
-from agent_memory.store import MemoryStore
+from agent_memory.storage import MemoryStore
 
 # A tiny "semantic" embedder: words in the same concept share a dimension, so
 # paraphrases with no shared words still match. Stands in for a real model.
@@ -61,7 +61,7 @@ def test_sync_is_incremental_and_cached(demo_store):
 
 
 def test_identical_text_is_embedded_once_across_users(store):
-    from agent_memory.ingest import SessionInput, ingest_sessions
+    from agent_memory.ingestion import SessionInput, ingest_sessions
 
     same = {"role": "user", "content": "I am training for a marathon."}
     ingest_sessions(store, [SessionInput.model_validate({"session_id": f"s-{u}", "user_id": u, "turns": [same]}) for u in ("a", "b")])
@@ -73,7 +73,7 @@ def test_identical_text_is_embedded_once_across_users(store):
 
 
 def test_vectors_persist_across_restart(tmp_path):
-    from agent_memory.ingest import ingest_sessions, load_sessions
+    from agent_memory.ingestion import ingest_sessions, load_sessions
 
     from conftest import EXAMPLE
 
@@ -141,5 +141,5 @@ def test_cli_index_and_ask_offline(tmp_path, capsys):
     assert main([*common, "index", "--user", "alice"]) == 0
     assert '"turn": 12' in capsys.readouterr().out
     assert main([*common, "dream", "--user", "alice"]) == 0
-    assert '"indexed"' in capsys.readouterr().out
+    assert '"runs"' in capsys.readouterr().out
     assert main([*common, "--retrieval", "bm25", "index"]) == 1  # vectors are off in bm25 mode

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -10,6 +10,7 @@ Role = Literal["user", "assistant", "system", "tool"]
 NoteKind = Literal["fact", "preference", "event", "plan", "rule"]
 NoteStatus = Literal["active", "superseded", "retracted"]
 Confidence = Literal["verified", "unconfirmed"]
+NOTE_KINDS: list[str] = list(get_args(NoteKind))
 
 
 class Session(BaseModel):

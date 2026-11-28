@@ -1,7 +1,8 @@
-"""Runtime settings, read from environment variables with sensible defaults.
+"""Runtime settings, read from the environment (and a local `.env` file).
 
-Every knob that changes what the model sees (model id, effort, budgets) lives
-here so that an evaluation run can record its exact configuration.
+Every knob that changes what the model sees (model id, effort, budgets,
+retrieval mode, dreaming policy) lives here, so an evaluation run can record
+its exact configuration with `Settings.to_dict()`.
 """
 
 from __future__ import annotations
@@ -15,68 +16,121 @@ DEFAULT_MODELS = {"openai": "gpt-5.5", "anthropic": "claude-opus-5-5", "offline"
 DEFAULT_DB = Path(".memory") / "memory.db"
 
 
+def load_dotenv(path: str | Path = ".env", *, override: bool = False) -> dict[str, str]:
+    """Load KEY=VALUE lines from a .env file into os.environ.
+
+    Variables already set in the environment win unless `override` is true.
+    Empty values are skipped, so a blank `OPENAI_API_KEY=` in the file never
+    hides a key exported in the shell. Supports comments, `export KEY=...`
+    and quoted values. Returns what was loaded.
+    """
+    file = Path(path)
+    if not file.is_file():
+        return {}
+    loaded: dict[str, str] = {}
+    for raw in file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, sep, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not key:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        else:
+            value = value.split(" #", 1)[0].strip()
+        if not value:
+            continue
+        if override or key not in os.environ:
+            os.environ[key] = value
+            loaded[key] = value
+    return loaded
+
+
 def _env_int(name: str, default: int) -> int:
     value = os.environ.get(name)
     return int(value) if value else default
 
 
+def _env_float(name: str, default: float) -> float:
+    value = os.environ.get(name)
+    return float(value) if value else default
+
+
 @dataclass(frozen=True)
 class Settings:
-    """Configuration for one memory instance."""
+    """Configuration for one memory system."""
 
     db_path: Path = DEFAULT_DB
-    # "openai" (default) or "anthropic" call a hosted model; "offline" uses the
-    # deterministic stub in fake_llm.py (tests, demos without an API key).
+
+    # Model backend: "openai" (default) or "anthropic" call a hosted model;
+    # "offline" uses the deterministic stub (tests, demos without a key).
     llm: str = "openai"
     model: str = ""  # empty = the backend's default in DEFAULT_MODELS
     answer_effort: str = "medium"
     dream_effort: str = "medium"
-    # Send the effort as reasoning_effort (OpenAI reasoning models). Turn off
-    # for models that do not take it.
-    reasoning: bool = True
-    use_fallbacks: bool = True
+    reasoning: bool = True  # send effort as reasoning_effort (OpenAI reasoning models)
+    use_fallbacks: bool = True  # Claude backend only
     max_tokens: int = 16000
 
-    # Injected context ("core memory") must stay small: it is loaded into
-    # every session and cached as one block.
+    # Injected context must stay small: it is loaded into every session.
     core_budget_tokens: int = 2000
-    # Retrieved evidence shown to the answer model per question.
+    # Retrieved evidence shown to the answer model per message.
     evidence_budget_tokens: int = 8000
     notes_k: int = 20
     turns_k: int = 12
     pages_k: int = 4
-    # Extra memory_search rounds the answer model may take (0 = single shot).
-    max_tool_rounds: int = 2
+    max_tool_rounds: int = 2  # extra memory_search rounds (0 = single shot)
 
     # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
     retrieval: str = "hybrid"
-    # "openai", "offline" (hashed bag of words, no network) or "none";
-    # empty = "offline" when llm is offline, else "openai".
+    # "openai", "offline" (hashed bag of words) or "none"; empty = "offline"
+    # when llm is offline, else "openai".
     embedder: str = ""
     embedding_model: str = "text-embedding-3-small"
-    embedding_dims: int = 0  # 0 = the model's full dimension (1536)
+    embedding_dims: int = 0  # 0 = the model's full dimension
+
+    # Parallel model/embedding calls (deep-pass steps, many users at once).
+    concurrency: int = 8
+
+    # Dreaming schedule (see dreaming/scheduler.py). The light pass runs after
+    # every session; the deep pass runs when the policy says so.
+    dream_policy: str = "adaptive"  # "adaptive" or "fixed"
+    dream_every_n: float = 5.0  # fixed: sessions between deep passes; adaptive: starting threshold
+    dream_min_n: float = 2.0  # adaptive bounds
+    dream_max_n: float = 20.0
 
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
+        e = os.environ.get
         base = cls(
-            db_path=Path(os.environ.get("AGENT_MEMORY_DB", str(DEFAULT_DB))),
-            llm=os.environ.get("AGENT_MEMORY_LLM", "openai"),
-            model=os.environ.get("AGENT_MEMORY_MODEL", ""),
-            reasoning=os.environ.get("AGENT_MEMORY_REASONING", "1") not in ("0", "false", "no"),
-            answer_effort=os.environ.get("AGENT_MEMORY_ANSWER_EFFORT", "medium"),
-            dream_effort=os.environ.get("AGENT_MEMORY_DREAM_EFFORT", "medium"),
+            db_path=Path(e("AGENT_MEMORY_DB", str(DEFAULT_DB))),
+            llm=e("AGENT_MEMORY_LLM", "openai"),
+            model=e("AGENT_MEMORY_MODEL", ""),
+            answer_effort=e("AGENT_MEMORY_ANSWER_EFFORT", "medium"),
+            dream_effort=e("AGENT_MEMORY_DREAM_EFFORT", "medium"),
+            reasoning=e("AGENT_MEMORY_REASONING", "1").lower() not in ("0", "false", "no"),
             core_budget_tokens=_env_int("AGENT_MEMORY_CORE_BUDGET", 2000),
             evidence_budget_tokens=_env_int("AGENT_MEMORY_EVIDENCE_BUDGET", 8000),
             max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
-            retrieval=os.environ.get("AGENT_MEMORY_RETRIEVAL", "hybrid"),
-            embedder=os.environ.get("AGENT_MEMORY_EMBEDDER", ""),
-            embedding_model=os.environ.get("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
+            retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),
+            embedder=e("AGENT_MEMORY_EMBEDDER", ""),
+            embedding_model=e("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
             embedding_dims=_env_int("AGENT_MEMORY_EMBEDDING_DIMS", 0),
+            concurrency=_env_int("AGENT_MEMORY_CONCURRENCY", 8),
+            dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
+            dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         if "db_path" in clean:
             clean["db_path"] = Path(str(clean["db_path"]))
         return replace(base, **clean)
+
+    def resolved_model(self) -> str:
+        return self.model or DEFAULT_MODELS.get(self.llm, "")
 
     def resolved_embedder(self) -> str:
         if self.retrieval == "bm25":
@@ -84,9 +138,6 @@ class Settings:
         if self.embedder:
             return self.embedder
         return "offline" if self.llm == "offline" else "openai"
-
-    def resolved_model(self) -> str:
-        return self.model or DEFAULT_MODELS.get(self.llm, "")
 
     def to_dict(self) -> dict:
         data = asdict(self)
