@@ -1,0 +1,28 @@
+[project]
+name = "agent-memory"
+version = "0.1.0"
+description = "Persistent, provenance-first memory for LLM agents: transcripts, notes, wiki pages, injected context, and a Dreaming agent that maintains them."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.80",
+    "pydantic>=2.7",
+]
+
+[project.scripts]
+agent-memory = "agent_memory.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_memory"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
