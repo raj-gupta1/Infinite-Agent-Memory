@@ -163,3 +163,29 @@ def test_chat_sessions_use_memory_across_processes(tmp_path, capsys):
 def test_ask_abstains_without_memory(tmp_path, capsys):
     assert main(["--db", str(tmp_path / "e.db"), "--llm", "offline", "ask", "--user", "nobody", "What is my dog's name?"]) == 0
     assert "don't remember" in capsys.readouterr().out
+
+
+def test_long_sessions_send_a_recent_window_and_retrieve_the_rest(store):
+    """In-session compaction: old turns leave the prompt but stay citable through retrieval."""
+    from agent_memory.agent.tools import recent_window
+    from agent_memory.domain import Session
+    from agent_memory.ingestion import log_turn
+
+    session = Session(id="long", user_id="kim", started_at="2026-06-01T09:00:00")
+    history = [log_turn(store, session, "user", "My locker combination hint is the blue heron.")]
+    for i in range(40):
+        history.append(log_turn(store, session, "user" if i % 2 else "assistant", f"filler message number {i} " + "x " * 60))
+    window = recent_window(history, 500)
+    assert window[-1] == history[-1] and history[0] not in window and len(window) < len(history)
+
+    current = log_turn(store, session, "user", "What was my locker combination hint?")
+    llm = ScriptedLLM({"answer": lambda kw: {"abstain": False, "segments": [
+        {"text": "Your hint is the blue heron.", "source": "memory", "turn_ids": ["long:t0"]}]}})
+    settings = Settings(llm="offline", retrieval="bm25", history_budget_tokens=500, max_tool_rounds=0, verify_claims=False)
+    answer = MemorySystem(settings, store=store, llm=llm).agent.answer("kim", current.content, history=history, current_turn=current)
+    sent = llm.calls[0][1]["history"]
+    assert all("blue heron" not in m["content"] for m in sent)  # not resent verbatim...
+    assert "long:t0" in llm.calls[0][1]["user_content"]  # ...but retrieved as evidence
+    assert [c.turn_ids for c in answer.claims] == [["long:t0"]]
+    record = store.answers.get(answer.id)
+    assert record["history_window"]["dropped"] > 0
