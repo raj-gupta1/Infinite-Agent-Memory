@@ -49,8 +49,17 @@ uv run agent-memory serve
 Open **http://127.0.0.1:8000/ui**. The terminal prints the address and warns you if the key is missing.
 Stop the server with Ctrl+C. Memory is kept in `.memory/memory.db`, so restarting loses nothing.
 
-**4. See it work.** In the console, click **Guided demo**, then **Run all steps**. It loads six past
-conversations for a sample user (Ana) and runs ten steps:
+**4. See it work.** The console has two separate profiles, switched at the top of the sidebar:
+
+| Profile | For | What it has |
+|---|---|---|
+| **You** | your own memory | Chats, Memory, Dreaming, Data (your own conversations). No sample data |
+| **Demo · Kalki** | showing the system | Everything in **You**, plus the guided demo, Kalki's sample conversations, and the evaluation results |
+
+Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
+
+Switch to **Demo · Kalki**, open **Guided demo** and click **Run all steps**. Step 1 loads Kalki's six sample
+conversations, or your own if you paste them. The ten steps are:
 1. load the conversations;
 2. dream them into memory;
 3. inspect the notes and the injected context;
@@ -62,16 +71,16 @@ conversations for a sample user (Ana) and runs ten steps:
 9. a fresh session that remembers it;
 10. forget a conversation.
 
-Each step shows its answer with citations and its full pipeline.
+Each step shows its pipeline filling in stage by stage, then the answer with citations. Under the steps,
+**Try it yourself** sends your own messages to Kalki's memory, and **End session** there has them remembered.
 
-Then chat yourself:
+Then switch to **You** and chat:
 - **New chat** starts a session. Each message shows its pipeline in the right-hand panel, live.
 - **End session** runs dreaming (the scheduler decides how much), so what you said is remembered in later
   chats.
 - The trash icon on a chat deletes it, and memory forgets it too. You see a preview of what will be
   deleted first.
-- Two profiles at the bottom of the sidebar: **You** (your real memory) and **Demo · Ana** (the sample data
-  the guided demo uses).
+- **Data** loads your own past conversations (JSON) into your profile.
 
 | Run | What you get |
 |---|---|
@@ -147,7 +156,7 @@ dreaming scheduler decides what runs (see below). `--dream none|light|deep` over
 Skills are procedures for kinds of requests: a name, a one-line "when to use it", and a body of instructions.
 - **Built-in skills:** live in `skills/<name>/SKILL.md` and apply to every user. Three ship with the project:
   reasoning about time, handling changed facts, knowing when to abstain.
-- **Learned skills:** written by the deep pass from a user's rule and preference notes (for example "Ana is
+- **Learned skills:** written by the deep pass from a user's rule and preference notes (for example "Kalki is
   vegetarian" plus "use grams, not cups" becomes a recipe-suggestions skill). Each cites the notes, and
   through them the turns, it was learned from.
 - **Loading:** only names and descriptions sit in the prompt. Built-in skills go in the frozen first block and
@@ -204,8 +213,8 @@ browser client of the HTTP API: nothing in it is simulated.
   titled by its first message.
   - Click a chat to reopen it. Past answers come back with their citations and pipelines.
   - The trash icon deletes a chat and makes memory forget it, after a preview of what goes.
-  - Two profiles: **You** (your real memory) and **Demo · Ana** (sample data). Ingesting on the Data page
-    always loads into the current profile.
+  - Two separate profiles at the top: **You** and **Demo · Kalki** (see [Run it locally](#run-it-locally)).
+    Ingesting on the Data page loads into the current profile only.
 - **Conversation.** Each message runs the real pipeline.
   - In a reply, claims about the past are highlighted. Numbered markers open the turn each claim cites.
   - Under each reply: **Sources** lists the cited turns; **Removed by provenance check** shows what the
@@ -215,11 +224,17 @@ browser client of the HTTP API: nothing in it is simulated.
   - **Context meter** (top bar): how much of the session budget the next prompt uses. **Compact** summarises
     the earlier turns now, and a "Conversation compacted" marker shows where the summary takes over. Long
     sessions are also compacted automatically.
-- **Pipeline panel.** At the top is a flow diagram of the stages (Log, Compact, Search, Fuse, Prompt, Model,
-  Check, Ground, Answer). Each stage lights up as the server finishes it, a dashed stage was skipped, and
-  clicking a stage opens its details. Before any message it explains each stage. After **End session** it
-  shows the dreaming flow (Schedule, Extract, Verify, Pages, Skills, Injected, Index). Below it, every step
-  as the server performs it, streamed over server-sent events:
+- **Pipeline panel.** One connected view of the stages: Log, Compact, Search, Fuse, Prompt, Model, Check,
+  Ground, Answer. A strip at the top gives the overview. Below it, each stage is a card on a rail.
+  - Each card fills in as the server finishes that stage, streamed over server-sent events.
+  - A card shows its key result inline (search counts, evidence against the token budget, the prompt blocks
+    in cache order, kept and removed segments, grounding verdicts, the answer) and when it ran.
+  - **Details** opens everything, and a dashed card says why that stage was skipped.
+  - Before any message, the panel explains each stage.
+  - After **End session**, it shows the dreaming flow: Schedule, Extract, Verify, Pages, Skills, Injected,
+    Index.
+
+  The stages, in order:
   1. the turn is logged;
   2. session context: whether the session was compacted, and what stays verbatim;
   3. each search signal (BM25, vectors, graph) with its ranked ids;
@@ -230,10 +245,11 @@ browser client of the HTTP API: nothing in it is simulated.
   8. the structural check and the grounding check, with every removal and its reason;
   9. the final answer, and the logged reply.
 
-  A waterfall shows where the time went. Click any step for its details.
-- **Guided demo.** Ten steps on sample data (Ana's six conversations), each with what to watch for. Run them
-  one by one or all at once. Each step shows the flow diagram filling in, stage by stage, then its result.
-  **Reset demo** forgets the sample user.
+- **Guided demo** (demo profile). Ten steps, each with what to watch for, run one by one or all at once.
+  - Each step shows the same connected pipeline filling in, then its result.
+  - Step 1 loads Kalki's sample conversations or your own.
+  - **Try it yourself** takes any message.
+  - **Reset demo** clears the demo profile only.
 - **Memory.** The injected context, notes (filter, history, sources), the graph (click an entity), wiki pages
   and skills (approve or reject proposals).
 - **Dreaming.** The scheduler's signals, memory debt against the learned threshold, and what it would run now.
@@ -242,7 +258,7 @@ browser client of the HTTP API: nothing in it is simulated.
   history is listed below.
 - **Data.** Ingest sessions (the two samples, a file, or pasted JSON). Forget a session or a user, with a dry
   run first.
-- **Evaluation.** The results of `agent-memory eval run`.
+- **Evaluation** (demo profile). The results of `agent-memory eval run`.
 
 A banner says when the server has no API key, or runs the offline stub. The same trace is stored with every
 answer: `agent-memory trace --pipeline` prints it, and `GET /v1/users/{user}/answers/{id}` returns it.
