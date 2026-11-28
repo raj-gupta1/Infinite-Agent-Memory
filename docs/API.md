@@ -71,6 +71,9 @@ can share one database (WAL mode). The one exception is background job *status* 
 | POST | `/v1/users/{user_id}/dream/stream` | The same, streamed: each extracted session and each deep-pass step (SSE) |
 | GET | `/v1/users/{user_id}/dream/runs` | Dreaming history, the scheduler's signals, learned threshold and next decision |
 | GET | `/v1/jobs/{job_id}` | Background job status and result |
+| GET | `/v1/eval/configs` | Evaluation configs in `evals/` (or `AGENT_MEMORY_EVALS_DIR`), with what blocks each from running (missing keys or packages) |
+| POST | `/v1/eval/plan` | Sizes and an input-token estimate for a config; no model calls (downloads the dataset if needed) |
+| POST | `/v1/eval/run` | Start a run as a background job (202); a real-model run needs `confirm: true`; poll `/v1/jobs/{id}` for `progress` |
 | GET | `/v1/eval/runs` | Evaluation runs found under `runs/` (or `AGENT_MEMORY_RUNS_DIR`) |
 | GET | `/v1/eval/runs/{name}` | One run's `results.json` |
 

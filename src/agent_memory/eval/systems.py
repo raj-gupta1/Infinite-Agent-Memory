@@ -8,11 +8,13 @@
     ours           this system: dreaming (notes, graph, pages, injected
                    context, skills), hybrid retrieval, provenance checks
     ours-*         ablations: one component switched off (see ABLATIONS)
+    mem0           Mem0, open source, run in this harness (mem0_system.py)
 
 Memory for a question is built once per build kind and cached on disk:
 `raw` (transcripts + vector index) serves rag-turns and ours-no-dreaming,
 `dreamed` (raw + a full light and deep pass) serves ours and its other
-ablations. Dreaming runs after the whole haystack is ingested; the light pass
+ablations. A build belongs to a question's memory key: the question itself on
+LongMemEval, the whole conversation on LoCoMo (its questions share it). Dreaming runs after the whole haystack is ingested; the light pass
 still processes sessions oldest first, as it would after each session.
 """
 
@@ -33,6 +35,7 @@ from ..llm import LLM, LLMResult, UsageLog
 from ..retrieval import Retriever
 from ..storage import MemoryStore
 from .dataset import Question
+from .mem0_system import Mem0System
 
 ABLATIONS: dict[str, dict] = {  # system -> settings overrides on top of `ours`
     "ours": {},
@@ -115,26 +118,39 @@ class Runner:
     """Builds memory and answers one question with one system."""
 
     def __init__(self, base: Settings, llm: LLM, embedder: Embedder | None, memory_dir: Path, *,
-                 rag_top_k: int, full_context_tokens: int):
+                 rag_top_k: int, full_context_tokens: int, mem0: Mem0System | None = None):
         self.base = base
         self.llm = llm
         self.embedder = embedder
         self.memory_dir = memory_dir
         self.rag_top_k = rag_top_k
         self.full_context_tokens = full_context_tokens
+        self.mem0 = mem0 or Mem0System(memory_dir / "mem0", backend=base.llm, model=base.resolved_model(),
+                                       embedding_model=base.embedding_model)
+        self._locks: dict[str, threading.Lock] = {}
+        self._guard = threading.Lock()
+
+    def _lock(self, key: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(key, threading.Lock())
 
     # ------------------------------------------------------------------ memory builds
 
     def db_path(self, build: str, q: Question) -> Path:
-        return self.memory_dir / build / f"{q.question_id}.db"
+        return self.memory_dir / build / f"{q.memory_key}.db"
 
     def build(self, build: str, q: Question) -> dict:
-        """Ingest (and for `dreamed`, dream) once; the marker file makes it resumable."""
+        """Ingest (and for `dreamed`, dream) once per memory key; the marker file makes it resumable.
+        Questions that share a memory (LoCoMo) wait for the one build."""
+        with self._lock(f"{build}/{q.memory_key}"):
+            return self._build(build, q)
+
+    def _build(self, build: str, q: Question) -> dict:
         path = self.db_path(build, q)
         marker = path.with_suffix(".json")
         if marker.exists():
             return json.loads(marker.read_text())
-        for leftover in path.parent.glob(f"{q.question_id}.db*"):  # an interrupted build starts over
+        for leftover in path.parent.glob(f"{q.memory_key}.db*"):  # an interrupted build starts over
             leftover.unlink()
         path.parent.mkdir(parents=True, exist_ok=True)
         counting = CountingLLM(self.llm)
@@ -143,9 +159,9 @@ class Runner:
         with MemorySystem(settings, llm=counting, embedder=self.embedder) as system:
             system.seed_skills()
             system.ingest(q.sessions)
-            runs = system.dream(q.question_id, deep=True) if build == "dreamed" else []
-            system.sync_index(q.question_id)
-            counts = {t: system.store.count(t, q.question_id) for t in ("sessions", "turns", "notes", "pages")}
+            runs = system.dream(q.memory_key, deep=True) if build == "dreamed" else []
+            system.sync_index(q.memory_key)
+            counts = {t: system.store.count(t, q.memory_key) for t in ("sessions", "turns", "notes", "pages")}
         info = {"build": build, "seconds": round(time.perf_counter() - started, 2), "llm_calls": counting.calls,
                 "usage": counting.usage, "counts": counts, "runs": [r.as_dict() for r in runs]}
         marker.write_text(json.dumps(info))
@@ -163,7 +179,16 @@ class Runner:
             return self._rag(q)
         if system in ABLATIONS:
             return self._ours(system, q)
+        if system == "mem0":
+            return self._mem0(q)
         raise ValueError(f"unknown system {system}")
+
+    def _mem0(self, q: Question) -> Response:
+        self.mem0.build(q)
+        started = time.perf_counter()
+        text, usage, memories = self.mem0.answer(q, self.llm, self.base.answer_effort)
+        return Response(text=text, usage=usage, latency_ms=round((time.perf_counter() - started) * 1000, 1),
+                        extra={"memories_used": len(memories)})
 
     def _baseline(self, q: Question, history: str | None, *, retrieved: list[str] | None = None,
                   extra: dict | None = None) -> Response:
@@ -187,7 +212,7 @@ class Runner:
         started = time.perf_counter()
         with MemoryStore(settings.db_path) as store:
             from ..embeddings import VectorIndex
-            evidence = Retriever(store, settings, VectorIndex(store, self.embedder)).search(q.question_id, q.question)
+            evidence = Retriever(store, settings, VectorIndex(store, self.embedder)).search(q.memory_key, q.question)
             turns = sorted(evidence.turns, key=lambda t: (t.ts or "", t.session_id, t.idx))
         history = "\n".join(f"[{t.ts}] {t.role}: {t.content}" for t in turns)
         retrieval_ms = (time.perf_counter() - started) * 1000
@@ -202,7 +227,7 @@ class Runner:
         counting = CountingLLM(self.llm)
         with MemorySystem(settings, llm=counting, embedder=self.embedder if settings.retrieval != "bm25" else None) as mem:
             started = time.perf_counter()
-            answer = mem.ask(q.question_id, q.question, now=q.question_date)
+            answer = mem.ask(q.memory_key, q.question, now=q.question_date)
             latency = (time.perf_counter() - started) * 1000
             record = mem.store.answers.get(answer.id) if answer.id else {}
         steps = {e["step"]: e.get("data", {}).get("duration_ms") for e in (record or {}).get("pipeline", [])

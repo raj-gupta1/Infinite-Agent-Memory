@@ -13,6 +13,12 @@ dependencies = [
     "uvicorn>=0.30",
 ]
 
+[project.optional-dependencies]
+# competitors for the evaluation: `uv sync --extra compare`
+compare = [
+    "mem0ai>=2.2",
+]
+
 [project.scripts]
 agent-memory = "agent_memory.cli:main"
 

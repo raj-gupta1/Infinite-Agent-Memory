@@ -158,7 +158,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
     from .eval import EvalConfig
     from .eval.dataset import download
     from .eval.report import build_report
-    from .eval.run import plan, run
+    from .eval.run import blockers, plan, run
 
     if args.action == "report":
         if not args.target:
@@ -177,6 +177,10 @@ def cmd_eval(args: argparse.Namespace) -> int:
     print(json.dumps(summary, indent=2))
     if args.action == "plan":
         return 0
+    problems = blockers(config)
+    if problems:
+        print("cannot run: " + "; ".join(problems), file=sys.stderr)
+        return 1
     if config.llm != "offline" and not args.yes:
         answer = input(f"\nThis makes real model calls ({config.model}; judge {config.grader_model}), roughly "
                        f"{summary['estimated_input_tokens_total']:,} input tokens plus outputs. Continue? [y/N] ")

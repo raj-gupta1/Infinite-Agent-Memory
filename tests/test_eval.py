@@ -2,6 +2,7 @@
 and a full offline run (stub model and judge) on a tiny dataset in the official format."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -153,3 +154,157 @@ def test_config_rejects_unknown_systems_and_settings(tmp_path):
     bad.write_text('nme = "typo"\n')
     with pytest.raises(ValueError, match="unknown eval settings"):
         EvalConfig.load(bad)
+
+
+# ---------------------------------------------------------------------------- LoCoMo and Mem0
+
+def tiny_locomo() -> list[dict]:
+    s1 = [{"speaker": "Asha", "dia_id": "D1:1", "text": "I adopted a beagle called Biscuit last week!"},
+          {"speaker": "Ravi", "dia_id": "D1:2", "text": "That's lovely. I started learning the violin.", "blip_caption": "a violin on a chair"}]
+    s2 = [{"speaker": "Asha", "dia_id": "D2:1", "text": "Biscuit learned to sit today."},
+          {"speaker": "Ravi", "dia_id": "D2:2", "text": "I moved to Pune for a new job."}]
+    return [{"sample_id": "conv-x", "conversation": {
+        "speaker_a": "Asha", "speaker_b": "Ravi", "session_1_date_time": "1:56 pm on 8 May, 2023", "session_1": s1,
+        "session_2_date_time": "10:04 am on 20 June, 2023", "session_2": s2},
+        "qa": [{"question": "What is the name of Asha's dog?", "answer": "Biscuit", "evidence": ["D1:1"], "category": 4},
+               {"question": "Where did Ravi move?", "answer": "Pune", "evidence": ["D2:2"], "category": 4},
+               {"question": "What instrument does Ravi learn, and what did Biscuit learn?", "answer": "violin; sit",
+                "evidence": ["D1:2; D2:1"], "category": 1},
+               {"question": "What is Ravi's cat called?", "evidence": ["D1:2"], "category": 5, "adversarial_answer": "Biscuit"}],
+        "event_summary": {}, "observation": {}, "session_summary": {}}]
+
+
+@pytest.fixture
+def locomo_file(tmp_path, monkeypatch):
+    path = tmp_path / "data" / "tinylocomo.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(tiny_locomo()))
+    monkeypatch.setitem(ds.FILES, "tinylocomo", ("tinylocomo.json", ds.sha256(path), path.stat().st_size))
+    return path
+
+
+def test_locomo_conversion(locomo_file):
+    qs = {q.question_id: q for q in load_questions(locomo_file)}
+    q = qs["conv-x-q0"]
+    assert q.benchmark == "locomo" and q.memory_key == "conv-x" and q.question_type == "single-hop"
+    assert q.evidence_turn_ids == ["conv-x-s1:t0"] and q.answer_session_ids == ["conv-x-s1"]
+    assert q.sessions[0].started_at == "2023-05-08T13:56:00" and q.question_date == "2023-06-20T10:04:00"
+    assert q.sessions[0].turns[1].content == "Ravi: That's lovely. I started learning the violin. [shares a photo: a violin on a chair]"
+    assert qs["conv-x-q2"].evidence_turn_ids == ["conv-x-s1:t1", "conv-x-s2:t0"]  # "D1:2; D2:1" split
+    adv = qs["conv-x-q3"]
+    assert adv.abstention and adv.stratum == "adversarial" and adv.answer == "" and "Biscuit" in adv.explanation
+    assert ds.parse_locomo_date("12:05 am on 1 January, 2024") == "2024-01-01T00:05:00"
+
+
+def test_token_f1_and_the_locomo_judge():
+    from agent_memory.eval.grader import grade_locomo, token_f1
+    from agent_memory.llm import OfflineLLM
+
+    assert token_f1("Biscuit", "biscuit.") == 1.0 and token_f1("a beagle named Biscuit", "Biscuit") == 0.5
+    assert token_f1("", "Pune") == 0.0
+    g = grade_locomo(OfflineLLM(), category=4, question="Q", answer="Pune", response="He moved to Pune.", abstention=False, explanation=None)
+    assert g["correct"] and g["f1"] == 0.4 and g["reply"].startswith("CORRECT")
+    adv = grade_locomo(OfflineLLM(), category=5, question="Q", answer="", response="I don't know.", abstention=True, explanation="x")
+    assert adv["correct"] and adv["f1"] is None
+
+
+class FakeMem0:
+    """Stands in for mem0.Memory: stores each message, searches by shared words."""
+    instances: list["FakeMem0"] = []
+
+    def __init__(self, config):
+        self.config, self.items = config, []
+        FakeMem0.instances.append(self)
+
+    def add(self, messages, *, user_id, metadata=None, infer=True):
+        assert "timestamp" not in (metadata or {}) and infer
+        for m in messages[1:]:
+            self.items.append({"id": str(len(self.items)), "memory": m["content"], "metadata": metadata, "user_id": user_id,
+                               "created_at": "2026-11-29T00:00:00"})
+
+    def get_all(self, *, filters, top_k=100):
+        return {"results": [i for i in self.items if i["user_id"] == filters["user_id"]][:top_k]}
+
+    def search(self, query, *, top_k=20, filters=None):
+        words = set(query.lower().replace("?", "").split())
+        hits = [i for i in self.items if i["user_id"] == filters["user_id"] and words & set(i["memory"].lower().split())]
+        return {"results": hits[:top_k]}
+
+
+def test_locomo_run_builds_once_per_conversation_and_runs_mem0(locomo_file, tmp_path):
+    FakeMem0.instances.clear()
+    config = EvalConfig.load(None, name="loco", dataset="tinylocomo", data_dir=locomo_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", concurrency=4, systems=["no-memory", "rag-turns", "ours", "mem0"])
+    p = plan(config)
+    assert p["benchmark"] == "locomo" and p["questions"] == 4 and p["memories"] == 1
+    results = run(config, progress=lambda _: None, mem0_factory=lambda cfg: FakeMem0(cfg))
+    assert len(list((config.memory_dir / "dreamed").glob("*.json"))) == 1  # one build for the conversation's 4 questions
+    assert len(FakeMem0.instances) == 1 and len(FakeMem0.instances[0].items) == 4
+    mem0_cfg = FakeMem0.instances[0].config
+    assert mem0_cfg["vector_store"]["provider"] == "qdrant" and mem0_cfg["vector_store"]["config"]["path"].endswith("conv-x/qdrant")
+    s = results["systems"]
+    assert s["mem0"]["graded"] == 4 and s["mem0"]["errors"] == 0 and s["ours"]["f1"] is not None
+    assert "adversarial" in s["ours"]["by_type"] and s["ours"]["citations"]["n"] == 3
+    deviations = results["manifest"]["deviations"]
+    assert any("Mem0's published method" in d for d in deviations) and any("refuses timestamps" in d for d in deviations)
+    assert "| F1 |" in (config.run_dir / "report.md").read_text()
+
+
+def test_mem0_uses_a_reasoning_flag_for_gpt5_and_claude_without_openai_key(tmp_path, monkeypatch):
+    from agent_memory.eval.mem0_system import Mem0System
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    cfg = Mem0System(tmp_path, backend="openai", model="gpt-5.5").config("k")
+    assert cfg["llm"]["config"]["is_reasoning_model"] is True and cfg["embedder"]["provider"] == "openai"
+    monkeypatch.delenv("OPENAI_API_KEY")
+    cfg = Mem0System(tmp_path, backend="anthropic", model="claude-opus-5-5").config("k")
+    assert cfg["llm"]["provider"] == "anthropic" and cfg["embedder"]["provider"] == "fastembed"
+    assert cfg["vector_store"]["config"]["embedding_model_dims"] == 384
+
+
+def test_runs_can_be_planned_and_started_from_the_api(dataset_file, tmp_path, monkeypatch):
+    import time as _time
+
+    from fastapi.testclient import TestClient
+
+    from agent_memory.api import create_app
+    from agent_memory.api.runtime import Runtime
+    from test_api import settings
+
+    evals = tmp_path / "evals"
+    evals.mkdir()
+    (evals / "tiny.toml").write_text(f'# A tiny offline check\nname = "api-run"\ndataset = "tiny"\ndata_dir = "{dataset_file.parent}"\n'
+                                     'n = 0\nllm = "offline"\nsystems = ["no-memory", "ours"]\n')
+    (evals / "real.toml").write_text(f'name = "real"\ndataset = "tiny"\ndata_dir = "{dataset_file.parent}"\nllm = "openai"\nsystems = ["ours", "mem0"]\n')
+    monkeypatch.setenv("AGENT_MEMORY_EVALS_DIR", str(evals))
+    monkeypatch.setenv("AGENT_MEMORY_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        listed = {x["id"]: x for x in c.get("/v1/eval/configs").json()}
+        assert listed["tiny"]["description"] == "A tiny offline check" and listed["tiny"]["blockers"] == []
+        assert "OPENAI_API_KEY is not set" in listed["real"]["blockers"]
+        assert c.post("/v1/eval/plan", json={"config": "tiny"}).json()["questions"] == 4
+        refused = c.post("/v1/eval/run", json={"config": "real", "confirm": True})
+        assert refused.status_code == 400 and "OPENAI_API_KEY" in refused.json()["detail"]
+        assert c.post("/v1/eval/run", json={"config": "../etc"}).status_code == 404
+        job = c.post("/v1/eval/run", json={"config": "tiny"}).json()
+        for _ in range(200):
+            job = c.get(f"/v1/jobs/{job['id']}").json()
+            if job["status"] in ("succeeded", "failed"):
+                break
+            _time.sleep(0.05)
+        assert job["status"] == "succeeded", job
+        assert any("answering" in line for line in job["progress"]) and job["result"]["run"] == "api-run"
+        assert [r["name"] for r in c.get("/v1/eval/runs").json()] == ["api-run"]
+
+
+def test_locomo_runs_record_the_locomo_commit(tmp_path):
+    """Uses the real pinned LoCoMo file when it has been downloaded (agent-memory eval download)."""
+    data = Path(__file__).parent.parent / "data" / "locomo"
+    if not (data / "locomo10.json").exists():
+        pytest.skip("LoCoMo not downloaded")
+    config = EvalConfig.load(None, name="loco-rev", dataset="locomo", data_dir=data, out_dir=tmp_path / "runs",
+                             n=5, seed=1, llm="offline", systems=["no-memory"])
+    manifest = run(config, progress=lambda _: None)["manifest"]["dataset"]
+    assert manifest["revision"] == ds.LOCOMO_COMMIT and manifest["source"] == "github.com/snap-research/locomo"
+    assert "LoCoMo results" in (config.run_dir / "report.md").read_text()
