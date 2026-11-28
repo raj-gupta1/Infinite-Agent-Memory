@@ -68,6 +68,11 @@ class VectorIndex:
         with self.store.transaction():
             self.store.vectors.put(self.model, [(h, len(v), v.astype(np.float32).tobytes()) for h, v in zip(missing, vectors)])
 
+    def forget_cache(self, user_id: str) -> None:
+        """Drop in-memory matrices after rows were deleted underneath them."""
+        for key in [k for k in self._matrices if k[0] == user_id]:
+            del self._matrices[key]
+
     def embed_query(self, text: str) -> np.ndarray:
         text = prepare(text)
         digest = text_hash(text)

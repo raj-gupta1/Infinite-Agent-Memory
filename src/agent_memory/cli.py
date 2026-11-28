@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--user", default="*", help="user (default: '*', the built-in skills)")
     p.add_argument("--all", action="store_true", help="list: include proposed, rejected and superseded versions")
 
+    p = sub.add_parser("forget", help="delete a session or a whole user, and everything derived from it")
+    p.add_argument("--user", required=True)
+    p.add_argument("--session", help="one session (default: the whole user)")
+    p.add_argument("--yes", action="store_true", help="actually delete (without it: a dry run that only reports)")
+
     p = sub.add_parser("ask", help="answer one question from memory, with citations")
     p.add_argument("--user", required=True)
     p.add_argument("question")
@@ -244,6 +249,18 @@ def cmd_skills(system: MemorySystem, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_forget(system: MemorySystem, args: argparse.Namespace) -> int:
+    try:
+        report = system.forget(args.user, args.session, dry_run=not args.yes)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(json.dumps(report.as_dict(), indent=2))
+    if not args.yes:
+        print("dry run: nothing was deleted (add --yes to delete)", file=sys.stderr)
+    return 0
+
+
 def cmd_ask(system: MemorySystem, args: argparse.Namespace) -> int:
     answer = system.ask(args.user, args.question, now=args.now)
     print(answer.model_dump_json(indent=2) if args.json else render_answer(answer))
@@ -303,7 +320,7 @@ def cmd_chat(system: MemorySystem, args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "ingest": cmd_ingest, "stats": cmd_stats, "dream": cmd_dream, "index": cmd_index, "notes": cmd_notes,
-    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "graph": cmd_graph, "skills": cmd_skills, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
+    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "graph": cmd_graph, "skills": cmd_skills, "forget": cmd_forget, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
 }
 
 

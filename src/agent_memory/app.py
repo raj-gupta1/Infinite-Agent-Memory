@@ -129,6 +129,19 @@ class MemorySystem:
     def ask(self, user_id: str, question: str, *, now: str | None = None) -> Answer:
         return self.agent.answer(user_id, question, now=now)
 
+    def forget(self, user_id: str, session_id: str | None = None, *, dry_run: bool = False):
+        """Delete a session (or the whole user) and everything derived from it."""
+        if session_id is not None:
+            session = self.store.transcripts.get_session(session_id)
+            if session is None or session.user_id != user_id:
+                raise ValueError(f"user {user_id} has no session {session_id}")
+            report = self.store.forgetting.forget_session(session_id, dry_run=dry_run)
+        else:
+            report = self.store.forgetting.forget_user(user_id, dry_run=dry_run)
+        if self.index is not None and not dry_run:
+            self.index.forget_cache(user_id)
+        return report
+
     def usage(self) -> dict:
         out: dict = {"llm": self._llm.usage_log.as_dict() if self._llm is not None else {}}
         if self._embedder not in (_UNSET, None):
