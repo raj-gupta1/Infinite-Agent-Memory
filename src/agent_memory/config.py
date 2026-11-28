@@ -1,0 +1,76 @@
+"""Runtime settings, read from environment variables with sensible defaults.
+
+Every knob that changes what the model sees (model id, effort, budgets) lives
+here so that an evaluation run can record its exact configuration.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_DB = Path(".memory") / "memory.db"
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name)
+    return int(value) if value else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Configuration for one memory instance."""
+
+    db_path: Path = DEFAULT_DB
+    # "anthropic" calls the Claude API; "offline" uses the deterministic stub
+    # model in fake_llm.py (tests, demos without an API key).
+    llm: str = "anthropic"
+    model: str = DEFAULT_MODEL
+    answer_effort: str = "medium"
+    dream_effort: str = "medium"
+    use_fallbacks: bool = True
+    max_tokens: int = 16000
+
+    # Injected context ("core memory") must stay small: it is loaded into
+    # every session and cached as one block.
+    core_budget_tokens: int = 2000
+    # Retrieved evidence shown to the answer model per question.
+    evidence_budget_tokens: int = 8000
+    notes_k: int = 20
+    turns_k: int = 12
+    pages_k: int = 4
+    # Extra memory_search rounds the answer model may take (0 = single shot).
+    max_tool_rounds: int = 2
+
+    @classmethod
+    def from_env(cls, **overrides: object) -> "Settings":
+        base = cls(
+            db_path=Path(os.environ.get("AGENT_MEMORY_DB", str(DEFAULT_DB))),
+            llm=os.environ.get("AGENT_MEMORY_LLM", "anthropic"),
+            model=os.environ.get("AGENT_MEMORY_MODEL", DEFAULT_MODEL),
+            answer_effort=os.environ.get("AGENT_MEMORY_ANSWER_EFFORT", "medium"),
+            dream_effort=os.environ.get("AGENT_MEMORY_DREAM_EFFORT", "medium"),
+            core_budget_tokens=_env_int("AGENT_MEMORY_CORE_BUDGET", 2000),
+            evidence_budget_tokens=_env_int("AGENT_MEMORY_EVIDENCE_BUDGET", 8000),
+            max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
+        )
+        clean = {k: v for k, v in overrides.items() if v is not None}
+        if "db_path" in clean:
+            clean["db_path"] = Path(str(clean["db_path"]))
+        return replace(base, **clean)
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        data["db_path"] = str(self.db_path)
+        return data
+
+
+def estimate_tokens(text: str) -> int:
+    """Cheap token estimate (about 4 characters per token) for budgets.
+
+    Budgets only need to be conservative, not exact; the exact count comes
+    back in each API response's usage block.
+    """
+    return max(1, (len(text) + 3) // 4)
