@@ -3,12 +3,12 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from agent_memory.agent import MemoryAgent
+from agent_memory.app import MemorySystem
 from agent_memory.config import Settings
 from agent_memory.dreaming import Dreamer
-from agent_memory.fake_llm import OfflineLLM
+from agent_memory.llm import OfflineLLM
 from agent_memory.llm import LLMError, RefusalError, make_llm
-from agent_memory.openai_llm import OpenAILLM
+from agent_memory.llm import OpenAILLM
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"], "additionalProperties": False}
 USAGE = NS(prompt_tokens=1200, completion_tokens=50, prompt_tokens_details=NS(cached_tokens=1024, cache_write_tokens=0),
@@ -118,6 +118,6 @@ def test_agent_end_to_end_on_openai_backend(demo_store):
                           "claims": [{"text": "Training for a half marathon in May.", "turn_ids": ["demo-s2:t2"]}]})),
     ])
     settings = Settings(max_tool_rounds=1, retrieval="bm25")
-    answer = MemoryAgent(demo_store, OpenAILLM(settings, client=client), settings).answer("alice", "What sport am I preparing for?")
+    answer = MemorySystem(settings, store=demo_store, llm=OpenAILLM(settings, client=client)).agent.answer("alice", "What sport am I preparing for?")
     assert [c.turn_ids for c in answer.claims] == [["demo-s2:t2"]]
-    assert demo_store.get_answer(answer.id)["model"] == "gpt-5.5"
+    assert demo_store.answers.get(answer.id)["model"] == "gpt-5.5"

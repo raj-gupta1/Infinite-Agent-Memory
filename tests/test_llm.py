@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from agent_memory.config import Settings
-from agent_memory.fake_llm import OfflineLLM
+from agent_memory.llm import OfflineLLM
 from agent_memory.llm import FALLBACK_BETA, AnthropicLLM, LLMError, RefusalError
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"], "additionalProperties": False}

@@ -9,8 +9,8 @@ answer record so the removal itself is inspectable.
 
 from __future__ import annotations
 
-from .models import Claim
-from .staging import lexical_support
+from ..domain import Claim
+from ..text import lexical_support
 
 NO_RECORD = "I don't have a record of that in our past conversations."
 

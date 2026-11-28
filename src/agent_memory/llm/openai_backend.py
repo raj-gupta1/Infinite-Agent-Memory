@@ -1,4 +1,4 @@
-"""OpenAI backend (Chat Completions) for the LLM interface in llm.py.
+"""OpenAI backend (Chat Completions) for the LLM interface in base.py.
 
 Same contract as the Claude backend: one structured() call per route returns
 JSON that matches the route's schema (strict structured outputs), with an
@@ -22,8 +22,8 @@ import json
 from collections import defaultdict
 from typing import Any
 
-from .config import DEFAULT_MODELS, Settings
-from .llm import LLMError, LLMResult, RefusalError, ToolHandler, UsageLog
+from ..config import DEFAULT_MODELS, Settings
+from .base import LLMError, LLMResult, RefusalError, ToolHandler, UsageLog
 
 
 def _usage_dict(usage: Any) -> dict:

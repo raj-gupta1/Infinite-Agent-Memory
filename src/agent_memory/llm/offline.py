@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .llm import LLMError, LLMResult, ToolHandler, UsageLog
+from .base import LLMError, LLMResult, ToolHandler, UsageLog
 
 Handler = Callable[[dict], dict]
 _HANDLERS: dict[str, Handler] = {}

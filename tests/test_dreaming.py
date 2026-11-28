@@ -1,8 +1,8 @@
 from agent_memory.config import Settings, estimate_tokens
 from agent_memory.dreaming import Dreamer
-from agent_memory.fake_llm import OfflineLLM
-from agent_memory.ingest import SessionInput, ingest_sessions
-from agent_memory.staging import contains_secret, lexical_support
+from agent_memory.llm import OfflineLLM
+from agent_memory.ingestion import SessionInput, ingest_sessions
+from agent_memory.dreaming.staging import contains_secret, lexical_support
 
 from conftest import ScriptedLLM
 
@@ -18,21 +18,21 @@ def op(**kw):
 def test_light_pass_extracts_notes_with_sources(demo_store):
     stats = Dreamer(demo_store, OfflineLLM(), SETTINGS).light_pass("alice")
     assert stats.sessions == 3 and not stats.errors
-    notes = demo_store.notes_for_user("alice", status=None)
+    notes = demo_store.notes.for_user("alice", status=None)
     assert notes and all(n.source_turn_ids for n in notes)
     # every source turn belongs to alice and exists in the transcript layer
-    turns = demo_store.get_turns(t for n in notes for t in n.source_turn_ids)
+    turns = demo_store.transcripts.get_turns(t for n in notes for t in n.source_turn_ids)
     assert {t.user_id for t in turns} == {"alice"}
 
 
 def test_supersede_keeps_history(demo_store):
     Dreamer(demo_store, OfflineLLM(), SETTINGS).light_pass("alice")
-    atlas = demo_store.notes_for_user("alice", status=None, entity="Atlas")
+    atlas = demo_store.notes.for_user("alice", status=None, entity="Atlas")
     old = next(n for n in atlas if n.status == "superseded")
     new = next(n for n in atlas if n.status == "active")
     assert "February 28" in old.text and "March 15" in new.text
     assert old.superseded_by == new.id and old.valid_to == "2026-03-20T18:15:00"
-    assert [h["op"] for h in demo_store.note_history(old.id)] == ["create", "supersede"]
+    assert [h["op"] for h in demo_store.notes.history(old.id)] == ["create", "supersede"]
 
 
 def test_light_pass_is_incremental(demo_store):
@@ -47,9 +47,9 @@ def test_deep_pass_builds_pages_and_core_within_budget(demo_store):
     dreamer = Dreamer(demo_store, OfflineLLM(), SETTINGS)
     light, deep = dreamer.run("alice")
     assert deep.pages >= 2  # Atlas and Biscuit each have two notes
-    page = demo_store.get_page("alice", "Atlas")
-    assert page and set(page.source_note_ids) <= {n.id for n in demo_store.notes_for_user("alice", status=None)}
-    core = demo_store.get_core("alice")
+    page = demo_store.pages.get("alice", "Atlas")
+    assert page and set(page.source_note_ids) <= {n.id for n in demo_store.notes.for_user("alice", status=None)}
+    core = demo_store.core.get("alice")
     assert core and estimate_tokens(core.body) <= SETTINGS.core_budget_tokens
     assert "vegetarian" in core.body
     # running again without new data does not create a new core version
@@ -78,11 +78,11 @@ def test_low_support_notes_stay_unconfirmed_until_verified(demo_store):
     })
     dreamer = Dreamer(demo_store, llm, SETTINGS)
     dreamer.light_pass("alice", session_ids=["demo-s2"])
-    note = demo_store.notes_for_user("alice")[0]
+    note = demo_store.notes.for_user("alice")[0]
     assert note.confidence == "unconfirmed"
     deep = dreamer.deep_pass("alice")
     assert deep.unsupported == 1
-    assert demo_store.get_note(note.id).status == "retracted"
+    assert demo_store.notes.get(note.id).status == "retracted"
 
 
 def test_verify_can_correct_a_note(demo_store):
@@ -97,7 +97,7 @@ def test_verify_can_correct_a_note(demo_store):
     dreamer = Dreamer(demo_store, llm, SETTINGS)
     dreamer.light_pass("alice", session_ids=["demo-s2"])
     dreamer.deep_pass("alice")
-    active = demo_store.notes_for_user("alice")
+    active = demo_store.notes.for_user("alice")
     assert len(active) == 1 and active[0].text.startswith("Atlas launch") and active[0].confidence == "verified"
     assert active[0].source_turn_ids == ["demo-s2:t0"]
 
@@ -117,5 +117,5 @@ def test_users_are_isolated(store):
     dreamer = Dreamer(store, OfflineLLM(), SETTINGS)
     dreamer.light_pass("alice")
     dreamer.light_pass("bob")
-    assert all("Lisbon" in n.text for n in store.notes_for_user("alice"))
-    assert all("Paris" in n.text for n in store.notes_for_user("bob"))
+    assert all("Lisbon" in n.text for n in store.notes.for_user("alice"))
+    assert all("Paris" in n.text for n in store.notes.for_user("bob"))

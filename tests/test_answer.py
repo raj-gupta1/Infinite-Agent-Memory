@@ -1,16 +1,17 @@
 import json
 from types import SimpleNamespace as NS
 
-from agent_memory.agent import MemoryAgent
+from agent_memory.agent import MemoryTools
+from agent_memory.app import MemorySystem
 from agent_memory.cli import main
 from agent_memory.config import Settings
 from agent_memory.dreaming import Dreamer
-from agent_memory.fake_llm import OfflineLLM
-from agent_memory.ingest import ingest_sessions, load_sessions
+from agent_memory.llm import OfflineLLM
+from agent_memory.ingestion import ingest_sessions, load_sessions
 from agent_memory.llm import AnthropicLLM
-from agent_memory.provenance import NO_RECORD, check_claims, final_answer_text
+from agent_memory.agent import NO_RECORD, check_claims, final_answer_text
 from agent_memory.retrieval import Retriever
-from agent_memory.store import MemoryStore
+from agent_memory.storage import MemoryStore
 
 from conftest import EXAMPLE, ScriptedLLM
 
@@ -54,11 +55,11 @@ def test_unsupported_claims_are_removed_and_recorded(demo_store):
         {"text": "Atlas launches March 15.", "turn_ids": ["demo-s3:t0"]},
         {"text": "Biscuit is a poodle.", "turn_ids": ["demo-s9:t9"]},
     ]}})
-    answer = MemoryAgent(demo_store, llm, Settings(llm="offline", max_tool_rounds=0)).answer("alice", "When does Atlas launch?")
+    answer = MemorySystem(Settings(llm="offline", max_tool_rounds=0), store=demo_store, llm=llm).agent.answer("alice", "When does Atlas launch?")
     assert answer.answer == "Atlas launches March 15."
     assert [c.turn_ids for c in answer.claims] == [["demo-s3:t0"]]
     assert answer.rejected_claims[0].text == "Biscuit is a poodle."
-    record = demo_store.get_answer(answer.id)
+    record = demo_store.answers.get(answer.id)
     assert record["model_answer"].endswith("poodle.") and record["claims"][0]["turn_ids"] == ["demo-s3:t0"]
 
 
@@ -68,10 +69,10 @@ def test_memory_used_across_restart(tmp_path):
         ingest_sessions(store, load_sessions(EXAMPLE))
         dreamed(store)
     with MemoryStore(db) as store:  # a new process
-        answer = MemoryAgent(store, OfflineLLM(), SETTINGS).answer("alice", "When is the Atlas launch now?")
+        answer = MemorySystem(SETTINGS, store=store, llm=OfflineLLM()).agent.answer("alice", "When is the Atlas launch now?")
         assert not answer.abstained
         assert any("demo-s3:t0" in c.turn_ids for c in answer.claims)
-        assert answer.id and store.get_answer(answer.id)["question"] == "When is the Atlas launch now?"
+        assert answer.id and store.answers.get(answer.id)["question"] == "When is the Atlas launch now?"
 
 
 def test_tool_search_evidence_becomes_citable(demo_store):
@@ -88,21 +89,28 @@ def test_tool_search_evidence_becomes_citable(demo_store):
     client = NS(beta=NS(messages=NS(create=lambda **kw: calls.append(kw) or [tool_use, final][len(calls) - 1])))
     # BM25 only: the question shares no words with the marathon turn, so only the tool finds it
     settings = Settings(max_tool_rounds=1, retrieval="bm25")
-    agent = MemoryAgent(demo_store, AnthropicLLM(settings, client=client), settings)
+    agent = MemorySystem(settings, store=demo_store, llm=AnthropicLLM(settings, client=client)).agent
     answer = agent.answer("alice", "What sport am I preparing for?")
     assert [c.turn_ids for c in answer.claims] == [["demo-s2:t2"]]
     assert "demo-s2:t2" not in calls[0]["messages"][-1]["content"]  # not in the first evidence
-    record = demo_store.get_answer(answer.id)
+    record = demo_store.answers.get(answer.id)
     assert record["tool_calls"][0]["query"] == "half marathon training"
 
 
 def test_memory_write_staging(demo_store):
-    agent = MemoryAgent(demo_store, OfflineLLM(), SETTINGS)
-    assert agent._memory_write("alice", {"text": "x", "source_turn_ids": ["demo-s1:t0"]}, {"live:t0"}).startswith("refused")
-    assert agent._memory_write("alice", {"text": "token: abcdefghijkl", "source_turn_ids": ["demo-s1:t0"]}, {"demo-s1:t0"}).startswith("refused")
-    result = agent._memory_write("alice", {"text": "Alice adopted Biscuit.", "entity": "Biscuit", "kind": "fact",
-                                           "source_turn_ids": ["demo-s1:t0"]}, {"demo-s1:t0"})
-    assert result.startswith("saved") and demo_store.get_note(result.split()[1]).confidence == "unconfirmed"
+    from agent_memory.retrieval import Evidence
+
+    system = MemorySystem(SETTINGS, store=demo_store, llm=OfflineLLM())
+
+    def tools(session_turn_ids):
+        return MemoryTools(demo_store, system.retriever, SETTINGS, "alice", Evidence(), session_turn_ids)
+
+    assert tools({"live:t0"}).write({"text": "x", "source_turn_ids": ["demo-s1:t0"]}).startswith("refused")
+    assert tools({"demo-s1:t0"}).write({"text": "token: abcdefghijkl", "source_turn_ids": ["demo-s1:t0"]}).startswith("refused")
+    t = tools({"demo-s1:t0"})
+    result = t.write({"text": "Alice adopted Biscuit.", "entity": "Biscuit", "kind": "fact", "source_turn_ids": ["demo-s1:t0"]})
+    assert result.startswith("saved") and demo_store.notes.get(result.split()[1]).confidence == "unconfirmed"
+    assert t.written == [result.split()[1]]
 
 
 def test_chat_sessions_use_memory_across_processes(tmp_path, capsys):
@@ -111,7 +119,7 @@ def test_chat_sessions_use_memory_across_processes(tmp_path, capsys):
     assert main([*common, "chat", "--user", "sam", "--session", "c1",
                  "--message", "My daughter Priya starts kindergarten in September."]) == 0
     first = capsys.readouterr().out
-    assert "dreaming ran" in first
+    assert "session ended; dreaming: light=True" in first
     # a second process, a new session: the fact comes back with its source turn
     assert main([*common, "chat", "--user", "sam", "--session", "c2", "--message", "When does Priya start kindergarten?"]) == 0
     second = capsys.readouterr().out

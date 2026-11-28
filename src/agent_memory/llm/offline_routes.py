@@ -1,4 +1,4 @@
-"""Offline (rule-based) behaviour for each model route. See fake_llm.py.
+"""Offline (rule-based) behaviour for each model route. See offline.py.
 
 These heuristics only exist so the pipeline runs end to end without an API
 key. They are deliberately simple and are never used for reported results.
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from .fake_llm import offline_route
+from .offline import offline_route
 
 _CHANGE = re.compile(r"\b(moved|changed|no longer|instead|switched|now)\b", re.I)
 _CAP = re.compile(r"\b[A-Z][a-zA-Z]+\b")
@@ -71,7 +71,7 @@ def _core(payload: dict) -> dict:
 @offline_route("answer")
 def _answer(payload: dict) -> dict:
     """Cite the best-matching user turns; abstain when nothing overlaps."""
-    from .staging import content_words
+    from ..text import content_words
 
     wanted = content_words(payload.get("question", ""))
     scored = []

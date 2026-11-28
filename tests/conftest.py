@@ -1,11 +1,22 @@
 from pathlib import Path
 
+import os
+
 import pytest
 
-from agent_memory.ingest import ingest_sessions, load_sessions
-from agent_memory.store import MemoryStore
+from agent_memory.ingestion import ingest_sessions, load_sessions
+from agent_memory.storage import MemoryStore
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sessions.json"
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(monkeypatch):
+    """Tests never read the developer's .env or AGENT_MEMORY_* variables."""
+    for key in list(os.environ):
+        if key.startswith("AGENT_MEMORY_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("AGENT_MEMORY_DOTENV", "0")
 
 
 @pytest.fixture

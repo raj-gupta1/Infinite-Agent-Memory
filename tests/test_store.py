@@ -2,9 +2,10 @@ import json
 
 import pytest
 
-from agent_memory.ingest import SessionInput, ingest_sessions, load_sessions, log_turn
-from agent_memory.models import Note, Session
-from agent_memory.store import ConflictError, MemoryStore, fts_query
+from agent_memory.ingestion import SessionInput, ingest_sessions, load_sessions, log_turn
+from agent_memory.domain import Note, Session
+from agent_memory.storage import ConflictError, MemoryStore
+from agent_memory.text import fts_query
 
 SESSIONS = [
     {
@@ -39,17 +40,17 @@ def test_memory_survives_restart(tmp_path):
     with MemoryStore(db) as store:
         report = _ingest(store)
         assert report.sessions_added == 3 and report.turns_added == 4
-        turn = store.get_turns(["s1:t0"])[0]
-        store.add_note(Note(id="new", user_id="alice", entity="Biscuit", kind="fact",
+        turn = store.transcripts.get_turns(["s1:t0"])[0]
+        store.notes.add(Note(id="new", user_id="alice", entity="Biscuit", kind="fact",
                             text="Alice has a beagle named Biscuit.", source_turn_ids=[turn.id]))
-        store.set_core("alice", "Has a beagle named Biscuit.", ["N1"], run_id="r1")
+        store.core.set("alice", "Has a beagle named Biscuit.", ["N1"], run_id="r1")
 
     # a new process: open the same file again
     with MemoryStore(db) as store:
-        assert [s.id for s in store.list_sessions("alice")] == ["s1", "s2"]
-        assert store.get_note("N1").source_turn_ids == ["s1:t0"]
-        assert store.get_core("alice").body == "Has a beagle named Biscuit."
-        hits = store.search_turns("alice", "beagle", k=5)
+        assert [s.id for s in store.transcripts.list_sessions("alice")] == ["s1", "s2"]
+        assert store.notes.get("N1").source_turn_ids == ["s1:t0"]
+        assert store.core.get("alice").body == "Has a beagle named Biscuit."
+        hits = store.transcripts.search("alice", "beagle", k=5)
         assert [t.id for t, _ in hits] == ["s1:t0"]  # bob's beagle is not visible to alice
 
 
@@ -75,32 +76,32 @@ def test_note_requires_real_sources(tmp_path):
     with MemoryStore(tmp_path / "m.db") as store:
         _ingest(store)
         with pytest.raises(ValueError):
-            store.add_note(Note(id="x", user_id="alice", entity="x", kind="fact", text="x", source_turn_ids=[]))
+            store.notes.add(Note(id="x", user_id="alice", entity="x", kind="fact", text="x", source_turn_ids=[]))
         with pytest.raises(ValueError):
-            store.add_note(Note(id="x", user_id="alice", entity="x", kind="fact", text="x", source_turn_ids=["nope"]))
+            store.notes.add(Note(id="x", user_id="alice", entity="x", kind="fact", text="x", source_turn_ids=["nope"]))
 
 
 def test_note_versions_and_optimistic_concurrency(tmp_path):
     with MemoryStore(tmp_path / "m.db") as store:
         _ingest(store)
-        n = store.add_note(Note(id="x", user_id="alice", entity="Atlas", kind="plan",
+        n = store.notes.add(Note(id="x", user_id="alice", entity="Atlas", kind="plan",
                                 text="Atlas launches Feb 28.", source_turn_ids=["s1:t0"]))
-        n2 = store.update_note(n.id, expected_version=1, op="supersede", status="superseded", valid_to="2026-03-08")
+        n2 = store.notes.update(n.id, expected_version=1, op="supersede", status="superseded", valid_to="2026-03-08")
         assert n2.version == 2 and n2.status == "superseded"
         with pytest.raises(ConflictError):
-            store.update_note(n.id, expected_version=1, op="confirm", confidence="verified")
-        history = store.note_history(n.id)
+            store.notes.update(n.id, expected_version=1, op="confirm", confidence="verified")
+        history = store.notes.history(n.id)
         assert [h["op"] for h in history] == ["create", "supersede"]
-        assert store.search_notes("alice", "Atlas", k=5) == []  # superseded notes are hidden by default
-        assert len(store.search_notes("alice", "Atlas", k=5, include_inactive=True)) == 1
+        assert store.notes.search("alice", "Atlas", k=5) == []  # superseded notes are hidden by default
+        assert len(store.notes.search("alice", "Atlas", k=5, include_inactive=True)) == 1
 
 
 def test_core_memory_is_versioned(tmp_path):
     with MemoryStore(tmp_path / "m.db") as store:
-        store.set_core("alice", "v1", [], run_id="r1")
-        store.set_core("alice", "v2", [], run_id="r2")
-        assert store.get_core("alice").body == "v2"
-        assert store.get_core("alice", version=1).body == "v1"
+        store.core.set("alice", "v1", [], run_id="r1")
+        store.core.set("alice", "v2", [], run_id="r2")
+        assert store.core.get("alice").body == "v2"
+        assert store.core.get("alice", version=1).body == "v1"
 
 
 def test_log_turn_appends(tmp_path):

@@ -1,4 +1,4 @@
-"""Model access: one interface; OpenAI (openai_llm.py), Claude (below) and an offline stub.
+"""Claude backend (Messages API, beta surface for server-side fallbacks).
 
 Every call returns JSON that matches a schema (structured outputs), so the
 rest of the system never parses free text.
@@ -17,69 +17,12 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
-from .config import DEFAULT_MODELS, Settings
+from ..config import DEFAULT_MODELS, Settings
+from .base import LLMError, LLMResult, RefusalError, ToolHandler, UsageLog
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-
-ToolHandler = Callable[[str, dict], str]
-
-
-class LLMError(RuntimeError):
-    """The model call did not produce a usable structured result."""
-
-
-class RefusalError(LLMError):
-    pass
-
-
-@dataclass
-class LLMResult:
-    data: dict
-    usage: dict
-    model: str
-    stop_reason: str
-    tool_calls: list[dict] = field(default_factory=list)
-
-
-@dataclass
-class UsageLog:
-    """Token usage summed per route, so runs can report cost and cache hits."""
-
-    by_route: dict[str, dict[str, int]] = field(default_factory=lambda: defaultdict(lambda: defaultdict(int)))
-
-    def add(self, route: str, usage: dict) -> None:
-        bucket = self.by_route[route]
-        bucket["calls"] += 1
-        for key, value in usage.items():
-            if isinstance(value, int):
-                bucket[key] += value
-
-    def as_dict(self) -> dict:
-        return {route: dict(values) for route, values in self.by_route.items()}
-
-
-class LLM(Protocol):
-    usage_log: UsageLog
-
-    def structured(
-        self,
-        *,
-        route: str,
-        instructions: str,
-        user_content: str,
-        schema: dict,
-        effort: str,
-        injected: str | None = None,
-        history: list[dict] | None = None,
-        tools: list[dict] | None = None,
-        tool_handler: ToolHandler | None = None,
-        max_tool_rounds: int = 0,
-        payload: dict | None = None,
-    ) -> LLMResult: ...
 
 
 def _usage_dict(usage: Any) -> dict:
@@ -185,17 +128,3 @@ class AnthropicLLM:
                 raise LLMError(f"{route}: response was not valid JSON") from exc
             return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", self.model),
                              stop_reason=response.stop_reason, tool_calls=tool_calls)
-
-
-def make_llm(settings: Settings) -> LLM:
-    if settings.llm == "offline":
-        from .fake_llm import OfflineLLM
-
-        return OfflineLLM()
-    if settings.llm == "openai":
-        from .openai_llm import OpenAILLM
-
-        return OpenAILLM(settings)
-    if settings.llm == "anthropic":
-        return AnthropicLLM(settings)
-    raise ValueError(f"unknown llm backend {settings.llm!r} (openai, anthropic or offline)")
