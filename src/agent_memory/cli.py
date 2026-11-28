@@ -76,6 +76,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", help="one session (default: the whole user)")
     p.add_argument("--yes", action="store_true", help="actually delete (without it: a dry run that only reports)")
 
+    p = sub.add_parser("serve", help="run the HTTP API (FastAPI); docs at /docs")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+
+    sub.add_parser("openapi", help="print the HTTP API's OpenAPI schema (JSON)")
+
     p = sub.add_parser("ask", help="answer one question from memory, with citations")
     p.add_argument("--user", required=True)
     p.add_argument("question")
@@ -108,6 +114,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "dream" and args.all_users:
         return dream_all(settings, args)
+    if args.command in ("serve", "openapi"):
+        from .api import create_app
+
+        app = create_app(settings)
+        if args.command == "openapi":
+            print(json.dumps(app.openapi(), indent=2))
+            return 0
+        import uvicorn
+
+        uvicorn.run(app, host=args.host, port=args.port)
+        return 0
     with MemorySystem(settings) as system:
         handler = COMMANDS[args.command]
         return handler(system, args)

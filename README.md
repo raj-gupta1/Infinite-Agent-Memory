@@ -15,11 +15,12 @@ Persistent, provenance-first memory for LLM agents:
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the dependencies: `openai`,
-`anthropic` (optional backend), `pydantic`, and `pytest` for development.
+`anthropic` (optional backend), `pydantic`, `numpy`, `fastapi` and `uvicorn`; `pytest` and `httpx` for
+development.
 
 ```bash
 uv sync
-uv run pytest          # 93 tests, offline, about 1 second
+uv run pytest          # 103 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -136,6 +137,23 @@ is shown rather than assumed. The steps:
 5. Forgetting a session, with the dry-run report first.
 6. A deep dreaming pass: injected context and learned skills.
 
+## HTTP API
+
+```bash
+uv run agent-memory serve            # FastAPI on http://127.0.0.1:8000; Swagger UI at /docs
+```
+
+25 endpoints under `/v1`:
+- ingest past sessions;
+- run live sessions (messages are answered from memory, with citations and compaction);
+- ask a one-off question and trace any answer;
+- inspect notes, the graph, pages, the injected context and skills;
+- run dreaming, synchronously or as background jobs;
+- forget a session or user.
+
+Errors are RFC 7807 documents, and auth is optional (`AGENT_MEMORY_API_KEY`). The full reference, with curl
+examples, is in [docs/API.md](docs/API.md); the schema is in [docs/openapi.json](docs/openapi.json).
+
 ## Python API
 
 The CLI is a thin layer over `MemorySystem`, which you can use directly:
@@ -169,6 +187,7 @@ with MemorySystem(Settings.from_env()) as memory:
 | Context budget as histories grow | In-session compaction (cited running summary), retrieval evidence budget, small injected context, prompt caching |
 | Claim-level provenance | `agent/provenance.py` (segments, structural + grounding checks), `agent-memory trace` |
 | What to forget | `storage/forgetting.py`, `agent-memory forget` |
+| Example API/CLI calls | `docs/API.md` (HTTP + curl), "Python API" above, "Commands" below |
 | Evaluation pipeline | Not built yet |
 
 ## Commands
@@ -185,6 +204,8 @@ with MemorySystem(Settings.from_env()) as memory:
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `forget --user U [--session S] [--yes]` | Delete a session or a user and everything derived from it (a dry run unless `--yes`) |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
+| `serve [--host H] [--port P]` | Run the HTTP API (docs at `/docs`) |
+| `openapi` | Print the HTTP API's OpenAPI schema |
 | `config` | Print the resolved configuration |
 
 Global options:
@@ -256,11 +277,12 @@ src/agent_memory/
     scheduler.py         when to dream: fixed or adaptive (learned) policy
     dreamer.py           orchestrates the passes
   agent/               answering: answerer, tools, provenance (segments + grounding), compaction
+  api/                 HTTP API (FastAPI): schemas, routers per resource, problem+json errors, auth, jobs
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
 skills/                built-in skills (one SKILL.md per skill)
 scripts/demo.py        scripted walkthrough (separate processes, one database)
-docs/                  architecture notes and diagrams
+docs/                  architecture notes, diagrams, API.md, openapi.json
 examples/              sample sessions
 tests/                 offline test suite
 ```

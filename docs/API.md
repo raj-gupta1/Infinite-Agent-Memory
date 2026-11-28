@@ -1,0 +1,128 @@
+# HTTP API
+
+The memory system as a REST service, built with FastAPI. The OpenAPI schema is the reference:
+
+- **Interactive docs:** Swagger UI at `/docs`, ReDoc at `/redoc`, raw schema at `/openapi.json`.
+- **Committed schema:** [openapi.json](openapi.json). `tests/test_api.py` checks that it matches the code.
+  Regenerate it with `uv run agent-memory --llm offline openapi > docs/openapi.json`.
+
+## Run it
+
+```bash
+uv run agent-memory serve                         # http://127.0.0.1:8000  (reads .env)
+uv run agent-memory --llm offline serve           # no API key: deterministic stub model
+uv run uvicorn --factory agent_memory.api:create_app --host 0.0.0.0 --port 8000 --workers 4
+```
+
+The server is stateless: everything lives in the SQLite file, so restarts lose nothing and several workers
+can share one database (WAL mode). The one exception is background job *status* (see Dreaming).
+
+## Conventions
+
+| Topic | Rule |
+|---|---|
+| Versioning | Every resource is under `/v1` |
+| Scoping | Resources are scoped by user (`/v1/users/{user_id}/...`). Every lookup checks ownership, so another user's ids return 404 |
+| Auth | If the server sets `AGENT_MEMORY_API_KEY`, send it as `Authorization: Bearer <key>` or `X-API-Key: <key>`. Unset means open (local development). `/healthz` and `/readyz` are always open |
+| Errors | `application/problem+json` (RFC 7807): `{type, title, status, detail, request_id}`. 400 bad value, 401 auth, 404 not found or not yours, 409 conflict (for example a changed turn under an existing id), 422 invalid body, 502 the model call failed or was declined |
+| Tracing | Every response carries `X-Request-ID` (echoed if you send one) and `X-Process-Time-Ms` |
+| Pagination | List endpoints take `limit` and `offset` and return `{items, total, limit, offset}` |
+| Idempotency | `POST /v1/ingest` is idempotent: re-sending a session adds nothing |
+| Destructive calls | `DELETE` endpoints are dry runs unless `dry_run=false` |
+
+## Endpoints
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/healthz` | Liveness |
+| GET | `/readyz` | Readiness: database reachable; reports backend, model and embedder |
+| POST | `/v1/ingest` | Load past sessions (idempotent) |
+| POST | `/v1/users/{user_id}/sessions` | Start a live session |
+| GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
+| GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript and compaction state |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/end` | End a session; dreaming runs (`auto` lets the scheduler decide) |
+| DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
+| POST | `/v1/users/{user_id}/ask` | One-shot question from memory |
+| GET | `/v1/users/{user_id}/answers/{answer_id}` | Trace an answer: each claim with its source turns and notes; removed statements with reasons |
+| GET | `/v1/users/{user_id}/notes` | Memory notes (`status=active\|all`, paginated) |
+| GET | `/v1/users/{user_id}/notes/{note_id}` | A note with its source turns and version history |
+| GET | `/v1/users/{user_id}/graph` | Memory graph, or the neighbourhood of `?query=` |
+| GET | `/v1/users/{user_id}/pages` | Wiki pages |
+| GET | `/v1/users/{user_id}/core` | The injected context (404 before the first deep pass) |
+| GET | `/v1/users/{user_id}/stats` | Counts per layer |
+| DELETE | `/v1/users/{user_id}` | Forget a user entirely |
+| GET | `/v1/skills` | Built-in skills |
+| GET | `/v1/users/{user_id}/skills` | Skills used for this user (`all=true` adds proposals and history) |
+| GET | `/v1/users/{user_id}/skills/{skill_id}` | A skill with its gate report |
+| POST | `/v1/users/{user_id}/skills/{skill_id}/approve` | Approve a pending proposal |
+| POST | `/v1/users/{user_id}/skills/{skill_id}/reject` | Reject a pending proposal |
+| POST | `/v1/users/{user_id}/dream` | Run dreaming (`deep`, `light` or `auto`); `background: true` returns 202 with a job |
+| GET | `/v1/jobs/{job_id}` | Background job status and result |
+
+## Walkthrough with curl
+
+```bash
+BASE=http://127.0.0.1:8000
+H='content-type: application/json'
+
+# 1. Load past sessions (idempotent)
+curl -s -X POST $BASE/v1/ingest -H "$H" -d "{\"sessions\": $(cat examples/sessions.json)}"
+
+# 2. Dream: extract notes, build the graph, pages and injected context
+curl -s -X POST $BASE/v1/users/alice/dream -H "$H" -d '{"mode": "deep"}'
+
+# 3. Ask: every fact about the past comes back as a claim with its source turns
+curl -s -X POST $BASE/v1/users/alice/ask -H "$H" -d '{"question": "When is the Atlas launch now?"}'
+# -> {"id": "A1", "answer": "...", "claims": [{"text": "...", "turn_ids": ["demo-s3:t0"]}], "removed": [], ...}
+
+# 4. Trace that answer to the transcript
+curl -s $BASE/v1/users/alice/answers/A1
+
+# 5. A live session: start, talk, end (dreaming runs in the background)
+curl -s -X POST $BASE/v1/users/alice/sessions -H "$H" -d '{"session_id": "today"}'
+curl -s -X POST $BASE/v1/users/alice/sessions/today/messages -H "$H" -d '{"content": "Biscuit has a vet visit on Friday."}'
+curl -s -X POST $BASE/v1/users/alice/sessions/today/end -H "$H" -d '{"dream": "auto", "background": true}'
+curl -s $BASE/v1/jobs/<job id from the previous response>
+
+# 6. Forget a session: a dry run first, then for real
+curl -s -X DELETE "$BASE/v1/users/alice/sessions/demo-s1"
+curl -s -X DELETE "$BASE/v1/users/alice/sessions/demo-s1?dry_run=false"
+```
+
+## Responses worth knowing
+
+**Answers** (`/ask`, and inside `/messages`):
+- `answer`: what the user sees.
+- `claims`: every fact about past interactions, each with `turn_ids`.
+- `removed`: statements the provenance check dropped, with a `reason` (for example "cited turns do not
+  support it" or "uncited claim about the past").
+- `abstained`: true when memory did not support an answer.
+
+**Messages** also return:
+- `user_turn_id` and `reply_turn_id`: the logged turns.
+- `compaction`: whether this message compacted the session, how many turns the summary now stands in for,
+  and how many recent turns were sent verbatim.
+
+**Dreaming:**
+- Synchronous calls return the run stats: notes added or superseded, relations, verified or corrected
+  notes, pages, skills proposed or activated, and the injected-context version. `auto` mode also returns
+  the scheduler's decision and its learned threshold.
+- `background: true` returns a `Job`. Poll `GET /v1/jobs/{id}` until `status` is `succeeded` or `failed`.
+- Job status is held in memory and lost on restart. The work itself is not lost, because it is written to
+  the database, and an interrupted run is picked up by the next one.
+
+## Design notes
+
+- **Separate API schemas** (`api/schemas.py`) carry requests, envelopes and pagination, so internals can
+  change without breaking clients. Stable domain records (notes, pages, skills, relations) are returned as
+  they are.
+- **One `MemorySystem` per request**, with its own SQLite connection, built around shared and thread-safe
+  model and embedding clients. Clients are created on first use, so read-only endpoints work without an API
+  key.
+- **Endpoints are synchronous functions.** Model calls block, and FastAPI runs synchronous handlers in its
+  thread pool, which suits SQLite's one-connection-per-thread rule.
+- **For production:**
+  - put a durable queue (Redis, SQS) behind `JobManager`;
+  - put the API behind a gateway that terminates TLS and rate-limits;
+  - replace the single API key with per-tenant credentials mapped to `user_id`s.
