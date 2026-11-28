@@ -300,8 +300,89 @@ Everything in the "Article" column was checked against the page text on 28 Nov 2
 | Hybrid search index (BM25 + vectors + links) | **Our design** | The article discusses transcript search and wikis, not index internals |
 | Note schema, ~2K-token injected budget | **Our design** | The article says only that the top layer stays small |
 | Prompt caching plan and cost figures | Claude API docs | The article does not mention caching |
+| Hybrid retrieval: BM25 + `text-embedding-3-small` vectors, fused by RRF | **Our design** | The article reports search plus wiki beating either alone, but gives no retrieval design |
+| Temporal entity graph (relations carry note provenance, retire with their notes) | **Our design** | Not in the article |
+| Procedural memory: built-in and learned skills, replay A/B gate | **Our design** | From the Miro diagram's skills idea; the article does not cover it |
+| Adaptive dreaming schedule (memory debt, threshold learned per user) | **Our design** | The article only suggests tuning cadence by access frequency |
 
-## 8. Build plan
+## 8. How the merged design compares
+
+The design merges two sources: the original Miro diagram and Anthropic's
+[The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). This section
+says what each contributed, where the merge is better than either alone, what it costs, and how the
+evaluation will test the claim.
+
+**Status:** the comparison below is a design argument backed by unit tests that show each mechanism working.
+It is not yet a measured result; the evaluation plan at the end of this section is what turns it into one.
+
+### What each source contributed
+
+**The Miro diagram:**
+- context as working memory ("Context RAM");
+- the episodic / semantic / procedural taxonomy;
+- the inputs that feed the context;
+- a periodic consolidation agent;
+- procedural memory as skills;
+- the split between "this session" and "next session".
+
+**The Anthropic article:**
+- the four-layer hierarchy (transcripts, notes, representations, injected context);
+- dreaming: checking notes against the original transcripts;
+- keeping the injected layer small;
+- prompting with what memory is for rather than fixed rules.
+
+The article is a research write-up rather than a blueprint. It leaves open:
+- how often to dream;
+- the rules for writing memory;
+- citations in answers;
+- the retrieval design;
+- cost.
+
+### Where the merged design is better
+
+| Problem | Miro diagram | Anthropic article | Merged design |
+|---|---|---|---|
+| A wrong or outdated fact is trusted forever | The summarizer condenses; nothing corrects | Dreaming checks notes against transcripts (described, not specified) | Weak notes are verified against their source turns; changed facts supersede old ones with history kept; plain-code staging checks every write |
+| Claims about the past cannot be checked | No citations | Notes point to turns; answers are not required to cite | Every note and graph relation cites turns; uncited answer claims are removed in code; `trace` shows the evidence |
+| Details lost in summaries | Only outputs saved; summaries replace detail | Transcripts kept and searchable | Full turns kept; retrieval always returns original turns, with notes as an index into them |
+| Paraphrase and cross-session questions | Vector top-K only | Search plus wiki (61% vs 53% search alone vs 48% wiki alone in its Stainless test) | BM25 + vectors + temporal entity graph + wiki pages, fused by reciprocal rank fusion |
+| Two consolidation paths conflict | Episodic-to-summarizer and the hierarchy box both consolidate | One hierarchy | One store, one Dreaming agent |
+| When to consolidate | After N chats, fixed | Left open ("tune the cadence") | Light pass every session; deep pass on a per-user threshold that learns from how often deep passes find errors |
+| Learning during a session | Only after the fact | Notes written in-session | `memory_write` tool, plus a light pass after each session |
+| How the agent should act | Skills file (static) | Not covered | Built-in skills plus skills learned from the user's rules and preferences, kept only if a replay A/B gate shows they help; bodies load on demand |
+| Cost | Not addressed | Not addressed | Prompts ordered for caching (estimated about 88% less input cost per session), deep pass only when due, batched and cached embeddings, parallel model calls |
+
+### What the merge costs
+
+- **More work at ingestion.** One model call per session, plus deep passes and skill gating. That is more
+  than plain vector search over turns. The bet is that it pays back in accuracy and in cheaper answers than
+  replaying the whole history.
+- **More moving parts.** Each part sits behind an interface with a switch, so it can be turned off and
+  measured: `AGENT_MEMORY_RETRIEVAL`, `AGENT_MEMORY_GRAPH`, `AGENT_MEMORY_SKILLS`, `AGENT_MEMORY_DREAM_POLICY`.
+
+### How the evaluation will test it
+
+Each design runs as its own system on the same benchmark (LongMemEval, a reproducible subset), with the same
+answer model:
+
+| Variant | Stands for |
+|---|---|
+| No memory | Lower bound |
+| Full history in the prompt | Replaying everything |
+| Vector top-K over turns | The Miro diagram's retrieval |
+| Periodic summaries + top-K | The Miro diagram's consolidation |
+| Full system | The merged design |
+| Full system minus one part: graph, vectors, deep pass, injected context, tool search, skills; and fixed vs adaptive schedule | What each addition contributes |
+
+Results will be broken down by question type:
+- **Updated facts** test verification and supersession.
+- **Multi-session and time-based questions** test the graph, hybrid retrieval and the time skill.
+- **Questions the agent should decline** test the citation rule and the abstain skill.
+
+Each type is scored on accuracy, citation precision and recall against the benchmark's gold evidence, and
+tokens and dollars per question.
+
+## 9. Build plan
 
 Each phase must beat the previous one on the same eval before the next starts. Measure answer accuracy, input tokens per task, and cache-read ratio.
 
@@ -326,7 +407,7 @@ Each phase must beat the previous one on the same eval before the next starts. M
    - Add decay and demotion, and single-writer rules.
    - Add multi-tenant scopes, secret scrubbing, and deletion that cascades through source links.
 
-## 9. Open decisions
+## 10. Open decisions
 
 - **Who runs the agent loop?**
   - Our own loop on the Messages API gives full control over every layer.
@@ -335,7 +416,7 @@ Each phase must beat the previous one on the same eval before the next starts. M
 - **What kind of agent?** A chat assistant leans on profile memory, a document agent on wiki pages, a coding agent on procedural memory.
 - **Stack:** Python or TypeScript. Suggested storage: Postgres with pgvector and full-text search, a key-value store for injected context, object storage for transcripts.
 
-## 10. Sources
+## 11. Sources
 
 - Anthropic, [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory), 6 Nov 2026.
 - Claude API documentation: [Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching). Prices and limits as of Nov 2026.
