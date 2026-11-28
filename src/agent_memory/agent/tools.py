@@ -8,36 +8,56 @@ becomes citable the moment it is shown.
 from __future__ import annotations
 
 from ..config import Settings
-from ..domain import NOTE_KINDS, Note, Turn
+from ..domain import NOTE_KINDS, Note, Skill, Turn
 from ..dreaming.staging import contains_secret
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
-from .prompts import MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL
+from .prompts import LOAD_SKILL_TOOL, MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL
 
 
 class MemoryTools:
     def __init__(self, store: MemoryStore, retriever: Retriever, settings: Settings, user_id: str,
-                 evidence: Evidence, session_turn_ids: set[str]):
+                 evidence: Evidence, session_turn_ids: set[str], skills: list[Skill] | None = None):
         self.store = store
         self.retriever = retriever
         self.settings = settings
         self.user_id = user_id
         self.evidence = evidence
         self.session_turn_ids = session_turn_ids
+        self.skills = {k.name: k for k in skills or []}
         self.log: list[dict] = []
         self.written: list[str] = []
+        self.loaded_skills: list[str] = []
 
     def definitions(self) -> list[dict]:
         if self.settings.max_tool_rounds <= 0:
             return []
-        return [MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL] if self.session_turn_ids else [MEMORY_SEARCH_TOOL]
+        tools = [MEMORY_SEARCH_TOOL]
+        if self.skills:
+            tools.append(LOAD_SKILL_TOOL)
+        if self.session_turn_ids:
+            tools.append(MEMORY_WRITE_TOOL)
+        return tools
 
     def handle(self, name: str, args: dict) -> str:
         if name == "memory_search":
             return self.search(args.get("query", ""))
         if name == "memory_write":
             return self.write(args)
+        if name == "load_skill":
+            return self.load_skill(args.get("name", ""))
         raise ValueError(f"unknown tool {name}")
+
+    def load_skill(self, name: str) -> str:
+        """Bodies load on demand: only the index sits in the prompt."""
+        skill = self.skills.get(name)
+        if skill is None:
+            result = f"no skill named {name!r}; available: {', '.join(sorted(self.skills)) or 'none'}"
+        else:
+            self.loaded_skills.append(skill.id)
+            result = f"# {skill.name} ({skill.id}, v{skill.version})\n{skill.body}"
+        self.log.append({"tool": "load_skill", "name": name, "skill_id": skill.id if skill else None})
+        return result
 
     def search(self, query: str) -> str:
         more = self.retriever.search(self.user_id, query, budget_tokens=self.settings.evidence_budget_tokens // 2,

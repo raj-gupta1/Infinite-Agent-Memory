@@ -20,7 +20,9 @@ claim separately with the ids of the transcript turns that show it (cite turn id
 relation ids; their sources tell you which turns to cite). Claims that are not about the past, such as general knowledge
 or advice, need no citation and should not be listed.
 
-If the evidence does not show the answer, say you don't know or don't remember instead of guessing, and set
+Skills are procedures for kinds of requests. The skills index lists them by name with when to use each; when
+one applies, call load_skill to read it before answering, and follow it. If the evidence does not show the
+answer, say you don't know or don't remember instead of guessing, and set
 abstain to true. When something changed over time, give the latest state unless the question asks about the
 past, and use the turn dates to reason about when things happened. If the evidence looks incomplete, you may
 call memory_search with a different query before answering."""
@@ -81,3 +83,22 @@ MEMORY_WRITE_TOOL = {
         "additionalProperties": False,
     },
 }
+
+LOAD_SKILL_TOOL = {
+    "name": "load_skill",
+    "description": (
+        "Read the full instructions of a skill from the skills index. Call it when a listed skill applies to the "
+        "user's message, then follow its instructions."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "description": "the skill's name as listed in the index"}},
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+}
+
+
+def skills_index(skills: list) -> str:
+    """One line per skill: the only part the model sees until it loads one."""
+    return "\n".join(f"- {s.name}: {s.description}" for s in skills)

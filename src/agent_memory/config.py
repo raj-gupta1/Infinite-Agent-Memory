@@ -97,6 +97,15 @@ class Settings:
     graph_hops: int = 2
     graph_relations_k: int = 20
 
+    # Procedural memory (skills). Built-in skills are seeded from skills_dir;
+    # learned skills must pass the gate: "replay" (A/B on the user's past
+    # requests, judged against their stated rules), "manual" (wait for
+    # `agent-memory skills approve`) or "auto" (no gate; demos and tests).
+    skills: bool = True
+    skills_dir: Path = Path("skills")
+    skill_gate: str = "replay"
+    skill_gate_cases: int = 3
+
     # Parallel model/embedding calls (deep-pass steps, many users at once).
     concurrency: int = 8
 
@@ -127,12 +136,17 @@ class Settings:
             graph=e("AGENT_MEMORY_GRAPH", "1").lower() not in ("0", "false", "no"),
             graph_hops=_env_int("AGENT_MEMORY_GRAPH_HOPS", 2),
             concurrency=_env_int("AGENT_MEMORY_CONCURRENCY", 8),
+            skills=e("AGENT_MEMORY_SKILLS", "1").lower() not in ("0", "false", "no"),
+            skills_dir=Path(e("AGENT_MEMORY_SKILLS_DIR", "skills")),
+            skill_gate=e("AGENT_MEMORY_SKILL_GATE", "replay"),
+            skill_gate_cases=_env_int("AGENT_MEMORY_SKILL_GATE_CASES", 3),
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
-        if "db_path" in clean:
-            clean["db_path"] = Path(str(clean["db_path"]))
+        for key in ("db_path", "skills_dir"):
+            if key in clean:
+                clean[key] = Path(str(clean[key]))
         return replace(base, **clean)
 
     def resolved_model(self) -> str:
@@ -148,6 +162,7 @@ class Settings:
     def to_dict(self) -> dict:
         data = asdict(self)
         data["db_path"] = str(self.db_path)
+        data["skills_dir"] = str(self.skills_dir)
         data["model"] = self.resolved_model()
         data["embedder"] = self.resolved_embedder()
         return data
