@@ -137,7 +137,33 @@ class Trace(BaseModel):
     compaction: dict | None = None
     tool_calls: list[dict]
     skills_loaded: list[str]
+    pipeline: list[dict] = Field(default_factory=list, description="the answer's pipeline trace: one event per step")
     record: dict = Field(description="the full stored answer record")
+
+
+class AnswerSummary(BaseModel):
+    id: str
+    question: str
+    answer: str
+    abstained: bool
+    asked_at: str | None
+    claims: int
+    removed: int
+    has_pipeline: bool
+
+
+class AnswerList(BaseModel):
+    items: list[AnswerSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class UserSummary(BaseModel):
+    user_id: str
+    sessions: int
+    turns: int
+    notes: int
 
 
 # ---------------------------------------------------------------------- memory inspection
@@ -184,6 +210,15 @@ class DreamResult(BaseModel):
     mode: str
     decision: dict | None = None
     runs: list[dict]
+
+
+class DreamRuns(BaseModel):
+    runs: list[dict] = Field(description="dreaming runs, newest first, with their stats")
+    policy: str
+    threshold: float = Field(description="memory debt at which the next deep pass runs (learned per user when adaptive)")
+    state: dict | None = None
+    signals: dict = Field(description="the scheduler's inputs right now")
+    next_decision: dict = Field(description="what the scheduler would run if the session ended now")
 
 
 class Job(BaseModel):

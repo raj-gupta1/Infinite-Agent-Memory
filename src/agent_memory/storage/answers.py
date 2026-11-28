@@ -40,3 +40,17 @@ class AnswerRepository:
         else:
             row = self.db.execute("SELECT MAX(seq) FROM answers").fetchone()
         return f"A{row[0]}" if row and row[0] else None
+
+    def for_user(self, user_id: str, limit: int = 50, offset: int = 0) -> tuple[list[dict], int]:
+        """Newest first: (summaries, total)."""
+        total = int(self.db.execute("SELECT COUNT(*) FROM answers WHERE user_id = ?", (user_id,)).fetchone()[0])
+        rows = self.db.execute("SELECT seq, record FROM answers WHERE user_id = ? ORDER BY seq DESC LIMIT ? OFFSET ?",
+                               (user_id, limit, offset)).fetchall()
+        items = []
+        for r in rows:
+            rec = json.loads(r["record"])
+            items.append({"id": f"A{r['seq']}", "question": rec["question"], "answer": rec.get("answer", ""),
+                          "abstained": bool(rec.get("abstained")), "asked_at": rec.get("asked_at"),
+                          "claims": len(rec.get("claims", [])), "removed": len(rec.get("rejected_claims", [])),
+                          "has_pipeline": bool(rec.get("pipeline"))})
+        return items, total

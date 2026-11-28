@@ -30,6 +30,10 @@ class VerifyStep:
         candidates.sort(key=lambda n: (-n.access_count, int(n.id[1:])))
         jobs = [(note, self._context(note)) for note in candidates[: self.limit]]  # DB reads: main thread
         verdicts = parallel_map(self._ask, jobs, self.ctx.settings.concurrency)  # model calls: in parallel
+        self.ctx.trace.emit("verify_notes", "Verdicts", notes=[
+            {"note_id": note.id, "text": note.text, "source_turn_ids": note.source_turn_ids,
+             **({"error": v} if isinstance(v, str) else {"verdict": v.get("verdict"), "corrected_text": v.get("corrected_text")})}
+            for (note, _), v in zip(jobs, verdicts)])
         for (note, _), verdict in zip(jobs, verdicts):  # writes: main thread, in order
             if isinstance(verdict, str):
                 stats.errors.append(verdict)

@@ -28,6 +28,7 @@ from typing import Protocol
 
 from ..config import Settings
 from ..storage import MemoryStore
+from ..tracing import NULL, Trace
 from .context import DreamStats
 from .dreamer import Dreamer
 
@@ -148,18 +149,24 @@ class DreamScheduler:
         due, why = self.policy.deep_due(s, self.threshold(user_id))
         return DreamDecision(light=s.pending_sessions > 0, deep=due, reason=f"{self.policy.name}: {why}")
 
-    def run(self, user_id: str) -> ScheduleOutcome:
+    def run(self, user_id: str, trace: Trace = NULL) -> ScheduleOutcome:
         """Call after a session ends (or after a batch is ingested)."""
         before = self.threshold(user_id)
         decision = self.decide(user_id)
+        trace.emit("schedule", "Scheduler decision", policy=self.policy.name, threshold=round(before, 3),
+                   signals={**self.signals(user_id).__dict__, "debt": round(self.signals(user_id).debt, 2)},
+                   light=decision.light, deep=decision.deep, reason=decision.reason)
         outcome = ScheduleOutcome(decision=decision, threshold_before=before, threshold_after=before)
         if decision.light:
-            outcome.runs.append(self.dreamer.light_pass(user_id))
+            outcome.runs.append(self.dreamer.light_pass(user_id, trace=trace))
             decision = self.decide(user_id)  # the light pass may have added unconfirmed notes
             outcome.decision = DreamDecision(light=True, deep=decision.deep, reason=decision.reason)
+            trace.emit("schedule", "Scheduler decision after the light pass", deep=decision.deep, reason=decision.reason)
         if outcome.decision.deep:
-            stats = self.dreamer.deep_pass(user_id)
+            stats = self.dreamer.deep_pass(user_id, trace=trace)
             outcome.runs.append(stats)
             outcome.threshold_after = self.policy.adapt(before, stats)
             self.store.runs.save_scheduler_state(user_id, outcome.threshold_after, stats.correction_rate)
+            trace.emit("adapt", "Threshold adapted", before=round(before, 3), after=round(outcome.threshold_after, 3),
+                       correction_rate=stats.correction_rate)
         return outcome
