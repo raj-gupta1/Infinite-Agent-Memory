@@ -13,7 +13,14 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER };  // Evaluation is in both: real runs in yours, free practice runs in the demo  // explainers live in the demo profile; yours is just your memory
+/* The single source of truth for what each profile shows. Every navigation goes through setView, which obeys it.
+   - Demo · Kalki: a showcase on sample data. No chats of its own: questions go through the guided demo.
+   - You: your real data. Chats, memory, and real evaluation against other memory systems. */
+const PROFILE_PAGES = {
+  [REAL_USER]: { home: 'chat', chats: true, views: ['chat', 'memory', 'dreaming', 'data', 'eval'] },
+  [SAMPLE_USER]: { home: 'demo', chats: false, views: ['demo', 'how', 'eval', 'memory', 'dreaming', 'data'] },
+};
+const pages = () => PROFILE_PAGES[state.user] || PROFILE_PAGES[REAL_USER];
 const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
@@ -547,11 +554,22 @@ function drawerIdle() {
 const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation', how: 'How it works' };
 const isDemo = () => state.user === SAMPLE_USER;
 
+/** Show this profile's links only (from PROFILE_PAGES). Called on every view change, so nothing can drift. */
+function applyProfileChrome() {
+  const p = pages();
+  $$('.side-link').forEach((a) => { a.hidden = !p.views.includes(a.dataset.view); });
+  for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = !p.chats;
+}
+
+/** This profile's start page. */
+function goHome() {
+  if (pages().home === 'chat') renderHero(); else setView(pages().home);
+}
+
 function setView(view) {
-  if (PROFILE_VIEW[view] && PROFILE_VIEW[view] !== state.user) view = isDemo() ? 'demo' : 'chat';
+  if (!pages().views.includes(view)) { goHome(); return; }  // a page this profile does not have
   state.view = view;
-  $$('.side-link').forEach((b) => { b.hidden = Boolean(b.dataset.profile) && b.dataset.profile !== state.user; });
-  for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = view === 'demo';
+  applyProfileChrome();
   $('#profile-tag').hidden = !isDemo();
   $('#app').classList.toggle('demo-mode', isDemo());
   for (const v of VIEWS) $(`#view-${v}`).hidden = v !== view;
@@ -582,9 +600,9 @@ function parseRoute() {
 async function applyRoute() {
   const { view, id } = parseRoute();
   if (view === 'chat' && id) { if (id !== state.session) await openChat(id); return; }
-  if (view === 'doc' && id) { const s = state.sessions.find((x) => x.id === id); if (s) await openDocument(s); else renderHero(); return; }
-  if (view === 'chat' || !VIEWS.includes(view)) { if (state.view !== 'chat' || state.session) renderHero(); return; }
-  if (view !== state.view) setView(view);
+  if (view === 'doc' && id) { const s = state.sessions.find((x) => x.id === id); if (s) await openDocument(s); else goHome(); return; }
+  if (view === 'chat' && pages().chats) { if (state.view !== 'chat' || state.session) renderHero(); return; }
+  if (view !== state.view || !VIEWS.includes(view)) setView(view);  // setView sends pages this profile lacks home
 }
 window.addEventListener('hashchange', applyRoute);
 
@@ -652,7 +670,7 @@ async function switchUser(id) {
   state.sessions = [];
   drawerIdle();
   loadUsers();
-  if (isDemo()) setView('demo'); else renderHero();  // the new profile's page at once, not after the chat list loads
+  goHome();  // the new profile's page at once, not after the chat list loads
   await refreshChats();
 }
 
@@ -717,6 +735,7 @@ function compactionDivider(c) {
 }
 
 function renderHero() {
+  if (!pages().chats) { setView(pages().home); return; }
   state.session = null;
   const sample = state.user === SAMPLE_USER;
   const ideas = sample
@@ -734,6 +753,7 @@ function renderHero() {
 }
 
 async function openChat(id) {
+  if (!pages().chats) { goHome(); return; }
   const summary = state.sessions.find((x) => x.id === id);
   if (summary?.kind === 'document') return openDocument(summary);
   state.session = id;
@@ -772,6 +792,7 @@ async function openChat(id) {
 
 /** A note or document added to memory: shown as a document; typing starts a new chat. */
 async function openDocument(summary) {
+  if (!pages().chats) { goHome(); return; }
   state.session = null;
   setView('chat');
   history.replaceState(null, '', `#/doc/${enc(summary.id)}`);
@@ -1560,10 +1581,13 @@ async function renderEval() {
   const runBox = h('div', { class: 'card eval-run' }, h('p', { class: 'muted' }, 'Loading…'));
   const sel = h('select');
   const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-  page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, 'How well does this memory answer questions about long chat histories, compared with other designs? Run an open benchmark, then read the results below. Every system answers with the same model and is graded by the same judge.'),
-    runBox, evalMethod(),
-    h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body));
+  const results = [h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body];
+  page.replaceChildren(h('div', { class: 'page-inner' }, isDemo()
+    // demo: what the evaluation is and how it works, then a free practice run, then its results
+    ? [h('p', { class: 'page-intro' }, 'How well does this memory answer questions about long chat histories, compared with other designs? Run an open benchmark, then read the results below. Every system answers with the same model and is graded by the same judge.'),
+      runBox, evalMethod(), results]
+    // yours: the real results first, then the controls to run one
+    : [results, runBox]));
   renderRunControls(runBox);
   try {
     const runs = (await api('/eval/runs')).filter((x) => (isDemo() ? x.llm === 'offline' : x.llm !== 'offline'));
@@ -1757,7 +1781,7 @@ function activityItem(item, olderAnswer) {
         h('div', { class: 'row' },
           h('button', { class: 'btn ghost small', onclick: () => show('prompt') }, 'Show the prompt'),
           h('button', { class: 'btn ghost small', onclick: () => show('pipeline') }, 'Show the pipeline'),
-          session ? h('a', { class: 'btn ghost small', href: `#/chat/${enc(session)}` }, 'Open the chat') : null),
+          session && pages().chats ? h('a', { class: 'btn ghost small', href: `#/chat/${enc(session)}` }, 'Open the chat') : null),
         more));
   }
   if (item.type === 'dream') {
@@ -1807,7 +1831,7 @@ async function renderHow() {
   const stage = (title, sub) => h('div', { class: 'fs' }, h('b', null, title), h('span', null, sub));
   const arrow = () => h('span', { class: 'fa' }, '→');
   page.replaceChildren(h('div', { class: 'page-inner how' },
-    h('p', { class: 'page-intro' }, 'Watch Kalki\'s memory work. Ask something in a chat or add a note, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
+    h('p', { class: 'page-intro' }, 'Watch Kalki\'s memory work. Ask something in the guided demo, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
     h('div', { class: 'flow-summary' },
       stage('You chat or add notes', 'logged as transcripts'), arrow(),
       stage('Dreaming', 'notes, graph links, pages'), arrow(),
@@ -1815,7 +1839,7 @@ async function renderHow() {
       stage('Retrieval', 'BM25 + vectors + graph'), arrow(),
       stage('Answer', 'cited, then checked')),
     h('div', { class: 'row how-bar' }, h('h3', { style: { margin: '0' } }, 'Live activity'), h('span', { class: 'muted small' }, 'newest first · refreshes every 5 seconds'),
-      h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/chat', onclick: () => renderHero() }, 'Start a chat')),
+      h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/demo' }, 'Ask a question in the guided demo')),
     box));
   await loadActivity(box);
   clearInterval(state.howTimer);
@@ -1870,8 +1894,7 @@ async function init() {
   await refreshChats();
   const route = parseRoute();
   if (route.view && !(route.view === 'chat' && !route.id)) await applyRoute();  // opened at a page's address
-  else if (isDemo() && !route.view) setView('demo');
-  else renderHero();  // always renders a view, which also shows only this profile's links
+  else goHome();  // always renders a view, and with it only this profile's links
   setBusy(false);
 }
 

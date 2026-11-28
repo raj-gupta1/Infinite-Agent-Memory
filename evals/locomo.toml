@@ -1,4 +1,4 @@
-# LoCoMo: ten long two-person conversations (about 26k tokens each), about 200 questions each.
+# LoCoMo: ten long two-person conversations (about 21k tokens each), about 200 questions each.
 # Memory is built once per conversation and shared by its questions.
 # Headline scores: Mem0's judge on categories 1-4 (the "Answerable" column), as Mem0 and Zep report,
 # plus LoCoMo's token F1. Adversarial questions (category 5) are reported separately.
