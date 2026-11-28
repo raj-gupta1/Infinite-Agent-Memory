@@ -72,7 +72,7 @@ def _core(payload: dict) -> dict:
 
 @offline_route("answer")
 def _answer(payload: dict) -> dict:
-    """Cite the best-matching user turns; abstain when nothing overlaps."""
+    """Cite the best-matching user turns as memory segments; abstain when nothing overlaps."""
     from ..text import content_words
 
     wanted = content_words(payload.get("question", ""))
@@ -82,10 +82,23 @@ def _answer(payload: dict) -> dict:
         if overlap and turn["role"] == "user":
             scored.append((-overlap, rank, turn))
     scored.sort(key=lambda item: (item[0], item[1]))
-    claims = [{"text": t["content"][:200], "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
-    if not claims:
-        return {"answer": "I don't remember that.", "claims": [], "abstain": True}
-    return {"answer": " ".join(c["text"] for c in claims), "claims": claims, "abstain": False}
+    segments = [{"text": t["content"][:200], "source": "memory", "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
+    if not segments:
+        return {"segments": [{"text": "I don't remember that.", "source": "general", "turn_ids": []}], "abstain": True}
+    return {"segments": segments, "abstain": False}
+
+
+@offline_route("ground")
+def _ground(payload: dict) -> dict:
+    """Memory segments are supported when their cited turns contain most of their words."""
+    from ..text import lexical_support
+
+    verdicts = []
+    for seg in payload.get("segments", []):
+        about_past = seg["source"] == "memory"
+        supported = not about_past or lexical_support(seg["text"], seg.get("cited_text", [])) >= 0.5
+        verdicts.append({"index": seg["index"], "about_past": about_past, "supported": supported, "reason": "offline stub"})
+    return {"segments": verdicts}
 
 
 @offline_route("skill")

@@ -114,8 +114,9 @@ def test_agent_end_to_end_on_openai_backend(demo_store):
     Dreamer(demo_store, OfflineLLM(), Settings(llm="offline")).run("alice")
     client = FakeOpenAI([
         reply(None, finish="tool_calls", tool_calls=[tool_call("c1", "memory_search", {"query": "half marathon training"})]),
-        reply(json.dumps({"answer": "A half marathon in May.", "abstain": False,
-                          "claims": [{"text": "Training for a half marathon in May.", "turn_ids": ["demo-s2:t2"]}]})),
+        reply(json.dumps({"abstain": False, "segments": [
+            {"text": "You are training for a half marathon in May.", "source": "memory", "turn_ids": ["demo-s2:t2"]}]})),
+        reply(json.dumps({"segments": [{"index": 0, "about_past": True, "supported": True, "reason": "turn says so"}]})),
     ])
     settings = Settings(max_tool_rounds=1, retrieval="bm25")
     answer = MemorySystem(settings, store=demo_store, llm=OpenAILLM(settings, client=client)).agent.answer("alice", "What sport am I preparing for?")

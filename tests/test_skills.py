@@ -159,11 +159,12 @@ def test_skills_layout_and_load_skill(store):
             call = NS(id="c1", type="function", function=NS(name="load_skill", arguments=json.dumps({"name": "recipe-suggestions"})))
             msg = NS(content=None, tool_calls=[call], refusal=None)
             return NS(choices=[NS(message=msg, finish_reason="tool_calls")], usage=None, model="gpt-5.5")
-        msg = NS(content=json.dumps({"answer": "Try a lentil curry with 200 g of lentils.", "claims": [], "abstain": False}),
+        msg = NS(content=json.dumps({"segments": [{"text": "Try a lentil curry with 200 g of lentils.", "source": "general",
+                                                   "turn_ids": []}], "abstain": False}),
                  tool_calls=None, refusal=None)
         return NS(choices=[NS(message=msg, finish_reason="stop")], usage=None, model="gpt-5.5")
 
-    settings = Settings(retrieval="bm25", skills_dir=REPO_SKILLS, max_tool_rounds=2)
+    settings = Settings(retrieval="bm25", skills_dir=REPO_SKILLS, max_tool_rounds=2, verify_claims=False)
     llm = OpenAILLM(settings, client=NS(chat=NS(completions=NS(create=create))))
     answer = MemorySystem(settings, store=store, llm=llm).agent.answer("ana", "What should I cook tonight?")
     system_blocks = [m["content"] for m in calls[0]["messages"] if m["role"] == "system"]
