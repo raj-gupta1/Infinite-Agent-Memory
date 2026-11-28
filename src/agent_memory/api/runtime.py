@@ -121,10 +121,37 @@ class JobManager:
         self._pool.submit(run)
         return dict(job)
 
+    def submit_task(self, kind: str, user_id: str, fn: Callable[[Callable[[str], None]], dict]) -> dict:
+        """A job that reports progress lines as it goes (an evaluation run). One per kind at a time."""
+        with self._lock:
+            busy = next((j for j in self._jobs.values() if j["kind"] == kind and j["status"] in ("queued", "running")), None)
+        if busy:
+            raise ValueError(f"a {kind} job is already running ({busy['id']})")
+        job = {"id": f"job_{uuid.uuid4().hex[:12]}", "kind": kind, "user_id": user_id, "status": "queued",
+               "created_at": now_iso(), "finished_at": None, "result": None, "error": None, "progress": []}
+        with self._lock:
+            self._jobs[job["id"]] = job
+
+        def report(line: str) -> None:
+            with self._lock:
+                lines = self._jobs[job["id"]]["progress"]
+                lines.append(line)
+                del lines[:-300]  # keep the latest lines
+
+        def run() -> None:
+            self._update(job["id"], status="running")
+            try:
+                self._update(job["id"], status="succeeded", result=fn(report), finished_at=now_iso())
+            except Exception as exc:  # recorded on the job; the server keeps running
+                self._update(job["id"], status="failed", error=f"{type(exc).__name__}: {exc}", finished_at=now_iso())
+
+        self._pool.submit(run)
+        return dict(job)
+
     def get(self, job_id: str) -> dict | None:
         with self._lock:
             job = self._jobs.get(job_id)
-            return dict(job) if job else None
+            return {**job, "progress": list(job.get("progress", []))} if job else None
 
     def _update(self, job_id: str, **fields: object) -> None:
         with self._lock:

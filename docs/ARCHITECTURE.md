@@ -385,6 +385,7 @@ answer model:
 | Vector top-K over turns | The Miro diagram's retrieval | yes (`rag-turns`) |
 | Periodic summaries + top-K | The Miro diagram's consolidation | not yet |
 | Full system | The merged design | yes (`ours`) |
+| Mem0, open source, in the same harness | Another memory system, same model and judge | yes (`mem0`; LoCoMo config) |
 | Full system minus one part | What each addition contributes | dreaming, graph, vectors, skills, grounding check: yes. Injected context alone, tool search, fixed vs adaptive schedule: not yet |
 
 The judge is `gpt-5.5` with the benchmark's official prompts. The method, the deviations from the official

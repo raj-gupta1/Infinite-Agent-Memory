@@ -266,11 +266,13 @@ HTTP API (FastAPI, `docs/API.md`). Pipeline tracing with live streaming (server-
 that shows every step as it runs. The evaluation pipeline on LongMemEval: no-memory, full-context and
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
-(`EVAL.md`). Tests: 129, all offline.
+(`EVAL.md`), now also LoCoMo, with Mem0 run in the same harness as a competitor and the
+runs startable from the console. Tests: 135, all offline.
 
 **Next:**
-1. **Run the evaluation with the real model** (needs `OPENAI_API_KEY`; `eval plan` estimates about 20M input
-   tokens for the main 60-question run) and write the results into `EVAL.md`.
+1. **Run the evaluation with a real model** (needs an API key): LoCoMo first (about 9.7M input tokens for 200
+   questions, five systems including Mem0), then LongMemEval (about 20M for 60 questions). Write the results into
+   `EVAL.md`.
 2. The remaining evaluation variants: a periodic-summary baseline, and ablations for the injected context
    alone, tool search, and the fixed vs adaptive schedule.
 3. Deep dreaming through a batch API.

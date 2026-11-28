@@ -26,9 +26,28 @@ from ..config import Settings
 from ..embeddings import make_embedder
 from ..llm import make_llm
 from .config import EvalConfig
-from .dataset import FILES, REVISION, Question, download, load_questions, sample_questions
-from .grader import grade
+from .dataset import FILES, LOCOMO_COMMIT, REVISION, Question, download, load_questions, sample_questions
+from .grader import grade, grade_locomo
+from .mem0_system import Mem0System
 from .systems import BUILD_FOR, Runner
+
+LOCOMO_NOTES = [
+    "LoCoMo scoring follows Mem0's published method: its binary judge prompt (mem0ai/memory-benchmarks, Apache-2.0, "
+    "commit 4b61c5d) on categories 1-4, run with the configured judge model. That judge is lenient (partial lists, "
+    "dates within 14 days and durations within 50% count as correct), so token F1 is reported next to it.",
+    "Token F1 follows LoCoMo's evaluation (normalised token overlap) without its stemming step.",
+    "Adversarial questions (category 5) have no gold answer; they are graded with LongMemEval's abstention prompt "
+    "(right when the response says the conversation never mentions it) and reported separately.",
+    "Both speakers' turns are ingested as user turns prefixed with the speaker's name; image captions are kept as text. "
+    "The question date is the last session's date.",
+    "All systems answer with the same model (config `model`), so differences come from memory, not the model.",
+]
+MEM0_NOTES = [
+    "Mem0 (open source, mem0ai) runs inside this harness with the same answer model and judge. It answers with the "
+    "prompt Mem0 publishes for LoCoMo. Its open-source add() refuses timestamps (platform-only), so each session's "
+    "date is given in the first message and as metadata, and shown with each retrieved memory.",
+    "Mem0's internal model calls (fact extraction and updates) are not counted in this harness's token totals.",
+]
 
 DEVIATIONS = [
     "Judge: gpt-5.5 (low reasoning effort) instead of gpt-4o-2024-08-06 at temperature 0; official prompts and "
@@ -70,6 +89,21 @@ def _git_commit() -> str | None:
         return None
 
 
+def blockers(config: EvalConfig) -> list[str]:
+    """Why a run could not start right now: missing keys, a missing optional package."""
+    import importlib.util
+
+    out = []
+    if config.llm != "offline":
+        out += [f"{k} is not set" for k in Settings(llm=config.llm).missing_credentials()]
+    if "mem0" in config.systems:
+        if importlib.util.find_spec("mem0") is None:
+            out.append("the mem0 system needs the mem0ai package: uv sync --extra compare")
+        if config.llm == "offline":
+            out.append("Mem0 cannot run on the offline stub model")
+    return out
+
+
 def prepare(config: EvalConfig) -> tuple[list[Question], Path]:
     path = download(config.dataset, config.data_dir)
     questions = sample_questions(load_questions(path), config.n, config.seed, config.types or None)
@@ -81,6 +115,8 @@ def plan(config: EvalConfig) -> dict:
     questions, _ = prepare(config)
     haystack = [q.haystack_tokens() for q in questions]
     sessions = [len(q.sessions) for q in questions]
+    memories = {q.memory_key: q for q in questions}  # one memory build per key, shared by its questions
+    build_tokens = [q.haystack_tokens() for q in memories.values()]
     builds = sorted({BUILD_FOR[s] for s in config.systems if s in BUILD_FOR})
     per_q_build = sum(haystack) / len(haystack) if haystack else 0
     baselines = {  # rough input-token estimate per system for the whole sample (outputs and reasoning are extra)
@@ -92,13 +128,21 @@ def plan(config: EvalConfig) -> dict:
     for s in config.systems:
         if s.startswith("ours"):
             est[s] = 12_000 * len(questions)  # evidence budget + instructions + grounding check
-    pending_builds = sum(1 for q in questions if not (config.memory_dir / "dreamed" / f"{q.question_id}.json").exists())
+    pending = [k for k in memories if not (config.memory_dir / "dreamed" / f"{k}.json").exists()]
+    pending_builds = len(pending)
     if "dreamed" in builds and pending_builds:
         # each turn is read once by extraction, plus verification, pages and the injected context
-        est["memory build (dreamed, once per question)"] = int(per_q_build * 1.6 * pending_builds)
+        est["memory build (dreamed, once per memory)"] = int(sum(memories[k].haystack_tokens() for k in pending) * 1.6)
+    if "mem0" in config.systems:
+        todo = [k for k in memories if not (config.memory_dir / "mem0" / k / "build.json").exists()]
+        # Mem0 extracts facts per session, then compares each against the store: roughly twice the history, plus prompts
+        est["mem0 memory build (once per memory)"] = int(sum(memories[k].haystack_tokens() for k in todo) * 2.5)
+        est["mem0"] = 4_000 * len(questions)
     est["grading"] = 400 * len(questions) * len(config.systems)
     return {
-        "dataset": config.dataset, "questions": len(questions),
+        "dataset": config.dataset, "benchmark": questions[0].benchmark if questions else None,
+        "questions": len(questions), "memories": len(memories),
+        "history_tokens_per_memory": {"mean": round(sum(build_tokens) / len(build_tokens)) if build_tokens else 0},
         "by_stratum": {k: sum(1 for q in questions if q.stratum == k) for k in sorted({q.stratum for q in questions})},
         "sessions_per_question": {"mean": round(sum(sessions) / len(sessions), 1) if sessions else 0, "max": max(sessions, default=0)},
         "haystack_tokens_per_question": {"mean": round(per_q_build), "max": max(haystack, default=0)},
@@ -110,15 +154,21 @@ def plan(config: EvalConfig) -> dict:
     }
 
 
-def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None, grader_llm=None, embedder=None) -> dict:
+def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None, grader_llm=None, embedder=None,
+        mem0_factory=None) -> dict:
     questions, data_path = prepare(config)
     run_dir = config.run_dir
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
         "config": config.as_dict(), "dataset": {"file": FILES[config.dataset][0], "sha256": FILES[config.dataset][1],
-                                                 "revision": REVISION, "path": str(data_path)},
+                                                 "revision": LOCOMO_COMMIT if config.dataset == "locomo" else REVISION,
+                                                 "source": ("github.com/snap-research/locomo" if config.dataset == "locomo"
+                                                            else "huggingface.co/datasets/xiaowu0162/longmemeval-cleaned"),
+                                                 "path": str(data_path)},
         "question_ids": [q.question_id for q in questions], "git_commit": _git_commit(),
-        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "deviations": DEVIATIONS,
+        "started_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "deviations": (LOCOMO_NOTES if questions and questions[0].benchmark == "locomo" else DEVIATIONS)
+                      + (MEM0_NOTES if "mem0" in config.systems else []),
     }
     previous = run_dir / "manifest.json"
     if previous.exists():
@@ -134,8 +184,10 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
     llm = llm or make_llm(base)
     embedder = embedder if embedder is not None else make_embedder(base)
     grader_llm = grader_llm or make_llm(Settings.from_env(llm=config.llm, model=config.grader_model))
+    mem0 = Mem0System(config.memory_dir / "mem0", backend=base.llm, model=base.resolved_model(),
+                      embedding_model=base.embedding_model, factory=mem0_factory)
     runner = Runner(base, llm, embedder, config.memory_dir, rag_top_k=config.rag_top_k,
-                    full_context_tokens=config.full_context_tokens)
+                    full_context_tokens=config.full_context_tokens, mem0=mem0)
     raw = {s: JsonlLog(run_dir / "raw" / f"{s}.jsonl") for s in config.systems}
     grades = {s: JsonlLog(run_dir / "grades" / f"{s}.jsonl") for s in config.systems}
 
@@ -178,8 +230,12 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
         s, rec = job
         q = by_id[rec["question_id"]]
         try:
-            g = grade(grader_llm, question_type=q.question_type, question=q.question, answer=q.answer,
-                      response=rec["response"], abstention=q.abstention, effort=config.grader_effort)
+            if q.benchmark == "locomo":
+                g = grade_locomo(grader_llm, category=q.category, question=q.question, answer=q.answer, response=rec["response"],
+                                 abstention=q.abstention, explanation=q.explanation, effort=config.grader_effort)
+            else:
+                g = grade(grader_llm, question_type=q.question_type, question=q.question, answer=q.answer,
+                          response=rec["response"], abstention=q.abstention, effort=config.grader_effort)
             grades[s].append({"question_id": q.question_id, "system": s, "response": rec["response"], **g})
         except Exception as exc:
             progress(f"  grading failed for {s}/{q.question_id}: {exc}")

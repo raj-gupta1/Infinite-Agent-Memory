@@ -1,0 +1,8 @@
+# Offline smoke test of the LoCoMo path (stub model and judge, no key, no cost). Mem0 needs a real model, so it is left out.
+name = "smoke-locomo"
+dataset = "locomo"
+n = 20
+seed = 7
+systems = ["no-memory", "full-context", "rag-turns", "ours"]
+llm = "offline"
+concurrency = 4

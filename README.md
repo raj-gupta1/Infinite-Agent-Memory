@@ -13,7 +13,7 @@ Persistent, provenance-first memory for LLM agents:
 
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Evaluation: [EVAL.md](EVAL.md) (LongMemEval, `gpt-5.5` as the judge; pipeline built, real run pending)
+- Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge; pipeline built, real run pending)
 
 ## Run it locally
 
@@ -55,9 +55,8 @@ bottom left of the sidebar:
 | Profile | For | What it has |
 |---|---|---|
 | **You** | your own memory | Chats, Memory, Dreaming, Data. No sample data, no demo pages: only what you say and add |
-| **Demo · Kalki** | showing the system | The **Guided demo** and **How it works** (a live view of what memory does), Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
+| **Demo · Kalki** | showing the system | The **Guided demo**, **How it works** (a live view of what memory does) and **Evaluation**, Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
 
-Evaluation is out of the menu for now. Its page is still at `#/eval`, and `agent-memory eval` works as before.
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
 
@@ -112,7 +111,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 129 tests, offline, about 2 seconds
+uv run pytest          # 135 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -292,7 +291,9 @@ The sidebar hides with the button at its top left, and that choice is remembered
     previous version.
 
   The Prompt stage of the chat's pipeline panel shows the same four blocks.
-- **Evaluation** (not in the menu for now; at `#/eval`). The results of `agent-memory eval run`.
+- **Evaluation** (demo profile). Pick a config, see its plan and token estimate, start a run (a real one asks
+  first) and follow its progress; then the results: accuracy per system and type, F1, paired significance,
+  citations, latency and tokens. See [EVAL.md](EVAL.md).
 
 A banner says when the server has no API key, or runs the offline stub. The same trace is stored with every
 answer: `agent-memory trace --pipeline` prints it, and `GET /v1/users/{user}/answers/{id}` returns it.
@@ -367,7 +368,7 @@ with MemorySystem(Settings.from_env()) as memory:
 | Claim-level provenance | `agent/provenance.py` (segments, structural + grounding checks), `agent-memory trace` |
 | What to forget | `storage/forgetting.py`, `agent-memory forget` |
 | Example API/CLI calls | `docs/API.md` (HTTP + curl), "Python API" above, "Commands" below |
-| Evaluation pipeline | `eval/`, `agent-memory eval`, [EVAL.md](EVAL.md): LongMemEval, baselines and ablations, official judge prompts with `gpt-5.5`, citation scoring against gold evidence, paired significance tests |
+| Evaluation pipeline | `eval/`, `agent-memory eval`, the console's Evaluation page, [EVAL.md](EVAL.md): LongMemEval and LoCoMo; baselines, ablations and Mem0 run in the same harness; official/published judge prompts with `gpt-5.5`, token F1, citation scoring against gold evidence, paired significance tests |
 | (Beyond the brief) Watching it work | `tracing.py`, the `/stream` endpoints, the web console at `/ui` |
 
 ## Commands

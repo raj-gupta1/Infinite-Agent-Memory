@@ -15,7 +15,12 @@ in EVAL.md):
 
 from __future__ import annotations
 
+import re
+import string
+from collections import Counter
+
 from ..llm import LLM
+from .third_party import mem0_locomo_prompts as mem0_prompts
 
 _CORE = ("I will give you a question, a correct answer, and a response from a model. Please answer yes if the "
          "response contains the correct answer. Otherwise, answer no. If the response is equivalent to the correct "
@@ -58,6 +63,47 @@ def judge_prompt(question_type: str, question: str, answer: str, response: str, 
 
 def is_correct(reply: str) -> bool:
     return "yes" in reply.lower()  # the official parse
+
+
+LOCOMO_JUDGE_SCHEMA = {"type": "object", "properties": {"reasoning": {"type": "string"},
+                                                        "label": {"type": "string", "enum": ["CORRECT", "WRONG"]}},
+                       "required": ["reasoning", "label"], "additionalProperties": False}
+
+
+def _normalise(text: str) -> list[str]:
+    text = "".join(ch for ch in str(text).lower() if ch not in set(string.punctuation))
+    return re.sub(r"\b(a|an|the|and)\b", " ", text).split()
+
+
+def token_f1(prediction: str, gold: str) -> float:
+    """LoCoMo's QA metric: token-overlap F1 between the normalised answer and the gold answer
+    (as in its evaluation script, without the stemming step)."""
+    p, g = _normalise(prediction), _normalise(gold)
+    common = sum((Counter(p) & Counter(g)).values())
+    if not p or not g or not common:
+        return 0.0
+    precision, recall = common / len(p), common / len(g)
+    return round(2 * precision * recall / (precision + recall), 4)
+
+
+def grade_locomo(llm: LLM, *, category: int | None, question: str, answer: str, response: str, abstention: bool,
+                 explanation: str | None, effort: str = "low") -> dict:
+    """LoCoMo, the way Mem0 reports it: Mem0's binary judge (CORRECT/WRONG) on categories 1-4, plus
+    token F1. Adversarial questions (category 5) have no gold answer: the response is right when it
+    says the conversation never mentions it (LongMemEval's abstention prompt and parse)."""
+    if abstention:
+        prompt = ABSTENTION.format(question, explanation or "The conversation never mentions this.", response)
+        result = llm.structured(route="judge", instructions=JUDGE_INSTRUCTIONS, user_content=prompt, schema=JUDGE_SCHEMA,
+                                effort=effort, payload={"answer": "", "response": response, "abstention": True})
+        reply = str(result.data.get("reply", ""))
+        return {"correct": is_correct(reply), "reply": reply, "judge_model": result.model, "usage": result.usage, "f1": None}
+    gold = mem0_prompts.preprocess_answer(category or 0, answer)
+    prompt = mem0_prompts.get_judge_prompt(category or 0, question, gold, response)
+    result = llm.structured(route="judge_locomo", instructions=mem0_prompts.JUDGE_SYSTEM_PROMPT, user_content=prompt,
+                            schema=LOCOMO_JUDGE_SCHEMA, effort=effort, payload={"answer": gold, "response": response})
+    label = str(result.data.get("label", "")).upper()
+    return {"correct": label == "CORRECT", "reply": f"{label}: {result.data.get('reasoning', '')}", "judge_model": result.model,
+            "usage": result.usage, "f1": token_f1(response, gold)}
 
 
 def grade(llm: LLM, *, question_type: str, question: str, answer: str, response: str, abstention: bool,
