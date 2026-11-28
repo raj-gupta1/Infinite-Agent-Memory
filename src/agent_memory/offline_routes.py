@@ -66,3 +66,21 @@ def _core(payload: dict) -> dict:
     if pages:
         lines.append("Memory pages: " + ", ".join(pages))
     return {"body": "\n".join(lines)}
+
+
+@offline_route("answer")
+def _answer(payload: dict) -> dict:
+    """Cite the best-matching user turns; abstain when nothing overlaps."""
+    from .staging import content_words
+
+    wanted = content_words(payload.get("question", ""))
+    scored = []
+    for rank, turn in enumerate(payload.get("evidence_turns", [])):
+        overlap = len(wanted & content_words(turn["content"]))
+        if overlap and turn["role"] == "user":
+            scored.append((-overlap, rank, turn))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    claims = [{"text": t["content"][:200], "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
+    if not claims:
+        return {"answer": "I don't remember that.", "claims": [], "abstain": True}
+    return {"answer": " ".join(c["text"] for c in claims), "claims": claims, "abstain": False}

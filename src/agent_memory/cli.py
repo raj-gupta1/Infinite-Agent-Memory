@@ -7,10 +7,12 @@ import json
 import sys
 
 from . import __version__
+from .agent import MemoryAgent
 from .config import Settings
 from .dreaming import Dreamer
 from .llm import make_llm
-from .ingest import ingest_sessions, load_sessions
+from .ingest import ingest_sessions, load_sessions, log_turn
+from .models import Answer, Session
 from .store import MemoryStore
 
 
@@ -45,6 +47,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("pages", help="show a user's wiki pages")
     p.add_argument("--user", required=True)
+
+    p = sub.add_parser("ask", help="answer one question from memory, with citations")
+    p.add_argument("--user", required=True)
+    p.add_argument("question")
+    p.add_argument("--now", help="current date to reason with (ISO 8601; default: today)")
+    p.add_argument("--json", action="store_true", help="print the full answer record")
+
+    p = sub.add_parser("chat", help="a live session: memory is used, every turn is logged, dreaming runs at the end")
+    p.add_argument("--user", required=True)
+    p.add_argument("--session", help="session id (default: chat-<timestamp>)")
+    p.add_argument("--message", action="append", help="send this message instead of reading stdin (repeatable)")
+    p.add_argument("--dream", choices=["none", "light", "deep"], default="light", help="dreaming to run when the session ends")
+
+    p = sub.add_parser("trace", help="show an answer's claims and the source turns behind each one")
+    p.add_argument("answer_id", nargs="?", help="answer id like A3 (default: the latest)")
     return parser
 
 
@@ -101,7 +118,97 @@ def main(argv: list[str] | None = None) -> int:
             for page in store.pages_for_user(args.user):
                 print(f"## {page.title}  ({page.id}, v{page.version})\n{page.body}\n")
             return 0
+        if args.command == "ask":
+            agent = MemoryAgent(store, make_llm(settings), settings)
+            answer = agent.answer(args.user, args.question, now=args.now)
+            print(answer.model_dump_json(indent=2) if args.json else render_answer(answer))
+            return 0
+        if args.command == "chat":
+            return run_chat(store, settings, args)
+        if args.command == "trace":
+            answer_id = args.answer_id or store.latest_answer_id()
+            record = store.get_answer(answer_id) if answer_id else None
+            if record is None:
+                print("no such answer", file=sys.stderr)
+                return 1
+            print(render_trace(store, record))
+            return 0
     return 1
+
+
+def render_answer(answer: Answer) -> str:
+    lines = [answer.answer, ""]
+    for i, claim in enumerate(answer.claims, 1):
+        lines.append(f"  [{i}] {claim.text}  <- {', '.join(claim.turn_ids)}")
+    if answer.rejected_claims:
+        lines.append(f"  ({len(answer.rejected_claims)} claim(s) removed: no supporting turn in memory)")
+    lines.append(f"  answer id: {answer.id}  (agent-memory trace {answer.id})")
+    return "\n".join(lines)
+
+
+def render_trace(store: MemoryStore, record: dict) -> str:
+    out = [f"Answer {record['id']} for {record['user_id']} at {record['asked_at']}",
+           f"Q: {record['question']}", f"A: {record['answer']}", ""]
+    if record.get("model_answer") and record["model_answer"] != record["answer"]:
+        out += [f"Model's original answer (before provenance check): {record['model_answer']}", ""]
+    support = record.get("claim_support") or []
+    for i, claim in enumerate(record.get("claims", [])):
+        score = f" (lexical support {support[i]})" if i < len(support) else ""
+        out.append(f"Claim {i + 1}: {claim['text']}{score}")
+        for turn in store.get_turns(claim["turn_ids"]):
+            session = store.get_session(turn.session_id)
+            when = turn.ts or (session.started_at if session else None) or "date unknown"
+            out.append(f"    [{turn.id}] session {turn.session_id}, {when}, {turn.role}: {turn.content}")
+        notes = store.notes_from_turns(claim["turn_ids"])
+        if notes:
+            out.append("    notes from these turns: " + "; ".join(f"{n.id} ({n.status}) {n.text}" for n in notes))
+    for claim in record.get("rejected_claims", []):
+        out.append(f"Removed claim (no supporting turn): {claim['text']}  cited {claim['turn_ids'] or 'nothing'}")
+    out += ["", f"Evidence shown to the model: {len(record.get('evidence_turn_ids', []))} turns, "
+                f"{len(record.get('evidence_note_ids', []))} notes; injected context version {record.get('core_version')}"]
+    for call in record.get("tool_calls", []):
+        out.append(f"Tool call: {call}")
+    return "\n".join(out)
+
+
+def run_chat(store: MemoryStore, settings: Settings, args: argparse.Namespace) -> int:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    session = Session(id=args.session or f"chat-{now.strftime('%Y%m%dT%H%M%S')}", user_id=args.user, started_at=now.isoformat())
+    llm = make_llm(settings)
+    agent = MemoryAgent(store, llm, settings)
+    history = store.session_turns(session.id) if store.get_session(session.id) else []
+    messages = iter(args.message) if args.message else None
+    print(f"session {session.id} (user {args.user}); type 'exit' to end")
+    while True:
+        if messages is not None:
+            text = next(messages, None)
+            if text is None:
+                break
+            print(f"you> {text}")
+        else:
+            try:
+                text = input("you> ")
+            except EOFError:
+                break
+        if text.strip().lower() in {"exit", "quit"}:
+            break
+        if not text.strip():
+            continue
+        user_turn = log_turn(store, session, "user", text)
+        answer = agent.answer(args.user, text, now=session.started_at, history=history, current_turn=user_turn)
+        print("agent> " + render_answer(answer).replace("\n", "\n       "))
+        reply_turn = log_turn(store, session, "assistant", answer.answer)
+        history += [user_turn, reply_turn]
+    if history and args.dream != "none":
+        dreamer = Dreamer(store, llm, settings)
+        runs = [dreamer.light_pass(args.user, session_ids=[session.id])]
+        if args.dream == "deep":
+            runs.append(dreamer.deep_pass(args.user))
+        summary = ", ".join(f"{r.kind}: +{r.added} notes, {r.superseded} superseded, {r.pages} pages" for r in runs)
+        print(f"session ended; dreaming ran ({summary})")
+    return 0
 
 
 if __name__ == "__main__":
