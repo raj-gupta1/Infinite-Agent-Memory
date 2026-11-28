@@ -1,0 +1,121 @@
+from agent_memory.config import Settings, estimate_tokens
+from agent_memory.dreaming import Dreamer
+from agent_memory.fake_llm import OfflineLLM
+from agent_memory.ingest import SessionInput, ingest_sessions
+from agent_memory.staging import contains_secret, lexical_support
+
+from conftest import ScriptedLLM
+
+SETTINGS = Settings(llm="offline")
+
+
+def op(**kw):
+    base = {"op": "add", "note_id": "", "entity": "Atlas", "kind": "plan", "text": "", "event_date": "",
+            "source_turn_ids": [], "reason": ""}
+    return {**base, **kw}
+
+
+def test_light_pass_extracts_notes_with_sources(demo_store):
+    stats = Dreamer(demo_store, OfflineLLM(), SETTINGS).light_pass("alice")
+    assert stats.sessions == 3 and not stats.errors
+    notes = demo_store.notes_for_user("alice", status=None)
+    assert notes and all(n.source_turn_ids for n in notes)
+    # every source turn belongs to alice and exists in the transcript layer
+    turns = demo_store.get_turns(t for n in notes for t in n.source_turn_ids)
+    assert {t.user_id for t in turns} == {"alice"}
+
+
+def test_supersede_keeps_history(demo_store):
+    Dreamer(demo_store, OfflineLLM(), SETTINGS).light_pass("alice")
+    atlas = demo_store.notes_for_user("alice", status=None, entity="Atlas")
+    old = next(n for n in atlas if n.status == "superseded")
+    new = next(n for n in atlas if n.status == "active")
+    assert "February 28" in old.text and "March 15" in new.text
+    assert old.superseded_by == new.id and old.valid_to == "2026-03-20T18:15:00"
+    assert [h["op"] for h in demo_store.note_history(old.id)] == ["create", "supersede"]
+
+
+def test_light_pass_is_incremental(demo_store):
+    dreamer = Dreamer(demo_store, OfflineLLM(), SETTINGS)
+    dreamer.light_pass("alice")
+    count = demo_store.count("notes", "alice")
+    assert dreamer.light_pass("alice").sessions == 0
+    assert demo_store.count("notes", "alice") == count
+
+
+def test_deep_pass_builds_pages_and_core_within_budget(demo_store):
+    dreamer = Dreamer(demo_store, OfflineLLM(), SETTINGS)
+    light, deep = dreamer.run("alice")
+    assert deep.pages >= 2  # Atlas and Biscuit each have two notes
+    page = demo_store.get_page("alice", "Atlas")
+    assert page and set(page.source_note_ids) <= {n.id for n in demo_store.notes_for_user("alice", status=None)}
+    core = demo_store.get_core("alice")
+    assert core and estimate_tokens(core.body) <= SETTINGS.core_budget_tokens
+    assert "vegetarian" in core.body
+    # running again without new data does not create a new core version
+    assert dreamer.deep_pass("alice").core_version == core.version
+
+
+def test_staging_rejects_bad_operations(demo_store):
+    llm = ScriptedLLM({"extract": {"operations": [
+        op(text="Atlas launches Feb 28.", source_turn_ids=["demo-s1:t0"]),          # turn from another session
+        op(text="password: hunter2hunter2", source_turn_ids=["demo-s2:t0"]),          # secret
+        op(op="confirm", note_id="N999", source_turn_ids=["demo-s2:t0"]),            # unknown note
+        op(text="Atlas launches on February 28.", source_turn_ids=["demo-s2:t0"]),   # valid
+    ]}})
+    stats = Dreamer(demo_store, llm, SETTINGS).light_pass("alice", session_ids=["demo-s2"])
+    reasons = sorted(r["reason"] for r in stats.rejected)
+    assert reasons == ["looks like a credential", "no source turn from this session", "unknown or inactive note"]
+    assert stats.added == 1
+
+
+def test_low_support_notes_stay_unconfirmed_until_verified(demo_store):
+    llm = ScriptedLLM({
+        "extract": {"operations": [op(text="Alice prefers aisle seats on flights.", source_turn_ids=["demo-s2:t0"])]},
+        "verify": {"verdict": "unsupported", "corrected_text": "", "event_date": "", "reason": "not in transcript"},
+        "page": {"title": "", "body": ""},
+        "core": {"body": ""},
+    })
+    dreamer = Dreamer(demo_store, llm, SETTINGS)
+    dreamer.light_pass("alice", session_ids=["demo-s2"])
+    note = demo_store.notes_for_user("alice")[0]
+    assert note.confidence == "unconfirmed"
+    deep = dreamer.deep_pass("alice")
+    assert deep.unsupported == 1
+    assert demo_store.get_note(note.id).status == "retracted"
+
+
+def test_verify_can_correct_a_note(demo_store):
+    llm = ScriptedLLM({
+        "extract": {"operations": [op(text="The PokeCenter is on the east side.", entity="Mt Moon",
+                                      source_turn_ids=["demo-s2:t0"])]},
+        "verify": {"verdict": "corrected", "corrected_text": "Atlas launch was planned for February 28.",
+                   "event_date": "2026-02-28", "reason": "the turn is about Atlas"},
+        "page": {"title": "", "body": ""},
+        "core": {"body": ""},
+    })
+    dreamer = Dreamer(demo_store, llm, SETTINGS)
+    dreamer.light_pass("alice", session_ids=["demo-s2"])
+    dreamer.deep_pass("alice")
+    active = demo_store.notes_for_user("alice")
+    assert len(active) == 1 and active[0].text.startswith("Atlas launch") and active[0].confidence == "verified"
+    assert active[0].source_turn_ids == ["demo-s2:t0"]
+
+
+def test_staging_helpers():
+    assert contains_secret("my key is sk-ant-abcdefghijklmnopqrstuv")
+    assert not contains_secret("The launch is on March 15.")
+    assert lexical_support("Atlas launches March 15", ["We moved the Atlas launch to March 15"]) >= 0.6
+    assert lexical_support("Alice owns a cat", ["We moved the Atlas launch"]) == 0.0
+
+
+def test_users_are_isolated(store):
+    ingest_sessions(store, [SessionInput.model_validate(s) for s in [
+        {"session_id": "a", "user_id": "alice", "turns": [{"role": "user", "content": "My sister Maya lives in Lisbon now."}]},
+        {"session_id": "b", "user_id": "bob", "turns": [{"role": "user", "content": "My sister Maya lives in Paris these days."}]},
+    ]])
+    dreamer = Dreamer(store, OfflineLLM(), SETTINGS)
+    dreamer.light_pass("alice")
+    dreamer.light_pass("bob")
+    assert all("Lisbon" in n.text for n in store.notes_for_user("alice"))
+    assert all("Paris" in n.text for n in store.notes_for_user("bob"))
