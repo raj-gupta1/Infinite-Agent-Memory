@@ -48,6 +48,14 @@ class Settings:
     # Extra memory_search rounds the answer model may take (0 = single shot).
     max_tool_rounds: int = 2
 
+    # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
+    retrieval: str = "hybrid"
+    # "openai", "offline" (hashed bag of words, no network) or "none";
+    # empty = "offline" when llm is offline, else "openai".
+    embedder: str = ""
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dims: int = 0  # 0 = the model's full dimension (1536)
+
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
         base = cls(
@@ -60,11 +68,22 @@ class Settings:
             core_budget_tokens=_env_int("AGENT_MEMORY_CORE_BUDGET", 2000),
             evidence_budget_tokens=_env_int("AGENT_MEMORY_EVIDENCE_BUDGET", 8000),
             max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
+            retrieval=os.environ.get("AGENT_MEMORY_RETRIEVAL", "hybrid"),
+            embedder=os.environ.get("AGENT_MEMORY_EMBEDDER", ""),
+            embedding_model=os.environ.get("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
+            embedding_dims=_env_int("AGENT_MEMORY_EMBEDDING_DIMS", 0),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         if "db_path" in clean:
             clean["db_path"] = Path(str(clean["db_path"]))
         return replace(base, **clean)
+
+    def resolved_embedder(self) -> str:
+        if self.retrieval == "bm25":
+            return "none"
+        if self.embedder:
+            return self.embedder
+        return "offline" if self.llm == "offline" else "openai"
 
     def resolved_model(self) -> str:
         return self.model or DEFAULT_MODELS.get(self.llm, "")
@@ -73,6 +92,7 @@ class Settings:
         data = asdict(self)
         data["db_path"] = str(self.db_path)
         data["model"] = self.resolved_model()
+        data["embedder"] = self.resolved_embedder()
         return data
 
 

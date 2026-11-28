@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from .config import Settings
+from .embeddings import Embedder, VectorIndex, make_embedder
 from .llm import LLM
 from .models import Answer, Note, Turn
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL, NOTE_KINDS
@@ -35,11 +36,14 @@ def injected_block(store: MemoryStore, user_id: str) -> str | None:
 
 
 class MemoryAgent:
-    def __init__(self, store: MemoryStore, llm: LLM, settings: Settings):
+    def __init__(self, store: MemoryStore, llm: LLM, settings: Settings, embedder: Embedder | None = None):
         self.store = store
         self.llm = llm
         self.settings = settings
-        self.retriever = Retriever(store, settings)
+        if embedder is None and settings.resolved_embedder() != "none":
+            embedder = make_embedder(settings)
+        self.index = VectorIndex(store, embedder) if embedder is not None else None
+        self.retriever = Retriever(store, settings, self.index)
 
     def answer(
         self,
