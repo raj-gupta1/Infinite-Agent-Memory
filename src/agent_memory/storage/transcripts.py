@@ -93,6 +93,14 @@ class TranscriptRepository:
         rows = self.db.execute("SELECT * FROM turns WHERE session_id = ? ORDER BY idx", (session_id,)).fetchall()
         return [self._turn(r) for r in rows]
 
+    def session_turns_since(self, session_id: str, since: str | None) -> list[Turn]:
+        """Turns added to the session after `since` (all turns when None)."""
+        if since is None:
+            return self.session_turns(session_id)
+        rows = self.db.execute("SELECT * FROM turns WHERE session_id = ? AND created_at > ? ORDER BY idx",
+                               (session_id, since)).fetchall()
+        return [self._turn(r) for r in rows]
+
     def next_turn_idx(self, session_id: str) -> int:
         row = self.db.execute("SELECT COALESCE(MAX(idx) + 1, 0) FROM turns WHERE session_id = ?", (session_id,)).fetchone()
         return int(row[0])

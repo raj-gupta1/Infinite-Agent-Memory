@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Annotated
 
@@ -10,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from ...app import MemorySystem
 from ...domain import Session
-from ...ingestion import log_turn
+from ...ingestion import SessionInput, log_turn
 from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..streaming import SSE_RESPONSES, stream
@@ -20,6 +21,8 @@ from ..schemas import (
     DreamResult,
     EndSession,
     ForgetResult,
+    AddMemory,
+    AddMemoryResult,
     IngestRequest,
     IngestResult,
     Job,
@@ -42,6 +45,23 @@ def ingest(body: IngestRequest, system: System) -> IngestResult:
     """Append sessions and their turns to the transcript layer. Re-sending the same
     sessions adds nothing; a different turn under an existing id is a 409."""
     return IngestResult(**system.ingest(body.sessions).as_dict())
+
+
+@router.post("/users/{user_id}/memory", response_model=AddMemoryResult, status_code=status.HTTP_201_CREATED,
+             tags=["ingestion"], summary="Add a note or document to memory")
+def add_memory(user_id: str, body: AddMemory, system: System) -> AddMemoryResult:
+    """Stores free text (notes, a pasted document) as a new session of the user, one turn per
+    paragraph, so it is searchable at once and citable like any conversation. Run dreaming
+    (light, with this `session_id`) to extract notes and graph relations from it."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    paragraphs = [p.strip() for p in body.text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+    title = (body.title or "").strip() or " ".join(paragraphs[0].split())[:60]
+    session_id = f"doc-{now.strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    sessions = [SessionInput(session_id=session_id, user_id=user_id, started_at=now.isoformat(),
+                             metadata={"kind": "document", "title": title},
+                             turns=[{"role": "user", "content": p} for p in paragraphs])]
+    report = system.ingest(sessions)
+    return AddMemoryResult(session_id=session_id, turns_added=report.turns_added, title=title)
 
 
 @router.post("/users/{user_id}/sessions", response_model=SessionSummary, status_code=status.HTTP_201_CREATED,

@@ -17,7 +17,8 @@ from ..streaming import SSE_RESPONSES, stream
 router = APIRouter(tags=["dreaming"])
 
 
-def dream_work(user_id: str, mode: str, trace: Trace | None = None) -> Callable[[MemorySystem], dict]:
+def dream_work(user_id: str, mode: str, trace: Trace | None = None,
+               session_ids: list[str] | None = None) -> Callable[[MemorySystem], dict]:
     """One dreaming use case: `none`, `light`, `deep` (light then deep) or `auto` (the scheduler decides)."""
     def work(system: MemorySystem) -> dict:
         if mode == "none":
@@ -26,7 +27,7 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None) -> Callable[
             outcome = system.end_session(user_id, trace)
             return {"user_id": user_id, "mode": mode, "decision": outcome.as_dict(), "runs": [r.as_dict() for r in outcome.runs]}
         if mode == "light":
-            runs = [system.dreamer.light_pass(user_id, trace=trace)]
+            runs = [system.dreamer.light_pass(user_id, session_ids, trace=trace)]
             system.sync_index(user_id, trace)
         else:
             runs = system.dream(user_id, deep=True, trace=trace)
@@ -41,7 +42,7 @@ def dream(user_id: str, body: DreamRequest, system: System, runtime: RuntimeDep,
     """`deep` (default) runs the light pass then the deep pass (verify, pages, skills,
     injected context); `light` only extracts notes; `auto` lets the scheduler decide.
     Set `background: true` for a 202 with a job id to poll."""
-    work = dream_work(user_id, body.mode)
+    work = dream_work(user_id, body.mode, session_ids=body.session_ids)
     if body.background:
         response.status_code = status.HTTP_202_ACCEPTED
         return Job(**runtime.jobs.submit(f"dream:{body.mode}", user_id, work))
@@ -55,7 +56,7 @@ def dream_stream(user_id: str, body: DreamRequest, runtime: RuntimeDep) -> Strea
     each extracted session with its proposed, applied and rejected operations, the
     verification verdicts, pages, skills, the recompiled injected context and the
     index update; then `done` with the `DreamResult`. `background` is ignored."""
-    return stream(runtime, lambda system, trace: dream_work(user_id, body.mode, trace)(system))
+    return stream(runtime, lambda system, trace: dream_work(user_id, body.mode, trace, body.session_ids)(system))
 
 
 @router.get("/users/{user_id}/dream/runs", response_model=DreamRuns, summary="Dreaming history and scheduler state")

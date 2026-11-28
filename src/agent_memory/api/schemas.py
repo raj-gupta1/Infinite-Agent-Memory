@@ -67,8 +67,9 @@ class SessionSummary(BaseModel):
     user_id: str
     started_at: str | None
     turns: int
-    title: str | None = Field(None, description="the session's first user message, shortened")
+    title: str | None = Field(None, description="the document's title, or the session's first user message, shortened")
     last_at: str | None = Field(None, description="time of the latest turn")
+    kind: Literal["chat", "document"] = Field("chat", description="document: added with POST /memory")
 
 
 class CompactionState(BaseModel):
@@ -229,6 +230,18 @@ class SkillDecision(BaseModel):
 class DreamRequest(BaseModel):
     mode: Literal["auto", "light", "deep"] = Field("deep", description="auto lets the scheduler decide; deep runs light then deep")
     background: bool = False
+    session_ids: list[str] | None = Field(None, description="light mode only: process just these sessions")
+
+
+class AddMemory(BaseModel):
+    text: str = Field(min_length=1, max_length=100_000, description="notes, a document, anything to remember; paragraphs become turns")
+    title: str | None = Field(None, max_length=200)
+
+
+class AddMemoryResult(BaseModel):
+    session_id: str
+    turns_added: int
+    title: str
 
 
 class DreamResult(BaseModel):

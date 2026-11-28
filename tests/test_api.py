@@ -197,3 +197,31 @@ def test_compact_on_request_and_context_usage(client):
     reply = client.post("/v1/users/sam/sessions/s1/messages", json={"content": "When does Priya start kindergarten?"}).json()
     assert reply["compaction"]["summarised_turns"] == 4
     assert client.post("/v1/users/eve/sessions/s1/compact", json={}).status_code == 404
+
+
+def test_add_a_note_to_memory_and_extract_it_now(client):
+    r = client.post("/v1/users/sam/memory", json={"title": "About me", "text": "I work at a fintech startup in Bengaluru.\n\nMy manager is Rohan and we ship every second Thursday."})
+    assert r.status_code == 201
+    doc = r.json()
+    assert doc["turns_added"] == 2 and doc["title"] == "About me" and doc["session_id"].startswith("doc-")
+    listed = client.get("/v1/users/sam/sessions").json()["items"]
+    assert listed[0]["kind"] == "document" and listed[0]["title"] == "About me"
+    # searchable at once (it is transcript), and dreaming can extract just this session
+    client.post("/v1/users/sam/sessions", json={"session_id": "chat"})
+    client.post("/v1/users/sam/sessions/chat/messages", json={"content": "Rohan wants the deck tomorrow."})
+    done = client.post("/v1/users/sam/dream", json={"mode": "light", "session_ids": [doc["session_id"]]}).json()
+    assert done["runs"][0]["sessions"] == 1  # the open chat was left alone
+    assert client.get("/v1/users/sam/notes").json()["total"] >= 1
+
+
+def test_a_chat_that_continues_after_dreaming_is_extracted_again(client):
+    client.post("/v1/users/sam/sessions", json={"session_id": "s1"})
+    client.post("/v1/users/sam/sessions/s1/messages", json={"content": "My daughter Priya starts kindergarten in September."})
+    first = client.post("/v1/users/sam/sessions/s1/end", json={"dream": "light"}).json()
+    assert first["runs"][0]["sessions"] == 1
+    assert client.post("/v1/users/sam/sessions/s1/end", json={"dream": "light"}).json()["runs"][0]["sessions"] == 0  # nothing new
+    client.post("/v1/users/sam/sessions/s1/messages", json={"content": "Also, my son Arjun just started learning the violin."})
+    again = client.post("/v1/users/sam/sessions/s1/end", json={"dream": "light"}).json()["runs"][0]
+    assert again["sessions"] == 1 and again["added"] >= 1
+    texts = [n["text"] for n in client.get("/v1/users/sam/notes").json()["items"]]
+    assert sum("Priya" in t for t in texts) == 1  # the first turns were not extracted a second time
