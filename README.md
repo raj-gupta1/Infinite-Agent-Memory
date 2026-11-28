@@ -54,8 +54,8 @@ bottom left of the sidebar:
 
 | Profile | For | What it has |
 |---|---|---|
-| **You** | your own memory | Chats, Memory, Dreaming, Data, and **How it works**: a live view of what memory does as you use it. No sample data |
-| **Demo · Kalki** | showing the system | The **Guided demo** with Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
+| **You** | your own memory | Chats, Memory, Dreaming, Data. No sample data, no demo pages: only what you say and add |
+| **Demo · Kalki** | showing the system | The **Guided demo** and **How it works** (a live view of what memory does), Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
 
 Evaluation is out of the menu for now. Its page is still at `#/eval`, and `agent-memory eval` works as before.
 
@@ -88,7 +88,7 @@ Then switch to **You** and chat:
   what was remembered; click it to see that dreaming pipeline. A chat that continues later is extracted
   again, but only for its new turns.
 - **Add to memory** (the + in the message box) stores notes, a document, or past conversations:
-  - paste text or upload a `.txt`, `.md` or `.json` file, or try a ready-made sample;
+  - paste text or upload a `.txt`, `.md` or `.json` file (in the demo profile you can also pick a ready-made sample);
   - each paragraph becomes a citable piece of memory, and dreaming runs on it at once;
   - documents appear in the sidebar with a book icon, and you can ask about them right away.
 - The trash icon on a chat deletes it, and memory forgets it too. You see a preview of what will be
@@ -280,7 +280,7 @@ The sidebar hides with the button at its top left, and that choice is remembered
   history is listed below.
 - **Data.** Ingest sessions (the two samples, a file, or pasted JSON). Forget a session or a user, with a dry
   run first.
-- **How it works** (your profile). A live timeline of what memory does, newest first, refreshing every 5
+- **How it works** (demo profile). A live timeline of what memory does, newest first, refreshing every 5
   seconds:
   - **Each answer:** the question, the evidence it used, the size of each prompt block, and a tag when the
     prompt changed since the previous answer. **Show the prompt** opens the four blocks as sent
