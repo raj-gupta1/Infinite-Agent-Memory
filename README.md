@@ -54,8 +54,8 @@ bottom left of the sidebar:
 
 | Profile | For | What it has |
 |---|---|---|
-| **You** | your own memory | Chats, Memory, Dreaming, Data. No sample data, no demo pages: only what you say and add |
-| **Demo · Kalki** | showing the system | The **Guided demo**, **How it works** (a live view of what memory does) and **Evaluation**, Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
+| **You** | your own memory | Chats, Memory, Dreaming, Data, and **Evaluation** with real runs (your model and judge; they cost money). No sample data, no demo pages |
+| **Demo · Kalki** | showing the system | The **Guided demo**, **How it works** (a live view of what memory does), and **Evaluation** with free practice runs on the offline stub model; Kalki's sample conversations; plus Chats, Memory, Dreaming, Data |
 
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
@@ -291,7 +291,7 @@ The sidebar hides with the button at its top left, and that choice is remembered
     previous version.
 
   The Prompt stage of the chat's pipeline panel shows the same four blocks.
-- **Evaluation** (demo profile). Pick a config, see its plan and token estimate, start a run (a real one asks
+- **Evaluation.** In your profile, real runs; in the demo profile, free practice runs on the stub model. Pick a config, see its plan and token estimate, start a run (a real one asks
   first) and follow its progress; then the results: accuracy per system and type, F1, paired significance,
   citations, latency and tokens. See [EVAL.md](EVAL.md).
 

@@ -134,7 +134,8 @@ not findings.
 
 ## Running it
 
-**From the console.** In the **Demo · Kalki** profile, open **Evaluation**:
+**From the console.** Open **Evaluation**. Your profile lists the real runs; the **Demo · Kalki** profile lists the
+free practice runs on the offline stub model.
 1. Pick a config and click **Plan and estimate** to see the sizes and the input-token estimate. The first plan
    downloads the dataset.
 2. Click **Run**. A run with a real model asks for confirmation first, and it is refused up front if a key or
