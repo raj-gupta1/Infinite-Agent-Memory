@@ -37,7 +37,9 @@ def build_report(run_dir: Path) -> dict:
         for qid in ids:
             rec = dict(raw.get(qid) or {"question_id": qid, "error": "not answered"})
             g = grades.get(qid)
-            rec["correct"] = g["correct"] if g and not rec.get("error") and g.get("response") == rec.get("response") else None
+            same = g and not rec.get("error") and g.get("response") == rec.get("response")
+            rec["correct"] = g["correct"] if same else None
+            rec["f1"] = g.get("f1") if same else None
             rows.append(rec)
         rows_by_system[system] = rows
     summaries = {s: summarize(s, rows, questions, model=config.model, pricing=config.pricing) for s, rows in rows_by_system.items()}
@@ -86,7 +88,7 @@ def render_markdown(results: dict, config: EvalConfig) -> str:
     model = "offline stub" if config.llm == "offline" else config.model
     judge = "offline stub" if config.llm == "offline" else config.grader_model
     lines = [
-        f"# LongMemEval results: {results['run']}",
+        f"# {'LoCoMo' if config.dataset == 'locomo' else 'LongMemEval'} results: {results['run']}",
         "",
         f"Dataset `{m['dataset']['file']}` (revision `{m['dataset']['revision'][:10]}`, SHA-256 `{m['dataset']['sha256'][:12]}…`), "
         f"{results['questions']} questions (seed {config.seed}, stratified by type). Answer model `{model}`, "
@@ -94,12 +96,13 @@ def render_markdown(results: dict, config: EvalConfig) -> str:
         "",
         "## Accuracy",
         "",
-        "| System | Accuracy | Answerable | " + " | ".join(strata) + " | Errors |",
-        "|---|---|---|" + "---|" * len(strata) + "---|",
+        "| System | Accuracy | Answerable | F1 | " + " | ".join(strata) + " | Errors |",
+        "|---|---|---|---|" + "---|" * len(strata) + "---|",
     ]
     for name, v in s.items():
         cells = [_pct(v["by_type"].get(k, {}).get("accuracy")) + f" ({v['by_type'].get(k, {}).get('n', 0)})" for k in strata]
         lines.append(f"| {name} | **{_pct(v['accuracy'])}** ({v['graded']}) | {_pct(v['accuracy_answerable'])} | "
+                     f"{'—' if v.get('f1') is None else format(v['f1'], '.3f')} | "
                      + " | ".join(cells) + f" | {v['errors']} |")
     if results["comparisons"]:
         lines += ["", f"## Compared with `{results['reference']}` (paired, same questions)", "",

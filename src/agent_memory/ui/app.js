@@ -13,7 +13,7 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER };  // explainers live in the demo profile; yours is just your memory
+const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER, eval: SAMPLE_USER };  // explainers live in the demo profile; yours is just your memory
 const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
@@ -1539,54 +1539,156 @@ async function renderData() {
   } catch (err) { toast(err.message, true); }
 }
 
-/* ================================================================== evaluation page */
+/* ================================================================== evaluation page (demo profile) */
 
-const EVAL_HELP = [
-  'uv run agent-memory eval plan            # sizes and a token estimate, no model calls',
-  'uv run agent-memory eval run             # LongMemEval with gpt-5.5 (asks before spending)',
-  'uv run agent-memory --llm offline eval run --config evals/smoke.toml   # free pipeline check',
-].join('\n');
+const SYSTEM_INFO = {
+  'no-memory': 'the question alone: what general knowledge gets right',
+  'full-context': 'the whole history in the prompt (oldest dropped beyond 120k tokens)',
+  'rag-turns': 'the 20 most similar raw messages by embeddings: plain vector RAG',
+  ours: 'this system: dreaming, notes, graph, injected context, hybrid retrieval, provenance checks',
+  mem0: 'Mem0, open source, run here with the same model and judge',
+  'ours-no-dreaming': 'ours without dreaming: retrieval over raw messages only',
+  'ours-no-graph': 'ours without the memory graph',
+  'ours-bm25': 'ours with keyword search only (no vectors)',
+  'ours-no-skills': 'ours without skills',
+  'ours-no-verify': 'ours without the grounding check',
+};
+const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
 async function renderEval() {
   const page = $('#view-eval');
+  const runBox = h('div', { class: 'card eval-run' }, h('p', { class: 'muted' }, 'Loading…'));
   const sel = h('select');
   const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, 'LongMemEval results written by agent-memory eval run (see EVAL.md).'), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Run'), sel), body));
+    h('p', { class: 'page-intro' }, 'How well does this memory answer questions about long chat histories, compared with other designs? Run an open benchmark, then read the results below. Every system answers with the same model and is graded by the same judge.'),
+    runBox, evalMethod(),
+    h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body));
+  renderRunControls(runBox);
   try {
     const runs = await api('/eval/runs');
-    if (!runs.length) { body.replaceChildren(h('div', { class: 'card' }, h('p', null, 'No evaluation runs yet.'), pre(EVAL_HELP))); return; }
+    if (!runs.length) { body.replaceChildren(h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No results yet. Run a config above; the offline smoke tests are free.'))); return; }
     const current = store.get('am.evalRun');
     const name = runs.some((x) => x.name === current) ? current : runs.at(-1).name;
     sel.replaceChildren(...runs.map((x) => h('option', { value: x.name, selected: x.name === name }, `${x.name} · ${x.dataset} · ${x.questions} questions${x.llm === 'offline' ? ' · offline stub' : ''}`)));
     sel.onchange = () => { store.set('am.evalRun', sel.value); renderEval(); };
-    const r = await api(`/eval/runs/${enc(name)}`);
-    const systems = Object.values(r.systems);
-    const strata = [...new Set(systems.flatMap((s) => Object.keys(s.by_type)))].sort();
-    const bar = (x) => h('div', { class: 'bar-cell' }, h('div', { class: 'meter' }, h('div', { style: { width: `${(x || 0) * 100}%` } })), pct(x));
-    const cfg = r.manifest.config;
-    const offline = cfg.llm === 'offline';
-    body.replaceChildren(...nodes(
-      offline ? h('div', { class: 'notice' }, 'Offline smoke run: the model and the judge are the deterministic stub. These numbers test the pipeline, not memory quality.') : null,
-      h('div', { class: 'card' }, h('h3', null, 'Accuracy'),
-        h('p', { class: 'muted small' }, `${r.questions} questions from ${r.manifest.dataset.file} (revision ${r.manifest.dataset.revision.slice(0, 10)}), answer model ${offline ? 'offline stub' : cfg.model}, judge ${offline ? 'offline stub' : cfg.grader_model}, official LongMemEval judge prompts.`),
-        table(['system', 'accuracy', 'answerable', ...strata, 'errors'], systems.map((s) => [h('b', null, s.system), bar(s.accuracy), pct(s.accuracy_answerable),
-          ...strata.map((k) => (s.by_type[k] ? `${pct(s.by_type[k].accuracy)} (${s.by_type[k].n})` : '—')), s.errors]))),
-      Object.keys(r.comparisons).length ? h('div', { class: 'card' }, h('h3', null, `Compared with ${r.reference} (paired, same questions)`),
-        table(['system', `Δ accuracy (${r.reference} − system)`, '95% bootstrap CI', 'McNemar p', `only ${r.reference} right / only system right`],
-          Object.entries(r.comparisons).map(([k, c]) => [k, pct(c.bootstrap.diff), `[${pct(c.bootstrap.low)}, ${pct(c.bootstrap.high)}]`, c.mcnemar.p, `${c.mcnemar.only_a} / ${c.mcnemar.only_b}`]))) : null,
-      systems.some((s) => s.citations) ? h('div', { class: 'card' }, h('h3', null, 'Citations (answerable questions)'),
-        table(['system', 'answers citing', 'session precision', 'session recall', 'turn precision', 'turn recall'],
-          systems.filter((s) => s.citations).map((s) => [s.system, `${s.citations.answers_with_citations}/${s.citations.n}`, pct(s.citations.session_precision), pct(s.citations.session_recall), pct(s.citations.turn_precision), pct(s.citations.turn_recall)]))) : null,
-      h('div', { class: 'card' }, h('h3', null, 'Retrieval, latency and tokens per question'),
-        table(['system', 'evidence sessions reaching the model', 'latency p50 / p95', 'input tokens (uncached + cached)', 'output tokens', 'cost'],
-          systems.map((s) => [s.system, pct(s.retrieval_session_recall), `${fmtMs(s.latency_ms.p50)} / ${fmtMs(s.latency_ms.p95)}`,
-            `${s.answer_tokens_per_question.input_tokens || 0} + ${s.answer_tokens_per_question.cache_read_input_tokens || 0}`, s.answer_tokens_per_question.output_tokens || 0,
-            s.answer_cost_per_question == null ? '—' : `$${s.answer_cost_per_question.toFixed(4)}`]))),
-      Object.keys(r.memory_builds).length ? h('div', { class: 'card' }, h('h3', null, 'Memory builds (once per user, before any question)'),
-        table(['build', 'questions', 'time', 'model calls', 'notes', 'cost'], Object.entries(r.memory_builds).map(([k, b]) => [k, b.questions, `${b.seconds_mean} s`, b.llm_calls_mean, b.notes_mean, b.cost_per_question == null ? '—' : `$${b.cost_per_question.toFixed(3)}`]))) : null,
-      h('div', { class: 'card' }, h('h3', null, 'Deviations from the official protocol'), h('ul', null, r.manifest.deviations.map((d) => h('li', null, d))))));
+    body.replaceChildren(...nodes(evalResults(await api(`/eval/runs/${enc(name)}`))));
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+function evalMethod() {
+  return h('details', { class: 'card eval-method' }, h('summary', null, h('b', null, 'How the evaluation works')),
+    h('div', { class: 'cols-2' },
+      h('div', null, h('b', null, 'Benchmarks (open, with marked evidence)'),
+        h('ul', null,
+          h('li', null, h('b', null, 'LongMemEval'), ' (ICLR 2025, MIT): 500 questions, each with about 48 past chat sessions (115k tokens). Types: single-session facts, preferences, temporal reasoning, updated facts, multi-session, and questions it should decline.'),
+          h('li', null, h('b', null, 'LoCoMo'), ' (ACL 2024, CC BY-NC 4.0): 10 long two-person conversations, about 200 questions each: single-hop, multi-hop, temporal, open-domain, and adversarial (never said).'))),
+      h('div', null, h('b', null, 'Grading'),
+        h('ul', null,
+          h('li', null, 'LongMemEval: its official judge prompts and yes/no parse.'),
+          h('li', null, 'LoCoMo: Mem0\'s published judge on categories 1–4 (how Mem0 and Zep report), plus LoCoMo\'s token F1, which is stricter.'),
+          h('li', null, 'Citations: do the turns an answer cites match the benchmark\'s marked evidence?'),
+          h('li', null, 'Paired significance against ours: bootstrap interval and McNemar test.')))),
+    h('p', { class: 'muted small' }, 'Systems: ', Object.entries(SYSTEM_INFO).slice(0, 5).map(([k, v]) => [h('b', null, k), ` (${v}); `]), 'plus ablations of ours. Method and caveats: EVAL.md.'));
+}
+
+async function renderRunControls(box) {
+  let configs = [];
+  try { configs = await api('/eval/configs'); } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); return; }
+  const pick = h('select', null, configs.filter((c) => !c.error).map((c) => h('option', { value: c.id },
+    `${c.id} · ${c.benchmark === 'locomo' ? 'LoCoMo' : 'LongMemEval'} · ${c.n || 'all'} questions · ${c.llm === 'offline' ? 'free (offline stub)' : `${c.model}`}`)));
+  const info = h('div');
+  const progress = h('div');
+  const describe = () => {
+    const c = configs.find((x) => x.id === pick.value);
+    if (!c) return;
+    info.replaceChildren(...nodes(h('p', { class: 'muted small' }, c.description || ''),
+      h('div', { class: 'tags' }, c.systems.map((s) => h('span', { class: `tag ${s === 'ours' ? 'acc' : ''}`, title: SYSTEM_INFO[s] || '' }, s))),
+      c.blockers.length ? h('div', { class: 'notice' }, h('b', null, 'Cannot run yet: '), c.blockers.join('; ')) : null));
+  };
+  pick.addEventListener('change', () => { describe(); progress.replaceChildren(); });
+  const planBtn = h('button', { class: 'btn ghost', 'data-busy': true }, 'Plan and estimate');
+  const runBtn = h('button', { class: 'btn', 'data-busy': true }, icon('play'), 'Run');
+  planBtn.onclick = async () => {
+    progress.replaceChildren(h('p', { class: 'muted small' }, 'Planning (the first plan downloads the dataset)…'));
+    try { progress.replaceChildren(planView(await api('/eval/plan', { method: 'POST', body: { config: pick.value } }))); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
+  };
+  runBtn.onclick = async () => {
+    const c = configs.find((x) => x.id === pick.value);
+    let confirm = false;
+    if (c.llm !== 'offline') {
+      let estimate = '';
+      try { const p = await api('/eval/plan', { method: 'POST', body: { config: c.id } }); estimate = `about ${fmtTokens(p.estimated_input_tokens_total)} input tokens plus outputs`; } catch { /* shown on run */ }
+      confirm = await confirmDialog('Run with a real model?', [h('p', null, `${c.id} calls ${c.model} (judge ${c.grader_model}) for every question and system: ${estimate}. That costs money on your API account.`),
+        h('p', { class: 'muted small' }, 'It runs in the background and resumes where it stopped if interrupted.')], { confirm: 'Run it' });
+      if (!confirm) return;
+    }
+    try { followJob(await api('/eval/run', { method: 'POST', body: { config: c.id, confirm } }), progress); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
+  };
+  box.replaceChildren(h('h3', null, 'Run an evaluation'), h('div', { class: 'row' }, pick, planBtn, runBtn), info, progress);
+  describe();
+  setBusy(state.busy);
+}
+
+function planView(p) {
+  const rows = Object.entries(p.estimated_input_tokens).map(([k, v]) => [k, fmtTokens(v)]);
+  return h('div', { class: 'plan' },
+    kv([['benchmark', p.benchmark], ['questions', p.questions], ['memories to build', `${p.memories} (${p.benchmark === 'locomo' ? 'one per conversation' : 'one per question'})`],
+      ['history per memory', `${fmtTokens(p.history_tokens_per_memory.mean)} tokens`], ['by type', Object.entries(p.by_stratum).map(([k, v]) => `${k} ${v}`).join(', ')],
+      ['model / judge', p.llm === 'offline' ? 'offline stub (free)' : `${p.model} / ${p.grader_model}`]]),
+    table(['part', 'estimated input tokens'], [...rows, [h('b', null, 'total'), h('b', null, fmtTokens(p.estimated_input_tokens_total))]]),
+    p.blockers.length ? h('div', { class: 'notice' }, p.blockers.join('; ')) : null);
+}
+
+async function followJob(job, box) {
+  const log = h('pre', { class: 'block job-log' });
+  const status = h('div', { class: 'row' }, h('span', { class: 'spinner' }), h('b', null, 'Running'), h('span', { class: 'muted small' }, job.id));
+  box.replaceChildren(status, log);
+  for (;;) {
+    try { job = await api(`/jobs/${enc(job.id)}`); } catch (err) { status.replaceChildren(h('b', null, `Lost track of the job: ${err.message}`)); return; }
+    log.textContent = job.progress.slice(-40).join('\n');
+    log.scrollTop = log.scrollHeight;
+    if (job.status === 'succeeded') {
+      status.replaceChildren(icon('check'), h('b', null, 'Done: '), Object.entries(job.result.accuracy).map(([k, v]) => `${k} ${pct(v)}`).join(' · '));
+      store.set('am.evalRun', job.result.run);
+      toast('Evaluation finished');
+      setTimeout(() => { if (state.view === 'eval') renderEval(); }, 1200);
+      return;
+    }
+    if (job.status === 'failed') { status.replaceChildren(icon('alert'), h('b', null, 'Failed: '), job.error); return; }
+    await sleep(1500);
+  }
+}
+
+function evalResults(r) {
+  const systems = Object.values(r.systems);
+  const strata = [...new Set(systems.flatMap((s) => Object.keys(s.by_type)))].sort();
+  const bar = (x) => h('div', { class: 'bar-cell' }, h('div', { class: 'meter' }, h('div', { style: { width: `${(x || 0) * 100}%` } })), pct(x));
+  const cfg = r.manifest.config;
+  const offline = cfg.llm === 'offline';
+  const locomo = cfg.dataset === 'locomo';
+  return [
+    offline ? h('div', { class: 'notice' }, 'Offline smoke run: the model and the judge are the deterministic stub. These numbers test the pipeline, not memory quality.') : null,
+    h('div', { class: 'card' }, h('h3', null, 'Accuracy'),
+      h('p', { class: 'muted small' }, `${r.questions} questions from ${r.manifest.dataset.file} (${r.manifest.dataset.revision ? 'revision ' + r.manifest.dataset.revision.slice(0, 10) : 'pinned'}), answer model ${offline ? 'offline stub' : cfg.model}, judge ${offline ? 'offline stub' : cfg.grader_model}. `,
+        locomo ? 'The "answerable" column is categories 1–4 with Mem0\'s judge, the subset Mem0 and Zep report.' : ''),
+      table(['system', 'accuracy', locomo ? 'categories 1–4' : 'answerable', 'F1', ...strata, 'errors'], systems.map((s) => [h('b', { title: SYSTEM_INFO[s.system] || '' }, s.system), bar(s.accuracy), bar(s.accuracy_answerable),
+        s.f1 == null ? '—' : s.f1.toFixed(3), ...strata.map((k) => (s.by_type[k] ? `${pct(s.by_type[k].accuracy)} (${s.by_type[k].n})` : '—')), s.errors]))),
+    Object.keys(r.comparisons).length ? h('div', { class: 'card' }, h('h3', null, `Compared with ${r.reference} (paired, same questions)`),
+      table(['system', `Δ accuracy (${r.reference} − system)`, '95% bootstrap CI', 'McNemar p', `only ${r.reference} right / only system right`],
+        Object.entries(r.comparisons).map(([k, c]) => [k, pct(c.bootstrap.diff), `[${pct(c.bootstrap.low)}, ${pct(c.bootstrap.high)}]`, c.mcnemar.p, `${c.mcnemar.only_a} / ${c.mcnemar.only_b}`]))) : null,
+    systems.some((s) => s.citations) ? h('div', { class: 'card' }, h('h3', null, 'Citations (answerable questions)'),
+      table(['system', 'answers citing', 'session precision', 'session recall', 'turn precision', 'turn recall'],
+        systems.filter((s) => s.citations).map((s) => [s.system, `${s.citations.answers_with_citations}/${s.citations.n}`, pct(s.citations.session_precision), pct(s.citations.session_recall), pct(s.citations.turn_precision), pct(s.citations.turn_recall)]))) : null,
+    h('div', { class: 'card' }, h('h3', null, 'Retrieval, latency and tokens per question'),
+      table(['system', 'evidence sessions reaching the model', 'latency p50 / p95', 'input tokens (uncached + cached)', 'output tokens', 'cost'],
+        systems.map((s) => [s.system, pct(s.retrieval_session_recall), `${fmtMs(s.latency_ms.p50)} / ${fmtMs(s.latency_ms.p95)}`,
+          `${s.answer_tokens_per_question.input_tokens || 0} + ${s.answer_tokens_per_question.cache_read_input_tokens || 0}`, s.answer_tokens_per_question.output_tokens || 0,
+          s.answer_cost_per_question == null ? '—' : `$${s.answer_cost_per_question.toFixed(4)}`]))),
+    Object.keys(r.memory_builds).length ? h('div', { class: 'card' }, h('h3', null, 'Memory builds'),
+      table(['build', 'memories', 'time', 'model calls', 'notes / memories', 'cost'], Object.entries(r.memory_builds).map(([k, b]) => [k, b.questions, `${b.seconds_mean} s`,
+        b.llm_calls_mean ?? 'not counted', b.notes_mean, b.cost_per_question == null ? '—' : `$${b.cost_per_question.toFixed(3)}`]))) : null,
+    h('div', { class: 'card' }, h('h3', null, 'Method notes'), h('ul', null, r.manifest.deviations.map((d) => h('li', null, d))))];
 }
 
 /* ================================================================== how it works: live activity (your profile) */

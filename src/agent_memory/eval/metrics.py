@@ -70,6 +70,7 @@ def summarize(system: str, rows: list[dict], questions: dict[str, Question], *, 
         vals = [c[key] for c in cites if c.get(key) is not None]
         return round(sum(vals) / len(vals), 4) if vals else None
 
+    f1s = [r["f1"] for r in graded if r.get("f1") is not None]
     latencies = [r["latency_ms"] for r in graded if r.get("latency_ms") is not None]
     answer_usage: dict[str, int] = defaultdict(int)
     for r in graded:
@@ -83,6 +84,7 @@ def summarize(system: str, rows: list[dict], questions: dict[str, Question], *, 
         "errors": sum(1 for r in rows if r.get("error")),
         "accuracy": _ratio(sum(r["correct"] for r in graded), len(graded)),
         "accuracy_answerable": _ratio(sum(answerable), len(answerable)),
+        "f1": round(sum(f1s) / len(f1s), 4) if f1s else None,
         "by_type": {k: {"n": len(v), "accuracy": _ratio(sum(v), len(v))} for k, v in sorted(by_type.items())},
         "citations": {"answers_with_citations": len([c for c in cites if c["cited"]]), "n": len(cites),
                       **{k: mean(k) for k in ("session_precision", "session_recall", "turn_precision", "turn_recall")}}

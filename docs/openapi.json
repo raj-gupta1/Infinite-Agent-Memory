@@ -3037,6 +3037,230 @@
         }
       }
     },
+    "/v1/eval/configs": {
+      "get": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Evaluation configs you can run",
+        "operationId": "configs_v1_eval_configs_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Configs V1 Eval Configs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/eval/plan": {
+      "post": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "What a run would do and roughly what it costs (no model calls)",
+        "description": "Sizes and an input-token estimate. Downloads the dataset first if it is not there yet.",
+        "operationId": "plan_run_v1_eval_plan_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Plan Run V1 Eval Plan Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/eval/run": {
+      "post": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "Start an evaluation run",
+        "description": "Runs in the background (resumable: an interrupted run continues where it stopped).\nPoll `GET /v1/jobs/{id}` for progress lines and, when done, the results.",
+        "operationId": "start_run_v1_eval_run_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/eval/runs": {
       "get": {
         "tags": [
@@ -3795,6 +4019,26 @@
         "title": "Entity",
         "description": "A node of the memory graph: a person, pet, place, project or thing."
       },
+      "EvalRequest": {
+        "properties": {
+          "config": {
+            "type": "string",
+            "title": "Config",
+            "description": "a config in evals/, by file name without .toml (e.g. locomo, smoke)"
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "description": "required for a run with a real model: it costs money",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "title": "EvalRequest"
+      },
       "ForgetResult": {
         "properties": {
           "sessions": {
@@ -4039,6 +4283,14 @@
               }
             ],
             "title": "Error"
+          },
+          "progress": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Progress",
+            "description": "latest progress lines (evaluation runs)"
           }
         },
         "type": "object",

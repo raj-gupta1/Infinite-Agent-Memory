@@ -269,6 +269,7 @@ class Job(BaseModel):
     finished_at: str | None = None
     result: dict | None = None
     error: str | None = None
+    progress: list[str] = Field(default_factory=list, description="latest progress lines (evaluation runs)")
 
 
 class ForgetResult(BaseModel):

@@ -7,13 +7,13 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 ALL_SYSTEMS = ("no-memory", "full-context", "rag-turns", "ours", "ours-no-graph", "ours-bm25", "ours-no-skills",
-               "ours-no-verify", "ours-no-dreaming")
+               "ours-no-verify", "ours-no-dreaming", "mem0")
 
 
 @dataclass
 class EvalConfig:
     name: str = "longmemeval"
-    dataset: str = "s"  # oracle | s | m (see dataset.FILES)
+    dataset: str = "s"  # LongMemEval: oracle | s | m; or locomo (see dataset.FILES)
     data_dir: Path = Path("data/longmemeval")
     out_dir: Path = Path("runs")
     n: int | None = 60  # questions; None = all 500

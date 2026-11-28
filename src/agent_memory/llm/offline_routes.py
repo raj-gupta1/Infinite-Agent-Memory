@@ -160,3 +160,16 @@ def _judge(payload: dict) -> dict:
     if payload.get("abstention"):
         return {"reply": "yes" if any(p in response for p in ("don't know", "don't remember", "don't have a record", "no record", "not mentioned")) else "no"}
     return {"reply": "yes" if (payload.get("answer") or "").lower().strip(" .") in response else "no"}
+
+
+@offline_route("judge_locomo")
+def _judge_locomo(payload: dict) -> dict:
+    """Evaluation judge stand-in for LoCoMo: substring match, in Mem0's CORRECT/WRONG format."""
+    hit = (payload.get("answer") or "").lower().strip(" .") in (payload.get("response") or "").lower()
+    return {"reasoning": "offline substring match", "label": "CORRECT" if hit else "WRONG"}
+
+
+@offline_route("mem0_answer")
+def _mem0_answer(payload: dict) -> dict:
+    """Mem0 answer stand-in: the memory that shares most words with the question."""
+    return {"reasoning": "offline", **_baseline(payload)}
