@@ -15,6 +15,7 @@
       <button role="tab" data-tab="memory">Memory</button>
       <button role="tab" data-tab="dreaming">Dreaming</button>
       <button role="tab" data-tab="data">Data</button>
+      <button role="tab" data-tab="eval">Evaluation</button>
     </nav>
     <div class="who">
       <label for="user-select">User</label>
@@ -126,6 +127,13 @@
           <div id="forget-result"></div>
         </div>
         <div class="card"><h3>Server</h3><div id="server-info"></div></div>
+      </div>
+    </section>
+    <!-- Evaluation results -->
+    <section id="tab-eval" class="tab">
+      <div class="eval-wrap">
+        <div class="row"><label for="eval-run">Run</label><select id="eval-run"></select><span class="muted">Runs come from <code>agent-memory eval run</code>; see EVAL.md.</span></div>
+        <div id="eval-body"></div>
       </div>
     </section>
   </main>

@@ -13,3 +13,4 @@ build/
 .memory/
 runs/
 .env
+data/

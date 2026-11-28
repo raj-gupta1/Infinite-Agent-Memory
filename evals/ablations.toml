@@ -1,0 +1,11 @@
+# Which parts of the design matter? Same questions, one component off at a time.
+name = "longmemeval-s-60-ablations"
+dataset = "s"
+n = 60
+seed = 7
+systems = ["ours", "ours-no-dreaming", "ours-no-graph", "ours-bm25", "ours-no-skills", "ours-no-verify"]
+reference = "ours"
+llm = "openai"
+model = "gpt-5.5"
+grader_model = "gpt-5.5"
+concurrency = 4
