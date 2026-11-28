@@ -1,0 +1,88 @@
+"""Offline (rule-based) behaviour for each model route. See offline.py.
+
+These heuristics only exist so the pipeline runs end to end without an API
+key. They are deliberately simple and are never used for reported results.
+"""
+
+from __future__ import annotations
+
+import re
+
+from .offline import offline_route
+
+_CHANGE = re.compile(r"\b(moved|changed|no longer|instead|switched|now)\b", re.I)
+_CAP = re.compile(r"\b[A-Z][a-zA-Z]+\b")
+_SKIP = {"I", "I'm", "Hi", "Hello", "Thanks", "Ok", "OK", "My", "We", "The", "Change", "Work"}
+
+
+def _entity(text: str) -> str:
+    sentences = re.split(r"(?<=[.!?:])\s+", text)
+    for sentence in sentences:
+        words = sentence.split()
+        for i, word in enumerate(words):
+            token = word.strip(".,!?:;'\"")
+            if i > 0 and _CAP.fullmatch(token) and token not in _SKIP:
+                return token
+    return "user"
+
+
+@offline_route("echo")
+def _echo(payload: dict) -> dict:
+    return {"echo": payload.get("text", "")}
+
+
+@offline_route("extract")
+def _extract(payload: dict) -> dict:
+    ops = []
+    existing = payload.get("existing", [])
+    for turn in payload.get("turns", []):
+        if turn["role"] != "user" or len(turn["content"].split()) < 6:
+            continue
+        entity = _entity(turn["content"])
+        match = next((n for n in existing if n["entity"].lower() == entity.lower() and entity != "user"), None)
+        op = "supersede" if match and _CHANGE.search(turn["content"]) else "add"
+        ops.append({
+            "op": op, "note_id": match["id"] if op == "supersede" else "", "entity": entity, "kind": "fact",
+            "text": turn["content"][:240], "event_date": "", "source_turn_ids": [turn["id"]], "reason": "offline stub",
+            "relations": ([] if entity == "user" else
+                          [{"subject": "user", "predicate": "mentioned", "object": entity, "object_is_entity": True}]),
+        })
+    return {"operations": ops}
+
+
+@offline_route("verify")
+def _verify(payload: dict) -> dict:
+    return {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": "offline stub"}
+
+
+@offline_route("page")
+def _page(payload: dict) -> dict:
+    lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in payload["notes"]]
+    return {"title": payload["entity"], "body": "\n".join(lines)}
+
+
+@offline_route("core")
+def _core(payload: dict) -> dict:
+    lines = [f"- {n['text']} [{n['id']}]" for n in payload["notes"] if n["kind"] in ("preference", "rule") or n["entity"] == "user"]
+    pages = [p["entity"] for p in payload.get("pages", [])]
+    if pages:
+        lines.append("Memory pages: " + ", ".join(pages))
+    return {"body": "\n".join(lines)}
+
+
+@offline_route("answer")
+def _answer(payload: dict) -> dict:
+    """Cite the best-matching user turns; abstain when nothing overlaps."""
+    from ..text import content_words
+
+    wanted = content_words(payload.get("question", ""))
+    scored = []
+    for rank, turn in enumerate(payload.get("evidence_turns", [])):
+        overlap = len(wanted & content_words(turn["content"]))
+        if overlap and turn["role"] == "user":
+            scored.append((-overlap, rank, turn))
+    scored.sort(key=lambda item: (item[0], item[1]))
+    claims = [{"text": t["content"][:200], "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
+    if not claims:
+        return {"answer": "I don't remember that.", "claims": [], "abstain": True}
+    return {"answer": " ".join(c["text"] for c in claims), "claims": claims, "abstain": False}

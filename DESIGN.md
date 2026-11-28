@@ -1,0 +1,214 @@
+# DESIGN: Infinite Agent Memory
+
+## 1. Problem
+
+An agent is more useful when it can use what a user told it in earlier sessions. Replaying the whole history
+on every request stops working as the history grows: it gets expensive and eventually exceeds the context
+window. A memory layer has to decide what to keep, keep it current as facts change, and bring the right part
+back for each request, within a token budget. Every claim it makes about the past must be checkable against
+what was actually said.
+
+## 2. Architecture
+
+![Architecture](docs/agent-memory-architecture.svg)
+
+The design follows the four-layer memory hierarchy from Anthropic's research post
+[The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). It adds a
+**Dreaming agent**: an offline job that maintains the layers between sessions. Everything lives in one SQLite
+file (`.memory/memory.db`), scoped by `user_id`.
+
+| Layer | Holds | Written by | Read by |
+|---|---|---|---|
+| **Transcripts** | Every turn, append-only, with session dates. Ground truth | Ingestion, live chat | Retrieval (BM25 + vectors), dreaming |
+| **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
+| **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
+| **Memory graph** | Entities (with aliases) and dated relations such as `user --has_daughter--> Priya`. Each relation belongs to a note and copies its source turns | Dreaming (light pass, in the same call as the notes); retired when its note is superseded or retracted | Retrieval (BM25 seeds + a walk of one or two links) |
+| **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
+
+### Data flow
+
+1. **Ingest.** Sessions arrive as JSON or JSONL, or turn by turn in a live chat, and are appended to the
+   transcripts. Re-ingesting is a no-op. A different turn under an existing id is refused.
+2. **Light dreaming (session end).** For each unprocessed session, the model reads the turns and the existing
+   notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
+   drops any operation whose sources are not turns of that session, that contains a credential, or that
+   references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
+3. **Deep dreaming (when the scheduler says it is due).**
+   - Notes marked unconfirmed (weak lexical support, or written in-session) are verified against their source
+     turns. Each is confirmed, corrected or retracted.
+   - Wiki pages are rebuilt for entities whose notes changed.
+   - The injected context is recompiled within its budget. It is rewritten only if the text changes.
+4. **Answer (retrieval-augmented generation).** For each message, hybrid retrieval searches notes, pages and
+   turns, each two ways:
+   - BM25 keyword search (SQLite FTS5);
+   - cosine similarity over `text-embedding-3-small` vectors.
+
+   The memory graph adds one more ranking: relations within two links of the entities the message mentions,
+   each pointing to its note and source turns. All rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
+   cite and are merged with direct turn hits the same way, then cut to an evidence budget.
+
+   The model sees the injected context and that evidence, and may call `memory_search` for more. In a live
+   chat it may also call `memory_write`. It returns an answer plus claims, each citing turn ids.
+5. **Provenance check and record.** Code removes any claim that cites nothing, or cites a turn the model was
+   not shown. The answer is stored with its evidence, so `agent-memory trace` can show every claim next to the
+   turn it rests on.
+
+## 3. Key choices and why
+
+**Transcripts are the ground truth, and they are never rewritten.**
+- Provenance has to point at something that cannot drift.
+- Corrections need an original to correct against. The Anthropic post's Pokémon example shows a wrong note
+  being fixed by re-reading the transcript.
+- Benchmark turn ids are kept as-is, so citations can later be scored against gold evidence.
+
+**Notes change through operations, not rewrites.**
+- A changed fact supersedes the old note. The old note gets `valid_to` and `superseded_by` and stays
+  searchable as history.
+- This serves both "what is the current state" and "what was it before" questions.
+- It also leaves an audit trail (`agent-memory note N5`).
+- A rolling summary would lose exactly this information.
+
+**Retrieval returns turns, and notes act as an index into them.**
+- Notes are compact and easy to match. Turns are what a claim can cite.
+- Expanding note hits to their source turns gives the model verifiable evidence.
+- Direct turn search alongside catches whatever dreaming failed to extract. Extraction recall is never 100%,
+  so this hedge matters.
+
+**A small injected context, rewritten only between sessions.**
+- Injected memory costs tokens in every session, and a wrong line in it is repeated everywhere. The Anthropic
+  post makes the same point, and Claude Code caps `MEMORY.md` the same way.
+- Keeping it fixed during a session also keeps it byte-identical, so it is served from the prompt cache.
+
+**Cache-ordered prompts.**
+- Every request is laid out from most to least stable: frozen route instructions, then the user's injected
+  context, then volatile evidence and the question.
+- OpenAI caches matching prompt prefixes automatically, and a stable `prompt_cache_key` per prefix routes
+  repeat requests to the same cache. The Claude backend marks the same two blocks as explicit cache
+  breakpoints.
+- Nothing variable (dates, ids, retrieved text) enters the system prompt.
+- `docs/ARCHITECTURE.md` section 6 works through the cost: about 88% less input cost per 30-turn session.
+
+**Dreaming proposes; plain code disposes.**
+- The model does the judgement work.
+- Selecting work, validating sources, scanning for secrets, enforcing the budget and committing versions are
+  deterministic code.
+- A model mistake therefore cannot write an unsourced note, a credential, or a note for another user.
+
+**Dreaming is scheduled by memory debt, and the schedule learns per user.**
+- The light pass runs after every session: it costs one call and keeps notes current.
+- The deep pass costs more, so it runs when debt reaches a threshold. Debt is sessions since the last deep
+  pass, plus 0.5 × unconfirmed notes, plus 0.1 × notes changed since then.
+- After each deep pass the threshold adapts to its correction rate:
+  - over 20% of checked notes corrected or retracted: memory drifts for this user, so the threshold is
+    multiplied by 0.7 (dream sooner);
+  - under 5%: deep passes are wasted, so it is multiplied by 1.3 (dream later);
+  - always within bounds.
+- A fixed policy ("every N sessions") is available as a baseline.
+- The Anthropic post leaves cadence open and suggests tuning it, for example by how often memories are
+  accessed. Online adaptation handles drift. The starting threshold and the weights are hyper-parameters,
+  tuned on the evaluation's dev split.
+
+**A memory graph next to the wiki pages, inside the same SQLite file.**
+- **What it adds:** reasoning, more than speed. Per-user lookups were already milliseconds. Links let
+  retrieval cross sessions: "my daughter" leads to a `has_daughter` relation, then to Priya, then to the turn
+  about her kindergarten date, which shares no words with the question (`tests/test_graph.py`).
+- **Time and provenance:** relations carry validity windows and their note's provenance, and retire with it.
+- **Cost:** the light pass emits relations in the call it already makes, so no extra model call.
+- **Storage:** two tables and a bounded breadth-first walk, which caps relations per node so the "user" hub
+  doesn't flood results. A separate graph database would add a service and split persistence for no gain at
+  this size.
+- **Evaluation:** pages only, graph only, and both are compared before deciding what stays.
+
+**Modular by component.**
+- Each architecture component is its own package: `storage` (one repository per layer), `ingestion`, `llm`,
+  `embeddings`, `retrieval`, `dreaming` (one module per step), `agent`.
+- Each depends only on `domain` types and on interfaces (`LLM`, `Embedder`, `DreamPolicy`).
+- A single composition root (`app.py`) wires concrete implementations from settings.
+- Backends, retrieval modes and policies change by configuration. Tests inject fakes through constructors.
+
+**Prompts say what memory is for, not how to use it.** The Anthropic post reports that a prescriptive rule
+("record only failures") cut a frontier model's memory gain. The extract, verify, page, core and answer
+prompts state the purpose and leave salience to the model.
+
+**SQLite with FTS5 for keywords, vectors in the same file, exact search in numpy.**
+- One file, no services, transactions. The store survives restarts by construction and can be inspected with
+  any SQLite client.
+- BM25 catches exact names, ids and dates. Embeddings catch paraphrase ("what sport am I preparing for?"
+  versus "I'm training for a half marathon"). Neither alone is enough, so retrieval fuses both.
+- Vectors are cached by model and content hash, so identical text is embedded once across users and runs.
+  The index is synced incrementally before a search, so only new or changed items are embedded.
+- Search is an exact cosine scan in numpy rather than an approximate index or a separate vector database.
+  Per-user memory is hundreds to tens of thousands of items, so a scan takes milliseconds, results are
+  deterministic, and there is one store to persist and back up. Past a few hundred thousand items per user, an
+  ANN index (`sqlite-vec`, pgvector) becomes worth its complexity.
+
+**Our own agent loop behind a provider-neutral interface.** A hosted memory product would hide exactly what
+this project is meant to design and evaluate. Every model call goes through one `structured()` function with
+strict JSON-schema output and per-route usage logging (including cached tokens). That makes runs reproducible
+and lets the provider change without touching memory logic. OpenAI is the default; Claude is an alternative
+backend.
+
+## 4. Provenance
+
+- Every note row links to its source turns in `note_sources`. A note cannot be created without at least one
+  existing turn, enforced in the store.
+- Every answer claim lists turn ids. The validator accepts a claim only if all of its ids were in the evidence
+  shown to the model: retrieved turns, turns behind the injected context, turns found by `memory_search`, and
+  the live session.
+- If any claim is removed, the answer shown to the user is rebuilt from the surviving claims. If none survive,
+  the answer becomes an abstention. The model's original output is kept in the record.
+- `agent-memory trace <id>` prints, for each claim:
+  - the cited turns, with their session and date;
+  - the notes derived from those turns, with their status;
+  - a lexical support score;
+  - any removed claims and tool calls.
+
+**Limitation:** a valid citation shows that the cited turn was available, not that it entails the claim.
+Lexical support is reported but advisory. Entailment will be measured in evaluation as citation precision and
+recall against benchmark gold evidence.
+
+## 5. Tradeoffs
+
+| Choice | Gain | Cost |
+|---|---|---|
+| Extract notes per session (light pass) | Small, current, searchable facts; changes become supersessions | One model call per session at ingestion time |
+| Keep and search raw turns too | Robust to extraction misses; citable evidence | More tokens per answer than notes alone |
+| Remove unsupported claims | Hard provenance guarantee | Occasionally drops a correct claim the model failed to cite |
+| Hybrid BM25 + vectors | Exact terms and paraphrase both retrieved | One embedding call per new item and per query; requires `OPENAI_API_KEY` (BM25-only mode works without it) |
+| Exact numpy scan, no ANN index | Deterministic, no extra service | Linear in items per user; fine at this scale, revisit past ~10^5 items |
+| Injected context fixed for a session | Cache hits; no mid-session drift | New facts reach it only at the next session. In-session they are reached through retrieval |
+| One strong model for every route | Best judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`); a cheaper model for dreaming is a planned experiment |
+
+## 6. Failure modes
+
+- **Extraction misses or merges facts.** Mitigation: direct turn retrieval. To be measured by ablation
+  (notes-only versus hybrid).
+- **Wrong supersession.** A note gets replaced by a fact about a different entity. Mitigations: the old note
+  remains as history, the operation is versioned, and the deep pass re-checks unconfirmed notes.
+- **Entity fragmentation.** "Mom" and "my mother" become separate entities. The extract prompt is shown the
+  existing entity names to reuse. There is no merge step yet.
+- **Temporal errors.** A relative date is resolved against the wrong session date. Every note keeps
+  `observed_at`, and evidence turns are always dated.
+- **Evidence budget.** On very long histories the budget can drop the turn that matters. The budget is a
+  config knob, and the tool loop gives the model a second search.
+- **Prompt injection through transcripts.** Turn text is shown as quoted data in user content. It never enters
+  the system prompt, and tools can only read or append memory for the same user.
+- **Cost of dreaming on long histories.** One call per session plus deep-pass calls. Mitigations: incremental
+  passes (processed sessions are skipped), a deep pass only when due, deep-pass model calls run in parallel,
+  users processed in parallel, and caching. A batch API is planned for offline runs.
+- **The offline stub is not a model.** It exists so tests and demos run without a key. It is never used for
+  reported numbers.
+
+## 7. Status and next steps
+
+**Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
+answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Tests: 67, all offline.
+
+**Next:**
+1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,
+   full-context and RAG baselines, ablations (BM25 vs vectors vs hybrid, no dreaming, notes-only, no
+   injected context, no tool search), and one command that rebuilds results from raw outputs.
+2. Deep dreaming through a batch API.
+3. Entity merging.
+4. Deletion that cascades from a turn to the notes, pages and injected context built on it.

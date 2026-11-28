@@ -1,0 +1,85 @@
+"""Dreaming bookkeeping: runs, which sessions each pass has processed, and
+the scheduler's learned state per user."""
+
+from __future__ import annotations
+
+import json
+
+from ..domain import Session
+from .database import Database, now_iso
+from .transcripts import TranscriptRepository
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS dream_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    stats TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS dream_runs_user ON dream_runs(user_id, kind, finished_at);
+CREATE TABLE IF NOT EXISTS processed_sessions (
+    session_id TEXT NOT NULL,
+    pass TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (session_id, pass)
+);
+CREATE TABLE IF NOT EXISTS scheduler_state (
+    user_id TEXT PRIMARY KEY,
+    threshold REAL NOT NULL,
+    last_rate REAL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
+class DreamRunRepository:
+    def __init__(self, db: Database, transcripts: TranscriptRepository):
+        self.db = db
+        self.transcripts = transcripts
+
+    def start(self, run_id: str, user_id: str, kind: str) -> None:
+        self.db.execute("INSERT INTO dream_runs(id, user_id, kind, started_at) VALUES (?,?,?,?)", (run_id, user_id, kind, now_iso()))
+
+    def finish(self, run_id: str, stats: dict) -> None:
+        self.db.execute("UPDATE dream_runs SET finished_at = ?, stats = ? WHERE id = ?",
+                        (now_iso(), json.dumps(stats, sort_keys=True), run_id))
+
+    def for_user(self, user_id: str) -> list[dict]:
+        rows = self.db.execute("SELECT * FROM dream_runs WHERE user_id = ? ORDER BY started_at, id", (user_id,)).fetchall()
+        return [{**dict(r), "stats": json.loads(r["stats"])} for r in rows]
+
+    def last_finished(self, user_id: str, kind: str) -> str | None:
+        row = self.db.execute(
+            "SELECT MAX(finished_at) FROM dream_runs WHERE user_id = ? AND kind = ? AND finished_at IS NOT NULL", (user_id, kind)
+        ).fetchone()
+        return row[0] if row else None
+
+    def mark_processed(self, session_id: str, pass_name: str, run_id: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO processed_sessions(session_id, pass, run_id, at) VALUES (?,?,?,?)",
+                        (session_id, pass_name, run_id, now_iso()))
+
+    def unprocessed_sessions(self, user_id: str, pass_name: str) -> list[Session]:
+        done = {r[0] for r in self.db.execute(
+            "SELECT p.session_id FROM processed_sessions p JOIN sessions s ON s.id = p.session_id"
+            " WHERE p.pass = ? AND s.user_id = ?", (pass_name, user_id))}
+        return [s for s in self.transcripts.list_sessions(user_id) if s.id not in done]
+
+    def processed_since(self, user_id: str, pass_name: str, since: str | None) -> int:
+        sql = ("SELECT COUNT(*) FROM processed_sessions p JOIN sessions s ON s.id = p.session_id"
+               " WHERE p.pass = ? AND s.user_id = ?")
+        params: list[object] = [pass_name, user_id]
+        if since is not None:
+            sql += " AND p.at > ?"
+            params.append(since)
+        return int(self.db.execute(sql, params).fetchone()[0])
+
+    def scheduler_state(self, user_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM scheduler_state WHERE user_id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_scheduler_state(self, user_id: str, threshold: float, last_rate: float | None) -> None:
+        self.db.execute("INSERT OR REPLACE INTO scheduler_state(user_id, threshold, last_rate, updated_at) VALUES (?,?,?,?)",
+                        (user_id, threshold, last_rate, now_iso()))

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+# local memory databases and run outputs
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.memory/
+runs/
+.env

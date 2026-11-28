@@ -1,0 +1,146 @@
+"""Light pass: extract and reconcile notes for each new session.
+
+For one session the model sees its turns and the existing notes they may
+touch, and proposes operations (add / supersede / confirm / retract). Each
+operation goes through staging, and the survivors commit in one transaction
+together with marking the session processed. Sessions of one user run in
+date order, because a later session may supersede what an earlier one said.
+"""
+
+from __future__ import annotations
+
+from ..domain import NOTE_KINDS, Note, Session, Turn
+from ..llm import LLMError
+from ..storage import ConflictError, is_note_id
+from .context import DreamContext, DreamStats, format_notes, format_turns
+from .prompts import EXTRACT_INSTRUCTIONS, EXTRACT_SCHEMA
+from .staging import SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret, lexical_support
+
+PASS = "light"
+
+
+class LightPass:
+    def __init__(self, ctx: DreamContext):
+        self.ctx = ctx
+        self.store = ctx.store
+
+    def run(self, user_id: str, session_ids: list[str] | None = None) -> DreamStats:
+        stats = self.ctx.start(user_id, PASS)
+        pending = self.store.runs.unprocessed_sessions(user_id, PASS)  # work picker: new sessions, oldest first
+        if session_ids is not None:
+            wanted = set(session_ids)
+            pending = [s for s in pending if s.id in wanted]
+        for session in pending:
+            turns = self.store.transcripts.session_turns(session.id)
+            if not turns:
+                self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+                continue
+            try:
+                self._session(session, turns, stats)
+                stats.sessions += 1
+            except LLMError as exc:
+                stats.errors.append(f"{session.id}: {exc}")  # left unprocessed: the next run retries it
+        self.ctx.finish(stats)
+        return stats
+
+    def _related_notes(self, user_id: str, turns: list[Turn], limit: int = 40) -> list[Note]:
+        found: dict[str, Note] = {}
+        for t in turns:
+            for note, _ in self.store.notes.search(user_id, t.content, k=8):
+                found.setdefault(note.id, note)
+            if len(found) >= limit:
+                break
+        return list(found.values())[:limit]
+
+    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> None:
+        related = self._related_notes(session.user_id, turns)
+        known = {n.entity.lower(): n.entity for n in self.store.notes.for_user(session.user_id)}
+        user_content = (
+            f"Session {session.id}, date: {session.started_at or 'unknown'}\n\n"
+            f"Turns:\n{format_turns(turns)}\n\n"
+            f"Existing notes that may relate:\n{format_notes(related)}\n\n"
+            f"Entity names already in use: {', '.join(sorted(set(known.values()))) or '(none)'}"
+        )
+        result = self.ctx.llm.structured(
+            route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
+            effort=self.ctx.settings.dream_effort,
+            payload={"session_date": session.started_at, "turns": [t.model_dump() for t in turns],
+                     "existing": [n.model_dump() for n in related]},
+        )
+        with self.store.transaction():
+            for op in result.data.get("operations", []):
+                self._apply(op, session, turns, known, stats)
+            self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+
+    def _apply(self, op: dict, session: Session, turns: list[Turn], known: dict[str, str], stats: DreamStats) -> None:
+        """Staging + commit for one proposed operation."""
+        texts = {t.id: t.content for t in turns}
+        sources = [s for s in dict.fromkeys(op.get("source_turn_ids") or []) if s in texts]
+        if not sources:
+            return stats.reject("no source turn from this session", op)
+        kind = op.get("op")
+        text = (op.get("text") or "").strip()
+        if kind in ("add", "supersede"):
+            if not text:
+                return stats.reject("empty text", op)
+            if contains_secret(text):
+                return stats.reject("looks like a credential", op)
+        existing: Note | None = None
+        if kind in ("supersede", "confirm", "retract"):
+            nid = op.get("note_id") or ""
+            existing = self.store.notes.get(nid) if is_note_id(nid) else None
+            if existing is None or existing.user_id != session.user_id or existing.status != "active":
+                if kind != "supersede":
+                    return stats.reject("unknown or inactive note", op)
+                kind, existing = "add", None  # nothing valid to replace: keep the new fact
+        entity = clean_entity(op.get("entity"), known)
+        known.setdefault(entity.lower(), entity)
+        try:
+            if kind in ("add", "supersede"):
+                support = lexical_support(text, [texts[s] for s in sources])
+                event_date = clean_date(op.get("event_date"))
+                new = self.store.notes.add(
+                    Note(id="new", user_id=session.user_id, entity=entity,
+                         kind=op.get("kind") if op.get("kind") in NOTE_KINDS else "fact", text=text,
+                         source_turn_ids=sources, event_date=event_date, observed_at=session.started_at,
+                         valid_from=event_date or session.started_at,
+                         confidence="verified" if support >= SUPPORT_THRESHOLD else "unconfirmed"),
+                    op="create", run_id=stats.run_id)
+                if existing is not None:
+                    self.store.notes.update(existing.id, expected_version=existing.version, op="supersede", run_id=stats.run_id,
+                                            status="superseded", valid_to=session.started_at, superseded_by=new.id)
+                    self.store.graph.retire_for_note(existing.id, "superseded", session.started_at)
+                    stats.superseded += 1
+                else:
+                    stats.added += 1
+                self._relations(op, new, session, stats)
+            elif kind == "confirm" and existing is not None:
+                self.store.notes.update(existing.id, expected_version=existing.version, op="confirm", run_id=stats.run_id,
+                                        add_sources=sources, confidence="verified")
+                stats.confirmed += 1
+            elif kind == "retract" and existing is not None:
+                self.store.notes.update(existing.id, expected_version=existing.version, op="retract", run_id=stats.run_id,
+                                        add_sources=sources, status="retracted", valid_to=session.started_at)
+                self.store.graph.retire_for_note(existing.id, "retracted", session.started_at)
+                stats.retracted += 1
+            else:
+                stats.reject("unknown operation", op)
+        except (ConflictError, ValueError) as exc:
+            stats.reject(f"store refused: {exc}", op)
+
+    def _relations(self, op: dict, note: Note, session: Session, stats: DreamStats) -> None:
+        """Graph edges for a new note. They share the note's sources and fate."""
+        for rel in op.get("relations") or []:
+            subject = " ".join((rel.get("subject") or "").split())
+            obj = " ".join((rel.get("object") or "").split())
+            predicate = clean_predicate(rel.get("predicate"))
+            if not subject or not obj or not predicate:
+                stats.reject("incomplete relation", {"op": "relation", "text": f"{subject} {predicate} {obj}"})
+                continue
+            if contains_secret(obj):
+                stats.reject("looks like a credential", {"op": "relation", "text": predicate})
+                continue
+            self.store.graph.add_relation(
+                session.user_id, subject, predicate, obj, object_is_entity=bool(rel.get("object_is_entity")),
+                note_id=note.id, source_turn_ids=note.source_turn_ids, valid_from=note.valid_from)
+            stats.relations += 1

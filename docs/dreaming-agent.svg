@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="392" viewBox="0 0 1000 392" role="img" aria-label="Inside the Dreaming agent. A trigger starts the job. Inside it, a work picker written in plain code selects work, Claude with a dreaming prompt acts only through memory tools, a staging and checks step validates the changeset, and a commit writes new versions. Skill edits also pass an eval gate. Below, separately, the memory store holds transcripts, notes, wiki pages and injected context. The agent reads all layers and writes new versions of notes, wiki and injected context, never transcripts."><style>
+.m-box{fill:#fff;stroke:#141922;stroke-width:1.5}.m-box-a{fill:#e8ecfb;stroke:#2f48c4;stroke-width:1.8}
+.m-layer{fill:#f6f7f9;stroke:#141922;stroke-width:1.2}
+.d-h{fill:#5a6373;font:500 11.5px Menlo,monospace;letter-spacing:.08em}
+.d-t{fill:#141922;font:500 13px Helvetica,Arial,sans-serif}.d-s{fill:#5a6373;font:400 11px Helvetica,Arial,sans-serif}
+.d-la{fill:#2f48c4;font:600 11.5px Helvetica,Arial,sans-serif;paint-order:stroke;stroke:#fff;stroke-width:5px;stroke-linejoin:round}
+.d-line{fill:none;stroke:#141922;stroke-width:1.4}.d-line-a{fill:none;stroke:#2f48c4;stroke-width:1.9}.d-dash{stroke-dasharray:6 4}
+.d-mk{fill:#141922}.d-mk-a{fill:#2f48c4}
+</style><rect width="1000" height="392" fill="#ffffff"/>
+        <defs>
+          <marker id="i-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-mk"/></marker>
+          <marker id="i-ah-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="d-mk-a"/></marker>
+        </defs>
+        <text x="500" y="18" text-anchor="middle" class="d-s">trigger: session end · nightly · every N sessions</text>
+        <line x1="500" y1="24" x2="500" y2="48" class="d-line" marker-end="url(#i-ah)"/>
+
+        <rect x="20" y="50" width="960" height="170" rx="12" class="m-box-a"/>
+        <text x="36" y="72" class="d-h">DREAMING AGENT · a job, holds no data</text>
+
+        <rect x="40" y="90" width="210" height="56" rx="8" class="m-box"/>
+        <text x="145" y="114" text-anchor="middle" class="d-t">1 · Work picker</text>
+        <text x="145" y="132" text-anchor="middle" class="d-s">plain code · picks work, budget</text>
+        <line x1="250" y1="118" x2="296" y2="118" class="d-line" marker-end="url(#i-ah)"/>
+
+        <rect x="300" y="90" width="220" height="56" rx="28" class="m-box"/>
+        <text x="410" y="114" text-anchor="middle" class="d-t">2 · Claude + dreaming prompt</text>
+        <text x="410" y="132" text-anchor="middle" class="d-s">Batch API for deep runs</text>
+        <line x1="520" y1="118" x2="566" y2="118" class="d-line" marker-end="url(#i-ah)"/>
+        <line x1="410" y1="146" x2="410" y2="163" class="d-line" marker-end="url(#i-ah)"/>
+
+        <rect x="300" y="166" width="220" height="42" rx="8" class="m-box"/>
+        <text x="410" y="184" text-anchor="middle" class="d-t">3 · Memory tools</text>
+        <text x="410" y="199" text-anchor="middle" class="d-s">read · write · supersede · wiki</text>
+
+        <rect x="570" y="90" width="210" height="56" rx="8" class="m-box"/>
+        <text x="675" y="114" text-anchor="middle" class="d-t">4 · Staging + checks</text>
+        <text x="675" y="132" text-anchor="middle" class="d-s">plain code · validates changes</text>
+        <line x1="780" y1="118" x2="826" y2="118" class="d-line" marker-end="url(#i-ah)"/>
+        <line x1="675" y1="146" x2="675" y2="163" class="d-line d-dash" marker-end="url(#i-ah)"/>
+
+        <rect x="570" y="166" width="210" height="42" rx="8" class="m-box"/>
+        <text x="675" y="184" text-anchor="middle" class="d-t">5 · Eval gate</text>
+        <text x="675" y="199" text-anchor="middle" class="d-s">skill edits only</text>
+
+        <rect x="830" y="90" width="130" height="56" rx="8" class="m-box"/>
+        <text x="895" y="114" text-anchor="middle" class="d-t">Commit</text>
+        <text x="895" y="132" text-anchor="middle" class="d-s">versioned, rollback</text>
+
+        <line x1="410" y1="278" x2="410" y2="211" class="d-line-a" marker-end="url(#i-ah-a)"/>
+        <text x="422" y="252" class="d-la">reads all layers</text>
+        <line x1="895" y1="146" x2="895" y2="278" class="d-line-a" marker-end="url(#i-ah-a)"/>
+        <text x="883" y="252" text-anchor="end" class="d-la">writes new versions</text>
+
+        <rect x="20" y="280" width="960" height="100" rx="12" class="m-box"/>
+        <text x="36" y="302" class="d-h">MEMORY STORE · the data</text>
+        <rect x="40" y="314" width="210" height="48" rx="6" class="m-layer"/>
+        <text x="145" y="335" text-anchor="middle" class="d-t">Transcripts</text>
+        <text x="145" y="352" text-anchor="middle" class="d-s">read-only to dreaming</text>
+        <rect x="270" y="314" width="220" height="48" rx="6" class="m-layer"/>
+        <text x="380" y="335" text-anchor="middle" class="d-t">Memory notes</text>
+        <text x="380" y="352" text-anchor="middle" class="d-s">verify · correct · supersede</text>
+        <rect x="510" y="314" width="210" height="48" rx="6" class="m-layer"/>
+        <text x="615" y="335" text-anchor="middle" class="d-t">Wiki pages</text>
+        <text x="615" y="352" text-anchor="middle" class="d-s">build · repair links</text>
+        <rect x="740" y="314" width="220" height="48" rx="6" class="m-layer"/>
+        <text x="850" y="335" text-anchor="middle" class="d-t">Injected context</text>
+        <text x="850" y="352" text-anchor="middle" class="d-s">only dreaming rewrites it</text>
+      </svg>
