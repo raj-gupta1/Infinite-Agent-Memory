@@ -1,0 +1,39 @@
+from pathlib import Path
+
+import pytest
+
+from agent_memory.ingest import ingest_sessions, load_sessions
+from agent_memory.store import MemoryStore
+
+EXAMPLE = Path(__file__).parent.parent / "examples" / "sessions.json"
+
+
+@pytest.fixture
+def store(tmp_path):
+    with MemoryStore(tmp_path / "memory.db") as s:
+        yield s
+
+
+@pytest.fixture
+def demo_store(store):
+    ingest_sessions(store, load_sessions(EXAMPLE))
+    return store
+
+
+class ScriptedLLM:
+    """Returns canned JSON per route; records what it was asked."""
+
+    def __init__(self, responses: dict):
+        from agent_memory.llm import UsageLog
+
+        self.responses = responses
+        self.calls = []
+        self.usage_log = UsageLog()
+
+    def structured(self, *, route, **kwargs):
+        from agent_memory.llm import LLMResult
+
+        self.calls.append((route, kwargs))
+        data = self.responses[route]
+        data = data(kwargs) if callable(data) else data
+        return LLMResult(data=data, usage={}, model="scripted", stop_reason="end_turn")
