@@ -30,7 +30,8 @@ file (`.memory/memory.db`), scoped by `user_id`.
 
 1. **Ingest.** Sessions arrive as JSON or JSONL, or turn by turn in a live chat, and are appended to the
    transcripts. Re-ingesting is a no-op. A different turn under an existing id is refused.
-2. **Light dreaming (session end).** For each unprocessed session, the model reads the turns and the existing
+2. **Light dreaming (session end, or after each reply in the console).** For each unprocessed session (or
+   one that gained turns since it was processed, in which case only the new turns are read), the model reads the turns and the existing
    notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
    drops any operation whose sources are not turns of that session, that contains a credential, or that
    references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
@@ -265,7 +266,7 @@ HTTP API (FastAPI, `docs/API.md`). Pipeline tracing with live streaming (server-
 that shows every step as it runs. The evaluation pipeline on LongMemEval: no-memory, full-context and
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
-(`EVAL.md`). Tests: 125, all offline.
+(`EVAL.md`). Tests: 127, all offline.
 
 **Next:**
 1. **Run the evaluation with the real model** (needs `OPENAI_API_KEY`; `eval plan` estimates about 20M input

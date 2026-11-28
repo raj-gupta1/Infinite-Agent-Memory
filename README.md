@@ -49,7 +49,8 @@ uv run agent-memory serve
 Open **http://127.0.0.1:8000/ui**. The terminal prints the address and warns you if the key is missing.
 Stop the server with Ctrl+C. Memory is kept in `.memory/memory.db`, so restarting loses nothing.
 
-**4. See it work.** The console has two separate profiles, switched at the top of the sidebar:
+**4. See it work.** The console has two separate profiles. Switch between them with the profile button at the
+bottom left of the sidebar:
 
 | Profile | For | What it has |
 |---|---|---|
@@ -58,8 +59,13 @@ Stop the server with Ctrl+C. Memory is kept in `.memory/memory.db`, so restartin
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
 
-Switch to **Demo · Kalki**, open **Guided demo** and click **Run all steps**. Step 1 loads Kalki's six sample
-conversations, or your own if you paste them. The ten steps are:
+Switch to **Demo · Kalki**. The **Guided demo** page opens with **Ask Kalki's memory**:
+- If memory is empty, click **Load and build memory** first.
+- Then type a question, or tell it something new. You see the answer with its citations, every pipeline stage
+  that produced it, and then what memory learned from it.
+
+Below the ask box, **Run all steps** walks through ten steps. Step 1 loads Kalki's six sample conversations,
+or your own if you paste them. The ten steps are:
 1. load the conversations;
 2. dream them into memory;
 3. inspect the notes and the injected context;
@@ -67,17 +73,22 @@ conversations, or your own if you paste them. The ten steps are:
 5. ask a question that needs two hops through the graph;
 6. check that a standing preference is applied unasked;
 7. ask about something never said: the agent declines;
-8. tell it something new and end the session;
-9. a fresh session that remembers it;
+8. tell it something new: memory updates right away;
+9. a fresh chat that remembers it;
 10. forget a conversation.
 
-Each step shows its pipeline filling in stage by stage, then the answer with citations. Under the steps,
-**Try it yourself** sends your own messages to Kalki's memory, and **End session** there has them remembered.
+Each step shows its pipeline filling in stage by stage, then the result.
 
 Then switch to **You** and chat:
-- **New chat** starts a session. Each message shows its pipeline in the right-hand panel, live.
-- **End session** runs dreaming (the scheduler decides how much), so what you said is remembered in later
-  chats.
+- **New chat** starts a chat. Each message shows its pipeline in the right-hand panel, live.
+- **Memory updates as you go.** After every reply, the light pass extracts notes and graph links from what
+  was just said, and the deep pass runs too when the scheduler says it is due. A line under the reply shows
+  what was remembered; click it to see that dreaming pipeline. A chat that continues later is extracted
+  again, but only for its new turns.
+- **Add to memory** (the + in the message box) stores notes, a document, or past conversations:
+  - paste text or upload a `.txt`, `.md` or `.json` file, or try a ready-made sample;
+  - each paragraph becomes a citable piece of memory, and dreaming runs on it at once;
+  - documents appear in the sidebar with a book icon, and you can ask about them right away.
 - The trash icon on a chat deletes it, and memory forgets it too. You see a preview of what will be
   deleted first.
 - **Data** loads your own past conversations (JSON) into your profile.
@@ -98,7 +109,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 125 tests, offline, about 2 seconds
+uv run pytest          # 127 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -213,26 +224,28 @@ browser client of the HTTP API: nothing in it is simulated.
   titled by its first message.
   - Click a chat to reopen it. Past answers come back with their citations and pipelines.
   - The trash icon deletes a chat and makes memory forget it, after a preview of what goes.
-  - Two separate profiles at the top: **You** and **Demo · Kalki** (see [Run it locally](#run-it-locally)).
-    Ingesting on the Data page loads into the current profile only.
+  - Two separate profiles, switched at the bottom left: **You** and **Demo · Kalki** (see
+    [Run it locally](#run-it-locally)). Anything you add goes into the current profile only.
+  - Notes and documents added with **+ Add to memory** appear with a book icon.
 - **Conversation.** Each message runs the real pipeline.
   - In a reply, claims about the past are highlighted. Numbered markers open the turn each claim cites.
   - Under each reply: **Sources** lists the cited turns; **Removed by provenance check** shows what the
     checks dropped and why; **Pipeline** replays every step; a banner marks a declined answer.
-  - **End session** runs dreaming. The scheduler decides whether the deep pass is due, and later chats
-    remember what was said.
+  - After each reply, memory updates from it in the background: the scheduler runs the light pass, and the deep
+    pass when it is due. The line under the reply says what was learned; click it for the dreaming pipeline.
   - **Context meter** (top bar): how much of the session budget the next prompt uses. **Compact** summarises
     the earlier turns now, and a "Conversation compacted" marker shows where the summary takes over. Long
     sessions are also compacted automatically.
 - **Pipeline panel.** One connected view of the stages: Log, Compact, Search, Fuse, Prompt, Model, Check,
-  Ground, Answer. A strip at the top gives the overview. Below it, each stage is a card on a rail.
+  Ground, Answer. They run down the panel as cards on a rail, every stage always shown. The expand button
+  makes the panel wider.
   - Each card fills in as the server finishes that stage, streamed over server-sent events.
   - A card shows its key result inline (search counts, evidence against the token budget, the prompt blocks
     in cache order, kept and removed segments, grounding verdicts, the answer) and when it ran.
   - **Details** opens everything, and a dashed card says why that stage was skipped.
   - Before any message, the panel explains each stage.
-  - After **End session**, it shows the dreaming flow: Schedule, Extract, Verify, Pages, Skills, Injected,
-    Index.
+  - For a memory update, or after adding to memory, it shows the dreaming flow: Schedule, Extract, Verify, Pages,
+    Skills, Injected, Index.
 
   The stages, in order:
   1. the turn is logged;
@@ -245,10 +258,11 @@ browser client of the HTTP API: nothing in it is simulated.
   8. the structural check and the grounding check, with every removal and its reason;
   9. the final answer, and the logged reply.
 
-- **Guided demo** (demo profile). Ten steps, each with what to watch for, run one by one or all at once.
-  - Each step shows the same connected pipeline filling in, then its result.
-  - Step 1 loads Kalki's sample conversations or your own.
-  - **Try it yourself** takes any message.
+- **Guided demo** (demo profile, no chat list).
+  - **Ask Kalki's memory** at the top takes any question or new fact. It shows the answer, its pipeline, and
+    then the memory update.
+  - Below it are ten guided steps, each with what to watch for. Step 1 loads Kalki's sample conversations or
+    your own.
   - **Reset demo** clears the demo profile only.
 - **Memory.** The injected context, notes (filter, history, sources), the graph (click an entity), wiki pages
   and skills (approve or reject proposals).

@@ -62,6 +62,9 @@ const ICONS = {
   menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
   flow: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M18 9a9 9 0 0 1-9 9'],
   calendar: ['M3 5h18v16H3Z', 'M16 3v4', 'M8 3v4', 'M3 10h18'],
+  chevron: ['M6 15l6-6 6 6'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  expand: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
   compress: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
   up: ['M12 19V5', 'M5 12l7-7 7 7'],
   trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
@@ -329,11 +332,7 @@ class PipelineView {
       : s.state === 'active' ? h('span', { class: 'spinner' }) : String(i + 1));
     const cards = new Map();
     const status = this.error ? 'failed' : this.finished ? `${this.note || 'done'} · ${fmtMs(this.events.at(-1)?.at_ms)}` : this.started ? 'running…' : (this.note || 'waiting');
-    const strip = h('div', { class: 'flow-row' }, this.stages.map((s, i) => h('div', {
-      class: `flow-node ${s.state}`, title: `${s.label}: ${s.desc}${s.state === 'skipped' ? ` (skipped: ${SKIP_REASON[s.label] || 'not needed'})` : ''}`,
-      onclick: () => cards.get(i)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
-    }, h('div', { class: 'dot2' }, mark(s, i)), h('div', { class: 'lbl' }, s.label))));
-    const list = this.started ? h('ol', { class: 'pcards' }, this.stages.map((s, i) => {
+    const list = h('ol', { class: 'pcards' }, this.stages.map((s, i) => {
       const evs = s.items.map((k) => [k, this.events[k]]);
       const start = Math.min(...evs.map(([, e]) => e.at_ms - (e.data?.duration_ms || 0)));
       const end = Math.max(...evs.map(([, e]) => e.at_ms));
@@ -349,16 +348,16 @@ class PipelineView {
           evs.map(([k, e]) => this.item(k, e, evs.length > 1))));
       cards.set(i, card);
       return card;
-    })) : null;
+    }));
     this.el.replaceChildren(...nodes(
       h('div', { class: 'pipe-head' }, h('span', null, this.kind === 'dream' ? 'Dreaming pipeline' : 'Answer pipeline'),
         h('span', null, this.started ? `${done}/${this.stages.length} stages · ${status}` : status)),
-      strip,
-      this.describe && !this.started ? [h('ol', { class: 'flow-desc' }, this.stages.map((s, i) => h('li', null, h('span', { class: 'n2' }, i + 1), h('span', null, h('b', null, s.label), ': ', s.desc)))),
-        h('p', { class: 'muted small' }, 'Send a message: each stage lights up as the server finishes it, with its result. Click Pipeline under any earlier answer to replay it.')] : null,
+      this.describe && !this.started ? h('p', { class: 'muted small' }, this.kind === 'dream'
+        ? 'Each stage fills in as dreaming runs.'
+        : 'Send a message: each stage below fills in as the server finishes it, with its result. Click Pipeline under any earlier answer to replay it.') : null,
       list,
       this.error ? h('div', { class: 'notice' }, this.error) : null));
-    if (this.el.closest('.drawer') && !this.finished) this.el.querySelector('.pcard.active, .pcard:last-child')?.scrollIntoView({ block: 'nearest' });
+    if (this.el.closest('.drawer') && this.started && !this.finished) this.el.querySelector('.pcard.active, .pcard:last-child')?.scrollIntoView({ block: 'nearest' });
   }
 
   item(k, e, showTitle) {
@@ -536,6 +535,7 @@ function setView(view) {
   if (DEMO_ONLY_VIEWS.has(view) && !isDemo()) view = 'chat';
   state.view = view;
   $$('.side-link').forEach((b) => { b.hidden = b.dataset.profile === 'demo' && !isDemo(); });
+  for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = view === 'demo';
   $('#profile-tag').hidden = !isDemo();
   $('#app').classList.toggle('demo-mode', isDemo());
   for (const v of ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval']) $(`#view-${v}`).hidden = v !== view;
@@ -587,13 +587,21 @@ function showNotice() {
   } else box.hidden = true;
 }
 
-/** Two separate profiles: your own memory, and the demo (Kalki's sample data, guided demo, evaluation). */
+const PROFILE_DETAIL = {
+  [REAL_USER]: 'Your own memory. Chat, add notes and documents, and see what it remembers.',
+  [SAMPLE_USER]: 'Kalki\'s sample conversations, the guided demo and the evaluation results.',
+};
+
+/** The profile button at the bottom left, and its menu: your own memory, or the demo. */
 async function loadUsers() {
-  $('#profiles').replaceChildren(...PROFILES.map((p) => h('button', {
-    class: `seg ${p.id === state.user ? 'active' : ''}`, role: 'radio', 'aria-checked': String(p.id === state.user), title: p.hint,
-    onclick: () => { if (p.id !== state.user) switchUser(p.id); },
-  }, h('span', { class: `avatar ${p.cls}` }, p.label.slice(0, 1)), p.label)));
-  $('#profile-hint').textContent = PROFILES.find((p) => p.id === state.user)?.hint || '';
+  const p = PROFILES.find((x) => x.id === state.user);
+  $('#profile-button').replaceChildren(h('span', { class: `avatar ${p.cls}` }, p.label.slice(0, 1)),
+    h('span', { class: 'who' }, h('b', null, p.label), h('span', null, p.hint)), icon('chevron'));
+  $('#profile-menu').replaceChildren(h('div', { class: 'pm-title' }, 'Profile'), ...PROFILES.map((x) => h('button', {
+    class: `pm-item ${x.id === state.user ? 'active' : ''}`, role: 'menuitemradio', 'aria-checked': String(x.id === state.user),
+    onclick: () => { $('#profile-menu').hidden = true; if (x.id !== state.user) switchUser(x.id); },
+  }, h('span', { class: `avatar ${x.cls}` }, x.label.slice(0, 1)), h('span', { class: 'who' }, h('b', null, x.label), h('span', null, PROFILE_DETAIL[x.id])),
+  x.id === state.user ? icon('check') : null)));
 }
 
 async function switchUser(id) {
@@ -622,14 +630,14 @@ function renderChatList() {
   if (!state.sessions.length) { list.replaceChildren(h('li', { class: 'empty' }, 'No chats yet')); return; }
   list.replaceChildren(...state.sessions.map((s) => h('li', { class: s.id === state.session && state.view === 'chat' ? 'active' : '' },
     h('button', { class: 'chat-title', title: `${s.title || s.id}\n${s.id} · ${plural(s.turns, 'turn')}`, onclick: () => openChat(s.id) },
-      s.title || 'Empty chat', h('span', { class: 'chat-meta' }, `${(s.started_at || '').slice(0, 10)} · ${plural(s.turns, 'turn')}`)),
+      s.kind === 'document' ? [icon('book'), ' '] : null, s.title || 'Empty chat',
+      h('span', { class: 'chat-meta' }, `${(s.started_at || '').slice(0, 10)} · ${s.kind === 'document' ? 'added to memory' : plural(s.turns, 'turn')}`)),
     h('button', { class: 'icon-btn del', 'aria-label': `Delete chat ${s.title || s.id}`, title: 'Delete chat and what memory learned from it', onclick: (e) => { e.stopPropagation(); deleteChat(s); } }, icon('trash')))));
 }
 
 function updateChatTitle() {
   const s = state.sessions.find((x) => x.id === state.session);
   $('#view-title').textContent = state.session ? (s?.title || 'New chat') : 'New chat';
-  $('#end-session').disabled = state.busy || !state.session;
   if (!state.session) { $('#context-meter').hidden = true; $('#compact').hidden = true; }
 }
 
@@ -676,7 +684,7 @@ function renderHero() {
       ['I prefer morning meetings, before 11am.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
   $('#messages').replaceChildren(h('div', { class: 'hero' },
     h('h2', null, sample ? 'Ask Kalki\'s agent anything' : 'What can I help with?'),
-    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, run steps 1 and 2 of the guided demo first.' : 'Answers come from your memory of past chats, with citations to the exact turns. End a chat to have it remembered.'),
+    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, open the guided demo and load them first.' : 'Answers come from your memory, with citations to the exact source. Everything you say is remembered as you go; use + to add notes or documents.'),
     h('div', { class: 'suggestions' }, ideas.map(([q, hint]) => h('button', { class: 'suggestion', onclick: () => { $('#message-input').value = q; send(); } }, h('b', null, q), h('span', null, hint)))),
     sample ? h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
       h('span', null, h('b', null, 'Guided demo. '), 'Load the sample conversations (or your own), build memory, and watch ten steps run through the pipeline.')) : null));
@@ -684,6 +692,8 @@ function renderHero() {
 }
 
 async function openChat(id) {
+  const summary = state.sessions.find((x) => x.id === id);
+  if (summary?.kind === 'document') return openDocument(summary);
   state.session = id;
   setView('chat');
   const box = $('#messages');
@@ -716,6 +726,23 @@ async function openChat(id) {
       try { bot.fill(fromTrace(await api(userPath(`/answers/${enc(answerId)}`)))); } catch { /* the plain text stays */ }
     }
   } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+/** A note or document added to memory: shown as a document; typing starts a new chat. */
+async function openDocument(summary) {
+  state.session = null;
+  setView('chat');
+  $('#view-title').textContent = summary.title || 'Document';
+  const box = $('#messages');
+  try {
+    const s = await api(userPath(`/sessions/${enc(summary.id)}`));
+    box.replaceChildren(h('div', { class: 'doc-view' },
+      h('div', { class: 'doc-head' }, icon('book'), h('div', null, h('b', null, summary.title || 'Document'),
+        h('div', { class: 'muted small' }, `Added to memory ${fmtTime(s.started_at)} · ${plural(s.turns, 'paragraph')} · each paragraph is a citable turn (${s.id}:t0, :t1, …)`))),
+      s.transcript.map((t) => h('p', null, h('span', { class: 'chip turn', title: t.id }, `t${t.idx}`), ' ', t.content)),
+      h('p', { class: 'muted small' }, 'Ask about it below: answers cite these paragraphs. Delete it from the sidebar to make memory forget it.')));
+  } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+  renderChatList();
 }
 
 function fromTrace(t) {
@@ -806,7 +833,7 @@ async function send(event) {
     if (!state.session) {
       const s = await createSession();
       state.session = s.id;
-      box.replaceChildren();
+      if (box.querySelector('.hero, .doc-view')) box.replaceChildren();
       await refreshChats();
       updateChatTitle();
     }
@@ -825,6 +852,7 @@ async function send(event) {
     });
     drawerTimeline.finish('done');
     bot.fill({ ...result.answer, pipeline: drawerTimeline.events.slice() });
+    rememberAfterReply(state.session, bot.el.querySelector('.bot-tools'));
     const detail = await api(userPath(`/sessions/${enc(state.session)}`));
     showContext(detail.context);
     if (result.compaction?.compacted_now) {
@@ -842,23 +870,35 @@ async function send(event) {
   }
 }
 
-async function endSession() {
-  if (!state.session || state.busy) return;
-  const session = state.session;
-  setBusy(true);
-  setDrawer(true);
-  $('#pipeline-title').textContent = 'Dreaming after this session';
-  drawerTimeline.reset('running');
-  try {
-    const result = await streamPost(userPath(`/sessions/${enc(session)}/end/stream`), { dream: 'auto' }, (step) => drawerTimeline.add(step));
-    const ran = result.runs.map((r) => r.kind).join(' + ');
-    drawerTimeline.finish(ran ? `${ran} pass` : 'memory already up to date');
-    $('#messages').append(h('div', { class: 'end-divider' }, h('b', null, 'Session ended. '),
-      ran ? `Dreaming ran the ${ran} pass: ${result.runs.map((r) => statsLine(r)).join('; ')}. ` : 'Memory was already up to date. ',
-      'Start a new chat to see it remembered.'));
-    state.session = null;
-    updateChatTitle();
-  } catch (err) { drawerTimeline.fail(err.message); } finally { setBusy(false); refreshChats(); }
+/* Memory updates after every reply: the scheduler runs the light pass on what was just said
+   (and the deep pass when due), one update at a time, in the background. */
+let memoryQueue = Promise.resolve();
+
+function memoryLine(runs) {
+  const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, relations: 0 };
+  for (const r of runs) for (const k of Object.keys(t)) t[k] += r[k] || 0;
+  const parts = [t.added && `+${plural(t.added, 'note')}`, t.superseded && `${t.superseded} updated`, t.confirmed && `${t.confirmed} confirmed`,
+    t.retracted && `${t.retracted} retracted`, t.relations && plural(t.relations, 'link')].filter(Boolean);
+  const deep = runs.some((r) => r.kind === 'deep') ? ' · deep pass ran' : '';
+  return (parts.length ? `Remembered: ${parts.join(', ')}` : 'Nothing new to remember') + deep;
+}
+
+function rememberAfterReply(sessionId, where, user = state.user) {
+  const pill = h('button', { class: 'pill mem', title: 'Updating memory from this message' }, h('span', { class: 'spinner' }), 'Updating memory…');
+  where?.append(pill);
+  memoryQueue = memoryQueue.then(async () => {
+    const events = [];
+    try {
+      const r = await streamPost(userPath(`/sessions/${enc(sessionId)}/end/stream`, user), { dream: 'auto' }, (e) => events.push(e));
+      pill.replaceChildren(icon('brain'), memoryLine(r.runs));
+      pill.title = 'What memory learned from this exchange. Click to see the dreaming pipeline.';
+      pill.onclick = () => { setDrawer(true); $('#pipeline-title').textContent = 'Memory update'; drawerTimeline.showAll(events, 'memory updated'); };
+    } catch (err) {
+      pill.replaceChildren(icon('alert'), 'Memory update failed');
+      pill.title = err.message;
+    }
+  });
+  return memoryQueue;
 }
 
 async function deleteChat(s) {
@@ -877,10 +917,89 @@ async function deleteChat(s) {
   } catch (err) { toast(err.message, true); }
 }
 
+const MEMORY_SAMPLES = {
+  [REAL_USER]: [
+    { title: 'About me (sample)', text: 'I work as a product engineer at a fintech startup in Bengaluru.\n\nMy manager is Rohan Mehta. Our team ships every second Thursday.\n\nI am allergic to peanuts, so please never suggest food with peanuts.\n\nMy partner\'s birthday is on 14 March.' },
+    { title: 'Project notes (sample)', text: 'Project Orion: a new onboarding flow for small businesses. Target launch is 30 June.\n\nOpen risks: KYC vendor contract is not signed yet; the design review moved to next Tuesday.\n\nStakeholders: Priya from compliance, Arjun from design.' },
+  ],
+  [SAMPLE_USER]: [
+    { title: 'Kalki\'s travel plan', text: 'Lisbon trip: 12 to 19 June, flying TAP from Mumbai with a stop in Frankfurt.\n\nHotel: Casa do Alfama, two rooms, breakfast included.\n\nPriya wants to see the Oceanarium; Kalki wants a day trip to Sintra.' },
+    { title: 'Biscuit\'s care notes', text: 'Biscuit eats twice a day, 120 g of puppy food each time.\n\nNext vaccination is due on 5 May at Happy Paws clinic.\n\nBiscuit is scared of thunderstorms; keep the radio on.' },
+  ],
+};
+
+function openModal(title, ...content) {
+  const modal = $('#modal');
+  const close = () => { modal.hidden = true; };
+  $('.modal-card', modal).replaceChildren(...nodes(h('h3', null, title), content));
+  modal.hidden = false;
+  modal.onclick = (e) => { if (e.target === modal) close(); };
+  return close;
+}
+
+/** Add notes, a document or past conversations to memory from the chat: stored, then dreamed at once. */
+function addToMemory() {
+  if (state.busy) return;
+  const title = h('input', { type: 'text', class: 'input-line', placeholder: 'Title (optional)' });
+  const text = h('textarea', { class: 'input', rows: 9, placeholder: 'Paste notes, an email, a document… Each paragraph becomes a citable piece of memory.\nA JSON list of conversations ([{"session_id", "turns": [...]}]) is loaded as past conversations.' });
+  const file = h('input', { type: 'file', accept: '.txt,.md,.json,text/plain,application/json', onchange: async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    text.value = await f.text();
+    if (!title.value) title.value = f.name.replace(/\.[^.]+$/, '');
+  } });
+  const samples = (MEMORY_SAMPLES[state.user] || []).map((s) => h('button', { class: 'btn ghost small', onclick: () => { title.value = s.title; text.value = s.text; } }, s.title));
+  if (isDemo()) samples.push(h('button', { class: 'btn ghost small', onclick: async () => { title.value = 'Kalki\'s past conversations'; text.value = await (await fetch('sample-data.json')).text(); } }, 'Kalki\'s six past conversations (JSON)'));
+  const close = openModal('Add to memory',
+    h('p', { class: 'muted small' }, `It goes into ${isDemo() ? 'the demo profile (Kalki)' : 'your profile'}: searchable at once, and dreaming extracts notes and graph links from it right away.`),
+    h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Try a sample:'), samples),
+    title, text, h('div', { class: 'row' }, file),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'),
+      h('button', { class: 'btn', onclick: async () => { if (!text.value.trim()) { toast('Nothing to add yet', true); return; } close(); await ingestIntoMemory(title.value.trim(), text.value); } }, 'Add to memory')));
+  text.focus();
+}
+
+async function ingestIntoMemory(title, text) {
+  setBusy(true);
+  setDrawer(true);
+  $('#pipeline-title').textContent = 'Adding to memory';
+  drawerTimeline.reset('storing', 'dream');
+  const box = $('#messages');
+  try {
+    let sessionIds = [];
+    let label = title;
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { /* plain text */ }
+    if (parsed && (Array.isArray(parsed) || parsed.sessions)) {
+      const stamp = Date.now().toString(36);
+      const sessions = (Array.isArray(parsed) ? parsed : parsed.sessions).map((s, i) => ({ ...s, user_id: state.user, session_id: s.session_id || `import-${stamp}-${i + 1}` }));
+      await api('/ingest', { method: 'POST', body: { sessions } });
+      sessionIds = sessions.map((s) => s.session_id);
+      label = title || plural(sessions.length, 'past conversation');
+    } else {
+      const doc = await api(userPath('/memory'), { method: 'POST', body: { text, title: title || null } });
+      sessionIds = [doc.session_id];
+      label = doc.title;
+    }
+    const r = await streamPost(userPath('/dream/stream'), { mode: 'light', session_ids: sessionIds }, (e) => drawerTimeline.add(e));
+    drawerTimeline.finish('added');
+    if (box.querySelector('.hero')) box.replaceChildren();
+    box.append(h('div', { class: 'memory-card' }, icon('brain'), h('div', null, h('b', null, `Added to memory: ${label}`),
+      h('div', { class: 'muted small' }, `${memoryLine(r.runs)}. Ask about it now; answers will cite it.`))));
+    box.scrollTop = box.scrollHeight;
+    toast('Added to memory');
+  } catch (err) {
+    drawerTimeline.fail(err.message);
+    toast(err.message, true);
+  } finally {
+    setBusy(false);
+    refreshChats();
+  }
+}
+
 function setBusy(busy) {
   state.busy = busy;
   $('#send').disabled = busy;
-  $('#end-session').disabled = busy || !state.session;
   $('#compact').disabled = busy;
   $$('[data-busy]').forEach((b) => { b.disabled = busy; });
 }
@@ -907,6 +1026,14 @@ async function demoStream(out, path, body) {
     view.finish('done');
     return result;
   } catch (err) { view.fail(err.message); throw err; }
+}
+
+/** After a demo message, memory updates right away; its dreaming pipeline is shown too. */
+async function demoRemember(out, sessionId) {
+  out.append(h('p', { class: 'label' }, 'Memory update from this message (the scheduler decides what runs):'));
+  const r = await demoStream(out, `/sessions/${enc(sessionId)}/end/stream`, { dream: 'auto' });
+  out.append(h('p', { class: 'result' }, memoryLine(r.runs)));
+  return r;
 }
 
 async function demoAsk(out, sessionId, question) {
@@ -999,19 +1126,17 @@ const DEMO_STEPS = [
     async run(out) { await demoAsk(out, await askSession('session', SAMPLE_PREVIEW_DATE), "What's my sister's name?"); },
   },
   {
-    title: 'Tell it something new, then end the session',
-    text: 'A new fact arrives in the live chat. When the session ends, the scheduler decides what dreaming runs.',
+    title: 'Tell it something new: memory updates right away',
+    text: 'A new fact arrives in the chat. After the reply, memory updates from it: the scheduler runs the light pass, and the deep pass when it is due.',
     watch: 'The Schedule card shows memory debt against the learned threshold. Extract picks up the new date and supersedes the September note.',
     async run(out) {
       const session = await askSession('session', SAMPLE_PREVIEW_DATE);
       await demoAsk(out, session, "Update: Priya's first day of kindergarten moved to August 28.");
-      out.append(h('p', { class: 'label' }, 'Ending the session (the scheduler decides what dreaming runs):'));
-      const r = await demoStream(out, `/sessions/${enc(session)}/end/stream`, { dream: 'auto' });
-      out.append(h('p', { class: 'result' }, r.runs.length ? r.runs.map((run) => `${run.kind} pass: ${statsLine(run)}`).join(' · ') : 'Memory was already up to date.'));
+      await demoRemember(out, session);
     },
   },
   {
-    title: 'A new session remembers it',
+    title: 'A new chat remembers it',
     text: 'Two days later, a fresh chat.',
     watch: 'The answer should say August 28 and cite the turn from the previous step: memory carried across sessions.',
     async run(out) { await demoAsk(out, await askSession('session2', '2026-04-12T09:00:00'), 'When does Priya start kindergarten?'); },
@@ -1049,34 +1174,44 @@ function renderDemo() {
     await refreshChats();
     renderDemo();
   };
-  // try it yourself: any message to Kalki's memory, with its pipeline
-  const tryInput = h('input', { type: 'text', class: 'try-input', placeholder: 'Ask Kalki\'s memory anything, or tell it something new…' });
+  // ask anything: the answer, its pipeline, then the memory update from it
+  const tryInput = h('input', { type: 'text', class: 'try-input', placeholder: 'Ask a question, or tell it something new…' });
   const tryOut = demo.outputs.try || (demo.outputs.try = h('div', { class: 'demo-out' }));
-  const tryAsk = async () => {
-    const q = tryInput.value.trim();
+  const ready = h('div', { class: 'muted small' });
+  const tryAsk = async (q = tryInput.value.trim()) => {
     if (!q || state.busy) return;
     tryInput.value = '';
     setBusy(true);
-    try { await demoAsk(tryOut, await askSession('trySession', null), q); } catch (err) { tryOut.append(h('div', { class: 'notice' }, err.message)); } finally { setBusy(false); refreshChats(); }
-  };
-  const tryEnd = async () => {
-    if (!demo.trySession || state.busy) return;
-    setBusy(true);
+    tryOut.replaceChildren();
     try {
-      tryOut.append(h('p', { class: 'label' }, 'Ending this session (the scheduler decides what dreaming runs):'));
-      const r = await demoStream(tryOut, `/sessions/${enc(demo.trySession)}/end/stream`, { dream: 'auto' });
-      tryOut.append(h('p', { class: 'result' }, r.runs.length ? r.runs.map((run) => `${run.kind} pass: ${statsLine(run)}`).join(' · ') : 'Memory was already up to date.'));
-      demo.trySession = null;
-    } catch (err) { tryOut.append(h('div', { class: 'notice' }, err.message)); } finally { setBusy(false); }
+      const session = await askSession('trySession', null);
+      await demoAsk(tryOut, session, q);
+      await demoRemember(tryOut, session);
+    } catch (err) { tryOut.append(h('div', { class: 'notice' }, err.message)); } finally { setBusy(false); refreshChats(); }
+  };
+  const quickStart = async () => { if (await runDemoStep(0)) await runDemoStep(1); checkReady(); };
+  const checkReady = async () => {
+    try {
+      const s = await api(userPath('/stats', SAMPLE_USER));
+      ready.replaceChildren(...nodes(s.notes ? `Kalki's memory: ${plural(s.sessions, 'conversation')}, ${plural(s.notes, 'note')}.`
+        : [h('b', null, 'Memory is empty. '), 'Load Kalki\'s conversations and build memory first: ',
+          h('button', { class: 'btn small', 'data-busy': true, onclick: quickStart }, 'Load and build memory'), ' (steps 1 and 2 below).']));
+      setBusy(state.busy);
+    } catch { /* stats are a nicety */ }
   };
   tryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryAsk(); });
+  const examples = ['When is the Atlas launch now?', 'When does my daughter start school?', 'Suggest a dinner recipe for tonight.', 'Biscuit now weighs 7 kg.'];
   page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, 'Ten steps on sample data, each a real call to this server. Every step shows its pipeline filling in stage by stage, then the result. ',
-      'Everything here stays in the demo profile. ',
-      state.ready?.llm === 'offline' ? h('b', null, 'With the offline stub model the flow is real but the answers are crude; with your OpenAI key they are real answers.') : null),
-    h('div', { class: 'demo-head' },
+    h('div', { class: 'card ask-card' },
+      h('h3', null, 'Ask Kalki\'s memory'),
+      h('p', { class: 'muted' }, 'Type a question, or tell it something new, and watch it go through the pipeline: the answer with its citations, every stage that produced it, then what memory learned from it. ',
+        state.ready?.llm === 'offline' ? h('b', null, 'With the offline stub model the flow is real but the answers are crude.') : null),
+      ready,
+      h('div', { class: 'row' }, tryInput, h('button', { class: 'btn', 'data-busy': true, onclick: () => tryAsk() }, 'Send')),
+      h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Try:'), examples.map((q) => h('button', { class: 'btn ghost small', 'data-busy': true, onclick: () => tryAsk(q) }, q))),
+      tryOut),
+    h('div', { class: 'demo-head' }, h('h3', { style: { margin: '0', flex: '1' } }, 'Guided walkthrough: ten steps'),
       h('button', { class: 'btn', 'data-busy': true, onclick: runAll }, icon('play'), 'Run all steps'),
-      h('button', { class: 'btn ghost', onclick: () => renderHero() }, 'Chat as Kalki'),
       h('button', { class: 'btn ghost', 'data-busy': true, onclick: reset }, 'Reset demo')),
     DEMO_STEPS.map((step, i) => {
       const out = demo.outputs[i] || (demo.outputs[i] = h('div', { class: 'demo-out' }));
@@ -1085,12 +1220,8 @@ function renderDemo() {
         h('div', { style: { minWidth: '0' } }, h('h3', null, step.title), h('p', null, step.text), h('div', { class: 'watch' }, h('b', null, 'Watch for: '), step.watch),
           step.controls ? step.controls() : null,
           h('button', { class: 'btn ghost small run-step', 'data-busy': true, onclick: () => runDemoStep(i) }, icon('play'), demo.status[i] === 'done' ? 'Run again' : 'Run this step'), out));
-    }),
-    h('div', { class: 'demo-step' }, h('div', { class: 'n' }, icon('edit')),
-      h('div', { style: { minWidth: '0' } }, h('h3', null, 'Try it yourself'),
-        h('p', null, 'Ask anything about the loaded conversations, or tell it something new. Each message runs the full pipeline; end the session to have it remembered.'),
-        h('div', { class: 'row' }, tryInput, h('button', { class: 'btn', 'data-busy': true, onclick: tryAsk }, 'Send'), h('button', { class: 'btn ghost', 'data-busy': true, onclick: tryEnd }, 'End session')),
-        tryOut))));
+    })));
+  checkReady();
   setBusy(state.busy);
 }
 
@@ -1431,7 +1562,11 @@ function bind() {
   $('#composer').addEventListener('submit', send);
   $('#message-input').addEventListener('input', autoGrow);
   $('#message-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
-  $('#end-session').addEventListener('click', endSession);
+  $('#add-memory').addEventListener('click', addToMemory);
+  $('#expand-drawer').addEventListener('click', () => { $('#app').classList.toggle('drawer-wide'); store.set('am.wide', $('#app').classList.contains('drawer-wide') ? '1' : '0'); });
+  if (store.get('am.wide') === '1') $('#app').classList.add('drawer-wide');
+  $('#profile-button').addEventListener('click', (e) => { e.stopPropagation(); $('#profile-menu').hidden = !$('#profile-menu').hidden; });
+  document.addEventListener('click', (e) => { if (!e.target.closest('#profile-menu')) $('#profile-menu').hidden = true; });
   $('#compact').addEventListener('click', compactNow);
   $('#context-meter').addEventListener('click', (e) => openPopover(e, h('div', null, $('#context-meter').title),
     h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => { $('#popover').hidden = true; compactNow(); } }, 'Compact now'))));
