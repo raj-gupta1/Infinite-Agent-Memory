@@ -1,0 +1,58 @@
+flowchart LR
+%% Infinite Agent Memory: updated architecture, laid out like the original Miro diagram
+  subgraph INPUTS["Inputs"]
+    direction TB
+    SP["System prompt"] ~~~ SH["Session chat history"] ~~~ UP["User prompt"]
+  end
+
+  subgraph CTX["Context window"]
+    direction TB
+    C1["System prompt + tools"] ~~~ C2["Skills index · cache BP1"] ~~~ C3["Injected context · cache BP2"] ~~~ C4["Session history"] ~~~ C5["User prompt + recalled memory · BP3"]
+  end
+
+  AGENT(["Agent"])
+  OUT["Output"]
+
+  subgraph STORE["Memory store"]
+    direction TB
+    INJ["Injected context (max ~2K tokens)"] <-->|"promote / demote"| REP["Memory representations (wiki pages)"]
+    REP <-->|"merge"| NOTES["Memory notes (fact + source + date)"]
+    NOTES <-->|"verify, extract"| TR["Transcripts = episodic memory (full turns)"]
+  end
+
+  PROC["Procedural memory (skills library)"]
+  IDX["Search index (BM25 + vectors + links)"]
+  TRIG{"Session end, nightly, or every N sessions"}
+
+  subgraph DREAM["Dreaming agent (was: Summarizer)"]
+    direction LR
+    D1["1 · Work picker (code)"] -->|"work"| D2(["2 · Claude + dreaming prompt"])
+    D2 -->|"acts through"| D3["3 · Memory tools"]
+    D3 -->|"changeset"| D4["4 · Staging + checks (code)"]
+    D4 -.->|"skill edits"| D5{"5 · Eval gate"}
+  end
+
+  %% This session
+  INPUTS --> CTX
+  PROC -->|"skills index"| CTX
+  IDX -->|"search results"| CTX
+  CTX -->|"prompt"| AGENT
+  AGENT -->|"reply"| OUT
+  AGENT <-->|"This session: search, read, write"| STORE
+  STORE <-->|"save full turn"| OUT
+
+  %% Next session
+  CTX <-->|"Next session"| STORE
+  IDX <-->|"indexed"| STORE
+
+  %% Between sessions: dreaming
+  STORE -.->|"new logs"| TRIG
+  DREAM <-->|"triggers"| TRIG
+  DREAM <-->|"reads transcripts, rewrites layers"| STORE
+  PROC <-.->|"propose skill edits (eval-gated)"| DREAM
+
+  %% One-way arrows written two-way for layout: hide the head that should not show
+  linkStyle 19,20,21,23,25 marker-end:none
+
+  classDef changed fill:#e8ecfb,stroke:#2f48c4,stroke-width:2px,color:#141922
+  class DREAM,IDX,TRIG changed
