@@ -13,7 +13,7 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const PROFILE_VIEW = { demo: SAMPLE_USER, how: REAL_USER };  // the guided demo is the demo's explainer; How it works is yours
+const PROFILE_VIEW = { demo: SAMPLE_USER, how: SAMPLE_USER };  // explainers live in the demo profile; yours is just your memory
 const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
@@ -962,10 +962,6 @@ async function deleteChat(s) {
 }
 
 const MEMORY_SAMPLES = {
-  [REAL_USER]: [
-    { title: 'About me (sample)', text: 'I work as a product engineer at a fintech startup in Bengaluru.\n\nMy manager is Rohan Mehta. Our team ships every second Thursday.\n\nI am allergic to peanuts, so please never suggest food with peanuts.\n\nMy partner\'s birthday is on 14 March.' },
-    { title: 'Project notes (sample)', text: 'Project Orion: a new onboarding flow for small businesses. Target launch is 30 June.\n\nOpen risks: KYC vendor contract is not signed yet; the design review moved to next Tuesday.\n\nStakeholders: Priya from compliance, Arjun from design.' },
-  ],
   [SAMPLE_USER]: [
     { title: 'Kalki\'s travel plan', text: 'Lisbon trip: 12 to 19 June, flying TAP from Mumbai with a stop in Frankfurt.\n\nHotel: Casa do Alfama, two rooms, breakfast included.\n\nPriya wants to see the Oceanarium; Kalki wants a day trip to Sintra.' },
     { title: 'Biscuit\'s care notes', text: 'Biscuit eats twice a day, 120 g of puppy food each time.\n\nNext vaccination is due on 5 May at Happy Paws clinic.\n\nBiscuit is scared of thunderstorms; keep the radio on.' },
@@ -996,7 +992,7 @@ function addToMemory() {
   if (isDemo()) samples.push(h('button', { class: 'btn ghost small', onclick: async () => { title.value = 'Kalki\'s past conversations'; text.value = await (await fetch('sample-data.json')).text(); } }, 'Kalki\'s six past conversations (JSON)'));
   const close = openModal('Add to memory',
     h('p', { class: 'muted small' }, `It goes into ${isDemo() ? 'the demo profile (Kalki)' : 'your profile'}: searchable at once, and dreaming extracts notes and graph links from it right away.`),
-    h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Try a sample:'), samples),
+    samples.length ? h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Try a sample:'), samples) : null,
     title, text, h('div', { class: 'row' }, file),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Cancel'),
       h('button', { class: 'btn', onclick: async () => { if (!text.value.trim()) { toast('Nothing to add yet', true); return; } close(); await ingestIntoMemory(title.value.trim(), text.value); } }, 'Add to memory')));
@@ -1696,7 +1692,7 @@ async function renderHow() {
   const stage = (title, sub) => h('div', { class: 'fs' }, h('b', null, title), h('span', null, sub));
   const arrow = () => h('span', { class: 'fa' }, '→');
   page.replaceChildren(h('div', { class: 'page-inner how' },
-    h('p', { class: 'page-intro' }, 'Watch your memory work. Ask something in a chat or add a note, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
+    h('p', { class: 'page-intro' }, 'Watch Kalki\'s memory work. Ask something in a chat or add a note, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
     h('div', { class: 'flow-summary' },
       stage('You chat or add notes', 'logged as transcripts'), arrow(),
       stage('Dreaming', 'notes, graph links, pages'), arrow(),
