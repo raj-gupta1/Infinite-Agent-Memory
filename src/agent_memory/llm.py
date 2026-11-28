@@ -1,4 +1,4 @@
-"""Model access: one interface, a Claude backend and an offline stub.
+"""Model access: one interface; OpenAI (openai_llm.py), Claude (below) and an offline stub.
 
 Every call returns JSON that matches a schema (structured outputs), so the
 rest of the system never parses free text.
@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from .config import Settings
+from .config import DEFAULT_MODELS, Settings
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -104,13 +104,14 @@ class AnthropicLLM:
             client = anthropic.Anthropic(max_retries=4)
         self.client = client
         self.settings = settings
+        self.model = settings.model or DEFAULT_MODELS["anthropic"]
         self.usage_log = UsageLog()
 
     def _fallback_kwargs(self) -> dict:
         # Server-side fallback re-runs a declined request on a recommended
         # model instead of returning a refusal. Haiku models have no
         # server-side fallback, so the parameter is left off for them.
-        if not self.settings.use_fallbacks or "haiku" in self.settings.model:
+        if not self.settings.use_fallbacks or "haiku" in self.model:
             return {}
         return {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
@@ -138,7 +139,7 @@ class AnthropicLLM:
         rounds = 0
         while True:
             kwargs: dict[str, Any] = dict(
-                model=self.settings.model,
+                model=self.model,
                 max_tokens=self.settings.max_tokens,
                 system=system,
                 messages=messages,
@@ -182,7 +183,7 @@ class AnthropicLLM:
                 data = json.loads(text)
             except json.JSONDecodeError as exc:
                 raise LLMError(f"{route}: response was not valid JSON") from exc
-            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", self.settings.model),
+            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", self.model),
                              stop_reason=response.stop_reason, tool_calls=tool_calls)
 
 
@@ -191,4 +192,10 @@ def make_llm(settings: Settings) -> LLM:
         from .fake_llm import OfflineLLM
 
         return OfflineLLM()
-    return AnthropicLLM(settings)
+    if settings.llm == "openai":
+        from .openai_llm import OpenAILLM
+
+        return OpenAILLM(settings)
+    if settings.llm == "anthropic":
+        return AnthropicLLM(settings)
+    raise ValueError(f"unknown llm backend {settings.llm!r} (openai, anthropic or offline)")
