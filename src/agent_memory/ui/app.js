@@ -13,7 +13,7 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const DEMO_ONLY_VIEWS = new Set(['demo']);
+const PROFILE_VIEW = { demo: SAMPLE_USER, how: REAL_USER };  // the guided demo is the demo's explainer; How it works is yours
 const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
@@ -462,6 +462,18 @@ const pre = (text) => h('pre', { class: 'block' }, text ?? '');
 const kv = (pairs) => h('div', { class: 'kv' }, pairs.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', null, v)]));
 const BLOCK_COLORS = { instructions: 'var(--accent)', injected: 'var(--memory)', session: 'var(--good)', message: 'var(--warn)' };
 
+/** The prompt the model was sent, block by block, in the order prompt caching sees it. */
+function promptView(p, coreVersion) {
+  const block = (n, title, note, body, open = false) => h('details', { class: 'prompt-block', open },
+    h('summary', null, h('b', null, `${n}. ${title}`), ' ', h('span', { class: 'muted small' }, note)), body);
+  return h('div', { class: 'prompt-view' },
+    block(1, 'Instructions', 'the same for every user and every message: always a cache hit', pre(p.instructions)),
+    block(2, 'Injected context', p.injected ? `version ${coreVersion ?? '—'}: changes only when dreaming recompiles it` : 'none yet: the deep pass compiles it', p.injected ? pre(p.injected) : h('p', { class: 'muted small' }, '(empty)'), true),
+    block(3, 'This session so far', p.session.length ? `${plural(p.session.length, 'message')}; long sessions are compacted into a cited summary` : 'first message of the session',
+      p.session.length ? h('div', null, p.session.map((m) => h('div', { class: `pm-msg ${m.role}` }, h('span', { class: 'tag' }, m.role), ' ', m.content))) : h('p', { class: 'muted small' }, '(empty)')),
+    block(4, 'This message', 'the date, the evidence retrieval found, and the question: new every time', pre(p.message), true));
+}
+
 function stepDetail(e) {
   const d = e.data || {};
   switch (e.step) {
@@ -487,7 +499,7 @@ function stepDetail(e) {
         h('div', { class: 'legend' }, d.blocks.map((b) => h('span', { style: { '--c': BLOCK_COLORS[b.name] } }, `${b.name} ${b.tokens}t`))),
         table(['block', 'tokens', 'cache lifetime'], d.blocks.map((b) => [b.name, b.tokens, b.cache])),
         kv([['tools offered', d.tools.join(', ') || 'none'], ['skills offered', d.skills_offered.map((k) => k.name + (k.global ? '' : ' (learned)')).join(', ') || 'none'], ['citable turns', d.citable_turns]]),
-        injected?.text ? [h('div', { class: 'label' }, `Injected context (version ${injected.core_version ?? '—'}):`), pre(injected.text)] : h('div', { class: 'muted' }, 'No injected context yet (the deep pass compiles it).')];
+        d.prompt ? promptView(d.prompt, injected?.core_version) : injected?.text ? [h('div', { class: 'label' }, `Injected context (version ${injected.core_version ?? '—'}):`), pre(injected.text)] : h('div', { class: 'muted' }, 'No injected context yet (the deep pass compiles it).')];
     }
     case 'tool': return [kv([['tool', d.tool], ['arguments', JSON.stringify(d.args)]]),
       d.log?.new_turn_ids ? [h('div', { class: 'label' }, 'New turns now citable:'), h('div', null, d.log.new_turn_ids.map((t) => turnChip(t)))] : null,
@@ -536,9 +548,9 @@ const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming
 const isDemo = () => state.user === SAMPLE_USER;
 
 function setView(view) {
-  if (DEMO_ONLY_VIEWS.has(view) && !isDemo()) view = 'chat';
+  if (PROFILE_VIEW[view] && PROFILE_VIEW[view] !== state.user) view = isDemo() ? 'demo' : 'chat';
   state.view = view;
-  $$('.side-link').forEach((b) => { b.hidden = b.dataset.profile === 'demo' && !isDemo(); });
+  $$('.side-link').forEach((b) => { b.hidden = Boolean(b.dataset.profile) && b.dataset.profile !== state.user; });
   for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = view === 'demo';
   $('#profile-tag').hidden = !isDemo();
   $('#app').classList.toggle('demo-mode', isDemo());
@@ -637,10 +649,11 @@ async function switchUser(id) {
   state.user = id;
   store.set('am.user', id);
   state.session = null;
+  state.sessions = [];
   drawerIdle();
-  await loadUsers();
+  loadUsers();
+  if (isDemo()) setView('demo'); else renderHero();  // the new profile's page at once, not after the chat list loads
   await refreshChats();
-  if (isDemo()) setView('demo'); else renderHero();
 }
 
 /* ================================================================== chats */
@@ -1580,46 +1593,125 @@ async function renderEval() {
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
 
-/* ================================================================== how it works (live, per profile) */
+/* ================================================================== how it works: live activity (your profile) */
+
+const OP_LABEL = {
+  create: ['Learned', 'good'], supersede: ['Replaced by a newer fact', 'warn'], confirm: ['Confirmed again', 'acc'],
+  retract: ['Retracted', 'bad'], verify: ['Verified against the transcript', 'acc'], correct: ['Corrected', 'warn'],
+  corrected: ['Replaced by a correction', 'warn'], unsupported: ['Dropped: the transcript does not say it', 'bad'],
+  memory_write: ['Saved by the agent during the chat', 'mem'],
+};
+
+function lineDiff(before, after) {
+  const a = (before || '').split('\n'); const b = (after || '').split('\n');
+  const inA = new Set(a); const inB = new Set(b);
+  const lines = [...a.filter((l) => !inB.has(l) && l.trim()).map((l) => ['-', l]), ...b.map((l) => [inA.has(l) ? ' ' : '+', l]).filter(([, l]) => l.trim())];
+  return h('div', { class: 'diff' }, lines.map(([k, l]) => h('div', { class: `dl ${k === '+' ? 'add' : k === '-' ? 'del' : ''}` }, h('span', { class: 'dk' }, k), l)));
+}
+
+const sessionOfTurn = (turnId) => (turnId ? turnId.slice(0, turnId.lastIndexOf(':t')) : null);
+
+function activityItem(item, olderAnswer) {
+  const time = h('span', { class: 'tl-time' }, fmtTime(item.at).slice(0, 19));
+  if (item.type === 'answer') {
+    const more = h('div', { class: 'tl-more' });
+    const show = async (what) => {
+      more.replaceChildren(h('p', { class: 'muted small' }, 'Loading…'));
+      try {
+        const t = await api(userPath(`/answers/${enc(item.id)}`));
+        if (what === 'prompt') {
+          const ctx = (t.pipeline || []).find((e) => e.step === 'context');
+          more.replaceChildren(ctx?.data?.prompt ? promptView(ctx.data.prompt, item.core_version) : h('p', { class: 'muted small' }, 'This answer was saved before prompts were recorded.'));
+        } else {
+          const el = h('div', { class: 'pipe' });
+          more.replaceChildren(el);
+          new PipelineView(el).showAll(t.pipeline || [], 'stored');
+        }
+      } catch (err) { more.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+    };
+    const pt = item.prompt_tokens || {};
+    const changed = olderAnswer && olderAnswer.core_version !== item.core_version;
+    const session = sessionOfTurn(item.turn_id);
+    return h('div', { class: 'tl-item answer' }, h('div', { class: 'tl-dot' }, icon('bot')),
+      h('div', { class: 'tl-card' },
+        h('div', { class: 'tl-head' }, h('b', null, 'You asked: '), item.question, time),
+        h('div', { class: 'tl-line' }, h('span', { class: 'muted' }, 'Answer: '), short(item.answer, 220)),
+        h('div', { class: 'tags' },
+          item.abstained ? h('span', { class: 'tag warn' }, 'declined: no supporting memory') : h('span', { class: 'tag good' }, plural(item.claims, 'cited claim')),
+          item.removed ? h('span', { class: 'tag bad' }, `${item.removed} removed by the checks`) : null,
+          h('span', { class: 'tag' }, `evidence: ${plural(item.evidence_notes, 'note')}, ${plural(item.evidence_turns, 'turn')}`),
+          item.tool_calls ? h('span', { class: 'tag acc' }, plural(item.tool_calls, 'extra search')) : null,
+          h('span', { class: 'tag' }, `prompt: ${['instructions', 'injected', 'session', 'message'].map((k) => `${k} ${pt[k] ?? 0}`).join(' · ')} tokens`),
+          changed ? h('span', { class: 'tag mem' }, `prompt changed: injected context ${olderAnswer.core_version ? 'v' + olderAnswer.core_version : 'none'} → ${item.core_version ? 'v' + item.core_version : 'none'}`) : null),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn ghost small', onclick: () => show('prompt') }, 'Show the prompt'),
+          h('button', { class: 'btn ghost small', onclick: () => show('pipeline') }, 'Show the pipeline'),
+          session ? h('a', { class: 'btn ghost small', href: `#/chat/${enc(session)}` }, 'Open the chat') : null),
+        more));
+  }
+  if (item.type === 'dream') {
+    const label = item.kind === 'deep' ? 'Deep pass: memory checked and reorganised' : 'Memory updated from new messages';
+    return h('div', { class: 'tl-item dream' }, h('div', { class: 'tl-dot' }, icon('moon')),
+      h('div', { class: 'tl-card' },
+        h('div', { class: 'tl-head' }, h('b', null, label), time),
+        h('div', { class: 'tl-line muted small' }, `${item.kind} pass · ${statsLine(item.stats)}`),
+        item.changes.length ? h('ul', { class: 'changes' }, item.changes.map((c) => {
+          const [text, cls] = OP_LABEL[c.op] || [c.op, ''];
+          return h('li', null, h('span', { class: `tag ${cls}` }, text), ' ', h('span', { class: c.status === 'active' ? '' : 'muted' }, `${c.entity}: ${c.text}`), ' ',
+            noteChip(c.note_id), (c.source_turn_ids || []).map((t) => turnChip(t)));
+        })) : null));
+  }
+  if (item.type === 'note') {
+    const [text, cls] = OP_LABEL[item.op] || [item.op, ''];
+    return h('div', { class: 'tl-item note' }, h('div', { class: 'tl-dot' }, icon('brain')),
+      h('div', { class: 'tl-card' }, h('div', { class: 'tl-head' }, h('span', { class: `tag ${cls}` }, text), time),
+        h('div', { class: 'tl-line' }, `${item.entity}: ${item.text} `, noteChip(item.note_id), (item.source_turn_ids || []).map((t) => turnChip(t)))));
+  }
+  return h('div', { class: 'tl-item core' }, h('div', { class: 'tl-dot' }, icon('flow')),
+    h('div', { class: 'tl-card' },
+      h('div', { class: 'tl-head' }, h('b', null, `The prompt changed: injected context v${item.version}`), time),
+      h('div', { class: 'tl-line muted small' }, 'This block goes into every prompt from now on. Lines added (+) and removed (−) since the previous version:'),
+      lineDiff(item.previous_body, item.body)));
+}
+
+async function loadActivity(box, quiet = false) {
+  try {
+    const { items } = await api(userPath('/activity?limit=60'));
+    const sig = items.map((i) => `${i.type}${i.at}${i.id || i.run_id || i.version || i.note_id}`).join('|');
+    if (quiet && box.dataset.sig === sig) return;  // nothing new: keep what is expanded
+    box.dataset.sig = sig;
+    if (!items.length) {
+      box.replaceChildren(h('div', { class: 'card' }, h('b', null, 'Nothing yet. '), 'Start a chat or use ', h('b', null, '+ Add to memory'),
+        ', then come back: every answer, every memory update and every change to the prompt appears here, newest first.'));
+      return;
+    }
+    const answers = items.filter((i) => i.type === 'answer');
+    box.replaceChildren(...items.map((item) => activityItem(item, item.type === 'answer' ? answers[answers.indexOf(item) + 1] : null)));
+  } catch (err) { if (!quiet) box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
 
 async function renderHow() {
   const page = $('#view-how');
-  page.replaceChildren(h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'Loading…')));
-  const get = (p) => api(userPath(p)).catch(() => null);
-  const [stats, graph, core, runs, evals] = await Promise.all([get('/stats'), get('/graph?status=active'), get('/core'), get('/dream/runs'), api('/eval/runs').catch(() => [])]);
-  const r = state.ready || {};
-  const who = isDemo() ? 'Kalki\'s' : 'your';
-  const n = (x) => (x == null ? '—' : x);
-  const step = (num, title, live, body, link) => h('div', { class: 'how-step' },
-    h('div', { class: 'how-num' }, num),
-    h('div', { class: 'how-card' }, h('div', { class: 'how-title' }, h('b', null, title), live ? h('span', { class: 'how-live' }, live) : null),
-      h('div', { class: 'how-body' }, body), link ? h('a', { class: 'how-link', href: link[0] }, link[1], ' →') : null));
+  const box = h('div', { class: 'timeline' }, h('p', { class: 'muted' }, 'Loading…'));
+  const stage = (title, sub) => h('div', { class: 'fs' }, h('b', null, title), h('span', null, sub));
+  const arrow = () => h('span', { class: 'fa' }, '→');
   page.replaceChildren(h('div', { class: 'page-inner how' },
-    h('p', { class: 'page-intro' }, `How ${who} memory is built and used, with the live numbers for this profile. Everything below runs on this server; each box links to the page where you can look inside.`),
-    h('h3', null, 'Where data comes in'),
-    h('div', { class: 'cols-3' },
-      h('div', { class: 'card' }, h('b', null, 'Chat messages'), h('p', { class: 'muted small' }, 'Every message and reply is logged as it happens. It is searchable at once, and memory updates from it after each reply.')),
-      h('div', { class: 'card' }, h('b', null, '+ Add to memory'), h('p', { class: 'muted small' }, 'In the message box: paste notes or a document, or upload a .txt, .md or .json file. Each paragraph becomes a citable turn, dreamed at once.')),
-      h('div', { class: 'card' }, h('b', null, 'Data page'), h('p', { class: 'muted small' }, 'Bulk import of past conversations (JSON), and forgetting with a dry run.'), h('a', { class: 'how-link', href: '#/data' }, 'Data →'))),
-    h('h3', null, 'From data to answers'),
-    h('div', { class: 'how-flow' },
-      step(1, 'Transcripts', `${n(stats?.sessions)} conversations · ${n(stats?.turns)} turns`,
-        'Append-only ground truth: every message and every added document, never rewritten. Answers cite these turns.', ['#/chat', 'Chats']),
-      step(2, 'Dreaming', `${n(runs?.runs?.length)} runs · deep pass at debt ${runs ? runs.threshold.toFixed(1) : '—'}`,
-        'The light pass reads what is new and proposes notes and graph links; plain code checks every proposal. The deep pass, when the scheduler says it is due, verifies notes against the transcript, writes wiki pages, learns skills and compiles the injected context.', ['#/dreaming', 'Dreaming']),
-      step(3, 'Memory layers', `${n(stats?.notes)} notes · ${graph ? graph.relations.length : '—'} links between ${graph ? graph.entities.length : '—'} entities · ${n(stats?.pages)} pages · injected context ${core ? 'v' + core.version : 'not yet'}`,
-        'Notes are atomic facts citing their turns, with history when they change. The graph links people, places and things. Pages gather what is known about one entity. The injected context is a short briefing placed in every prompt.', ['#/memory', 'Memory']),
-      step(4, 'Retrieval: the RAG part', `${r.embedder || '—'} · evidence budget 8,000 tokens`,
-        h('div', null, 'For each message, three searches run over notes, pages and turns:',
-          h('ul', null,
-            h('li', null, h('b', null, 'BM25 keyword search'), ' (SQLite full-text index): exact words and names.'),
-            h('li', null, h('b', null, 'Vector search'), ` (${r.embedder === 'offline' ? 'an offline hashing embedder' : 'OpenAI embeddings'}, cosine similarity): same meaning in other words.`),
-            h('li', null, h('b', null, 'Graph walk'), ': up to two links from the entities the message mentions ("my daughter" → Priya).')),
-          'The rankings are merged (reciprocal rank fusion), notes expand to the turns they cite, and the best evidence is cut to the token budget. The model can search again with the memory_search tool.'), null),
-      step(5, 'Answer and provenance', `${r.model || '—'} · ${n(stats?.answers)} answers so far`,
-        'The model answers in segments that cite turns. Code removes any claim citing nothing or a turn it was not shown; a grounding check removes claims the cited turns do not support. If nothing survives, it declines. Open the Pipeline panel in a chat to watch every stage.', ['#/chat', 'Chat']),
-      step(6, 'Evaluation', `${evals.length} run${evals.length === 1 ? '' : 's'}`,
-        'LongMemEval, an open benchmark of questions about long chat histories with marked evidence. The same model answers in every system compared: no memory, the full history, vector RAG over raw turns, and this system with parts switched off. A judge model grades answers with the benchmark\'s own prompts. See EVAL.md.', ['#/eval', 'Evaluation']))));
+    h('p', { class: 'page-intro' }, 'Watch your memory work. Ask something in a chat or add a note, then look here: each answer shows the evidence it used and the exact prompt it sent; each memory update shows what was learned, replaced or dropped; each new injected context shows how the prompt changed.'),
+    h('div', { class: 'flow-summary' },
+      stage('You chat or add notes', 'logged as transcripts'), arrow(),
+      stage('Dreaming', 'notes, graph links, pages'), arrow(),
+      stage('Injected context', 'a briefing in every prompt'), arrow(),
+      stage('Retrieval', 'BM25 + vectors + graph'), arrow(),
+      stage('Answer', 'cited, then checked')),
+    h('div', { class: 'row how-bar' }, h('h3', { style: { margin: '0' } }, 'Live activity'), h('span', { class: 'muted small' }, 'newest first · refreshes every 5 seconds'),
+      h('span', { class: 'spacer' }), h('a', { class: 'btn small', href: '#/chat', onclick: () => renderHero() }, 'Start a chat')),
+    box));
+  await loadActivity(box);
+  clearInterval(state.howTimer);
+  state.howTimer = setInterval(() => {
+    if (state.view !== 'how') { clearInterval(state.howTimer); return; }
+    if (!document.hidden) loadActivity(box, true);
+  }, 5000);
 }
 
 /* ================================================================== wiring */

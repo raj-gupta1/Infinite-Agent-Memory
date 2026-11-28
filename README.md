@@ -54,8 +54,10 @@ bottom left of the sidebar:
 
 | Profile | For | What it has |
 |---|---|---|
-| **You** | your own memory | Chats, Memory, Dreaming, Data, Evaluation, How it works. No sample data |
-| **Demo · Kalki** | showing the system | Everything in **You**, plus the guided demo and Kalki's sample conversations |
+| **You** | your own memory | Chats, Memory, Dreaming, Data, and **How it works**: a live view of what memory does as you use it. No sample data |
+| **Demo · Kalki** | showing the system | The **Guided demo** with Kalki's sample conversations, plus Chats, Memory, Dreaming, Data |
+
+Evaluation is out of the menu for now. Its page is still at `#/eval`, and `agent-memory eval` works as before.
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
 
@@ -110,7 +112,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 128 tests, offline, about 2 seconds
+uv run pytest          # 129 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -278,13 +280,19 @@ The sidebar hides with the button at its top left, and that choice is remembered
   history is listed below.
 - **Data.** Ingest sessions (the two samples, a file, or pasted JSON). Forget a session or a user, with a dry
   run first.
-- **Evaluation.** The results of `agent-memory eval run`.
-- **How it works.** The path from data to answers, with the live numbers for the current profile:
-  - where data comes in: chat, **+ Add to memory**, and the Data page;
-  - transcripts, dreaming, and the memory layers;
-  - retrieval, the RAG part: BM25, vectors and the graph, fused within a token budget;
-  - answers with provenance checks;
-  - evaluation.
+- **How it works** (your profile). A live timeline of what memory does, newest first, refreshing every 5
+  seconds:
+  - **Each answer:** the question, the evidence it used, the size of each prompt block, and a tag when the
+    prompt changed since the previous answer. **Show the prompt** opens the four blocks as sent
+    (instructions, injected context, the session so far, this message with its evidence), and **Show the
+    pipeline** replays every stage.
+  - **Each memory update:** what was learned, replaced by a newer fact, confirmed, verified or dropped, with the
+    note and the turns it cites.
+  - **Each new injected context:** the block that goes into every prompt, with a line-by-line diff against the
+    previous version.
+
+  The Prompt stage of the chat's pipeline panel shows the same four blocks.
+- **Evaluation** (not in the menu for now; at `#/eval`). The results of `agent-memory eval run`.
 
 A banner says when the server has no API key, or runs the offline stub. The same trace is stored with every
 answer: `agent-memory trace --pipeline` prints it, and `GET /v1/users/{user}/answers/{id}` returns it.

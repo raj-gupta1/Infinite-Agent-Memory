@@ -225,3 +225,23 @@ def test_a_chat_that_continues_after_dreaming_is_extracted_again(client):
     assert again["sessions"] == 1 and again["added"] >= 1
     texts = [n["text"] for n in client.get("/v1/users/sam/notes").json()["items"]]
     assert sum("Priya" in t for t in texts) == 1  # the first turns were not extracted a second time
+
+
+def test_activity_shows_answers_memory_changes_and_prompt_versions(client):
+    load_example(client)
+    client.post("/v1/users/alice/dream", json={"mode": "deep"})
+    client.post("/v1/users/alice/sessions", json={"session_id": "live"})
+    reply = client.post("/v1/users/alice/sessions/live/messages", json={"content": "When is the Atlas launch now?"}).json()
+    items = client.get("/v1/users/alice/activity").json()["items"]
+    kinds = [i["type"] for i in items]
+    assert kinds[0] == "answer" and "dream" in kinds and "core" in kinds
+    answer = items[0]
+    assert answer["id"] == reply["answer"]["id"] and answer["core_version"] == 1 and answer["prompt_tokens"]["instructions"] > 0
+    light = next(i for i in items if i["type"] == "dream" and i["kind"] == "light")
+    assert light["changes"] and {"op", "text", "note_id", "source_turn_ids"} <= set(light["changes"][0])
+    core = next(i for i in items if i["type"] == "core")
+    assert core["version"] == 1 and core["previous_body"] == "" and core["body"]
+    # the exact prompt is in the answer's trace: instructions, injected context, session, message
+    prompt = next(e for e in client.get(f"/v1/users/alice/answers/{answer['id']}").json()["pipeline"] if e["step"] == "context")["data"]["prompt"]
+    assert set(prompt) == {"instructions", "injected", "session", "message"} and "When is the Atlas launch now?" in prompt["message"]
+    assert client.get("/v1/users/bob/activity").json()["items"] == []

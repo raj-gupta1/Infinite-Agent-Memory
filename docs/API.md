@@ -60,6 +60,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/users/{user_id}/pages` | Wiki pages |
 | GET | `/v1/users/{user_id}/core` | The injected context (404 before the first deep pass) |
 | GET | `/v1/users/{user_id}/stats` | Counts per layer |
+| GET | `/v1/users/{user_id}/activity` | What memory did, newest first: answers (evidence used, prompt sizes, injected-context version), dreaming runs with the notes they changed, notes the agent saved, injected-context versions with the previous one |
 | DELETE | `/v1/users/{user_id}` | Forget a user entirely |
 | GET | `/v1/skills` | Built-in skills |
 | GET | `/v1/users/{user_id}/skills` | Skills used for this user (`all=true` adds proposals and history) |
