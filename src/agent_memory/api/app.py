@@ -1,0 +1,87 @@
+"""HTTP API (FastAPI): create_app() builds the service.
+
+    uv run agent-memory serve                    # http://127.0.0.1:8000, docs at /docs
+    uv run uvicorn --factory agent_memory.api:create_app
+
+Design:
+- versioned resources under /v1, scoped per user (/v1/users/{user_id}/...);
+  every lookup checks ownership, so ids from another user are 404
+- stateless requests: each gets its own MemorySystem/SQLite connection, the
+  model and embedding clients are shared; all session state is in the
+  database, so restarts and multiple workers are safe
+- errors are RFC 7807 problem documents carrying the request id
+- optional API key (AGENT_MEMORY_API_KEY), health and readiness probes,
+  X-Request-ID and X-Process-Time-Ms on every response
+- slow work (dreaming) can run as a background job (202 + poll /v1/jobs/{id})
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request
+
+from .. import __version__
+from ..config import Settings, load_dotenv
+from . import errors
+from .deps import require_api_key
+from .routes import answers, dreaming, health, memory, sessions, skills
+from .runtime import Runtime
+
+TAGS = [
+    {"name": "ingestion", "description": "Load past sessions into the transcript layer."},
+    {"name": "sessions", "description": "Live sessions: send messages, get answers from memory, end sessions."},
+    {"name": "answers", "description": "Ask from memory, and trace any answer to the turns behind each claim."},
+    {"name": "memory", "description": "Inspect notes, the memory graph, wiki pages, the injected context."},
+    {"name": "skills", "description": "Procedural memory: built-in and learned skills, approvals."},
+    {"name": "dreaming", "description": "Run the Dreaming agent; poll background jobs."},
+    {"name": "forgetting", "description": "Delete a session or a user and everything derived from it (dry run by default)."},
+    {"name": "health", "description": "Liveness and readiness probes."},
+]
+
+DESCRIPTION = """Persistent, provenance-first memory for an LLM agent.
+
+Every fact about past interactions in an answer is returned as a **claim** with the ids of the
+transcript turns that support it; statements that fail the provenance checks are listed under
+`removed`. Long live sessions are compacted automatically, with citations.
+
+Authentication: if the server sets `AGENT_MEMORY_API_KEY`, send it as `Authorization: Bearer <key>`
+or `X-API-Key: <key>`. Errors use `application/problem+json` (RFC 7807).
+"""
+
+
+def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
+    if runtime is None:
+        if settings is None:
+            load_dotenv()
+            settings = Settings.from_env()
+        runtime = Runtime(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        with runtime.system() as system:
+            system.seed_skills()
+        yield
+        runtime.close()
+
+    app = FastAPI(title="Infinite Agent Memory API", version=__version__, description=DESCRIPTION,
+                  openapi_tags=TAGS, lifespan=lifespan)
+    app.state.runtime = runtime
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request.state.request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        started = time.perf_counter()
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
+        return response
+
+    errors.install(app)
+    app.include_router(health.router)
+    protected = [Depends(require_api_key)]
+    for module in (sessions, answers, memory, skills, dreaming):
+        app.include_router(module.router, prefix="/v1", dependencies=protected)
+    return app

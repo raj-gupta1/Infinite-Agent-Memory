@@ -1,0 +1,161 @@
+import json
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_memory.api import create_app
+from agent_memory.api.runtime import Runtime
+from agent_memory.config import Settings
+
+from conftest import EXAMPLE
+
+ROOT = Path(__file__).parent.parent
+
+
+def settings(tmp_path, **kw):
+    return Settings(llm="offline", db_path=tmp_path / "api.db", skills_dir=ROOT / "skills", **kw)
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        yield c
+
+
+def load_example(client):
+    sessions = json.loads(EXAMPLE.read_text())
+    return client.post("/v1/ingest", json={"sessions": sessions})
+
+
+def test_health_ready_and_request_id(client):
+    assert client.get("/healthz").json()["status"] == "ok"
+    ready = client.get("/readyz").json()
+    assert ready["status"] == "ready" and ready["llm"] == "offline"
+    r = client.get("/healthz", headers={"X-Request-ID": "abc123"})
+    assert r.headers["X-Request-ID"] == "abc123" and "X-Process-Time-Ms" in r.headers
+
+
+def test_ingest_is_idempotent_and_conflicts_are_problems(client):
+    first = load_example(client).json()
+    assert first["sessions_added"] == 3 and first["turns_added"] == 12
+    assert load_example(client).json()["turns_added"] == 0
+    changed = json.loads(EXAMPLE.read_text())[:1]
+    changed[0]["turns"][0]["content"] = "something else"
+    r = client.post("/v1/ingest", json={"sessions": changed})
+    assert r.status_code == 409 and r.headers["content-type"].startswith("application/problem+json")
+    assert r.json()["title"] == "Conflict" and r.json()["request_id"]
+
+
+def test_validation_errors_are_problems(client):
+    r = client.post("/v1/ingest", json={"sessions": []})
+    assert r.status_code == 422 and r.json()["title"] == "Invalid request"
+
+
+def test_live_sessions_use_memory_across_sessions_and_restarts(tmp_path):
+    s = settings(tmp_path)
+    with TestClient(create_app(runtime=Runtime(s))) as c:
+        assert c.post("/v1/users/sam/sessions", json={"session_id": "s1"}).status_code == 201
+        msg = c.post("/v1/users/sam/sessions/s1/messages", json={"content": "My daughter Priya starts kindergarten in September."})
+        assert msg.status_code == 200 and msg.json()["user_turn_id"] == "s1:t0"
+        end = c.post("/v1/users/sam/sessions/s1/end", json={"dream": "auto"}).json()
+        assert end["decision"]["light"] is True
+    # a new app on the same database: a restart
+    with TestClient(create_app(runtime=Runtime(s))) as c:
+        c.post("/v1/users/sam/sessions", json={"session_id": "s2"})
+        reply = c.post("/v1/users/sam/sessions/s2/messages", json={"content": "When does Priya start kindergarten?"}).json()
+        cited = {t for claim in reply["answer"]["claims"] for t in claim["turn_ids"]}
+        assert "s1:t0" in cited
+        trace = c.get(f"/v1/users/sam/answers/{reply['answer']['id']}").json()
+        assert any(src["id"] == "s1:t0" for claim in trace["claims"] for src in claim["sources"])
+        detail = c.get("/v1/users/sam/sessions/s2").json()
+        assert [t["role"] for t in detail["transcript"]] == ["user", "assistant"]
+        # ownership: another user cannot read sam's session or answer
+        assert c.get("/v1/users/eve/sessions/s2").status_code == 404
+        assert c.get(f"/v1/users/eve/answers/{reply['answer']['id']}").status_code == 404
+        assert c.post("/v1/users/eve/sessions/s2/messages", json={"content": "hi"}).status_code == 404
+
+
+def test_memory_inspection_endpoints(client):
+    load_example(client)
+    assert client.get("/v1/users/alice/core").status_code == 404  # no injected context before dreaming
+    done = client.post("/v1/users/alice/dream", json={"mode": "deep"}).json()
+    assert [r["kind"] for r in done["runs"]] == ["light", "deep"]
+    notes = client.get("/v1/users/alice/notes", params={"status": "all", "limit": 2}).json()
+    assert notes["total"] >= 5 and len(notes["items"]) == 2
+    note_id = notes["items"][0]["id"]
+    detail = client.get(f"/v1/users/alice/notes/{note_id}").json()
+    assert detail["sources"] and detail["history"][0]["op"] == "create"
+    assert client.get(f"/v1/users/bob/notes/{note_id}").status_code == 404
+    assert client.get("/v1/users/alice/graph").json()["relations"]
+    assert client.get("/v1/users/alice/pages").json()
+    assert client.get("/v1/users/alice/core").json()["version"] == 1
+    assert client.get("/v1/users/alice/stats").json()["sessions"] == 3
+    asked = client.post("/v1/users/alice/ask", json={"question": "When is the Atlas launch now?"}).json()
+    assert asked["claims"] and asked["id"].startswith("A")
+
+
+def test_background_dreaming_job(client):
+    load_example(client)
+    queued = client.post("/v1/users/alice/dream", json={"mode": "light", "background": True})
+    assert queued.status_code == 202 and queued.json()["status"] in ("queued", "running", "succeeded")
+    job_id = queued.json()["id"]
+    for _ in range(100):
+        job = client.get(f"/v1/jobs/{job_id}").json()
+        if job["status"] in ("succeeded", "failed"):
+            break
+        time.sleep(0.02)
+    assert job["status"] == "succeeded" and job["result"]["runs"][0]["sessions"] == 3
+    assert client.get("/v1/jobs/nope").status_code == 404
+
+
+def test_skills_endpoints(tmp_path):
+    from agent_memory.app import MemorySystem
+    from agent_memory.domain import Note
+    from agent_memory.storage import MemoryStore
+
+    s = settings(tmp_path, skill_gate="manual")
+    with TestClient(create_app(runtime=Runtime(s))) as c:
+        assert {k["name"] for k in c.get("/v1/skills").json()} == {"reasoning-about-time", "changed-facts", "knowing-when-to-abstain"}
+        load_example(c)
+    with MemoryStore(s.db_path) as store:  # give alice a rule note so dreaming proposes a skill
+        store.notes.add(Note(id="x", user_id="alice", entity="user", kind="rule", text="Always answer in metric units.",
+                             source_turn_ids=["demo-s1:t2"]))
+        MemorySystem(s, store=store).dreamer.deep_pass("alice")
+    with TestClient(create_app(runtime=Runtime(s))) as c:
+        proposed = [k for k in c.get("/v1/users/alice/skills", params={"all": True}).json() if k["status"] == "proposed"]
+        assert proposed
+        approved = c.post(f"/v1/users/alice/skills/{proposed[0]['id']}/approve", json={"reason": "looks right"}).json()
+        assert approved["status"] == "active" and approved["gate_report"]["reason"] == "looks right"
+        assert c.post(f"/v1/users/alice/skills/{proposed[0]['id']}/approve", json={}).status_code == 400
+        assert c.get(f"/v1/users/bob/skills/{proposed[0]['id']}").status_code == 404
+
+
+def test_forget_endpoints_default_to_dry_run(client):
+    load_example(client)
+    dry = client.delete("/v1/users/alice/sessions/demo-s2").json()
+    assert dry["dry_run"] and dry["turns"] == 4
+    assert client.get("/v1/users/alice/stats").json()["sessions"] == 3
+    real = client.delete("/v1/users/alice/sessions/demo-s2", params={"dry_run": False}).json()
+    assert not real["dry_run"] and client.get("/v1/users/alice/stats").json()["sessions"] == 2
+    gone = client.delete("/v1/users/alice", params={"dry_run": False}).json()
+    assert gone["sessions"] == 2 and client.get("/v1/users/alice/stats").json()["turns"] == 0
+
+
+def test_api_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_MEMORY_API_KEY", "s3cret")
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        assert c.get("/healthz").status_code == 200  # probes stay open
+        r = c.get("/v1/users/alice/stats")
+        assert r.status_code == 401 and r.headers["WWW-Authenticate"] == "Bearer"
+        assert c.get("/v1/users/alice/stats", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert c.get("/v1/users/alice/stats", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+        assert c.get("/v1/users/alice/stats", headers={"X-API-Key": "s3cret"}).status_code == 200
+
+
+def test_openapi_docs_are_in_sync(client):
+    """docs/openapi.json is generated from the code; regenerate with
+    `uv run agent-memory --llm offline openapi > docs/openapi.json`."""
+    committed = json.loads((ROOT / "docs" / "openapi.json").read_text())
+    assert committed == client.get("/openapi.json").json()

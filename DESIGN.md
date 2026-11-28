@@ -130,6 +130,13 @@ file (`.memory/memory.db`), scoped by `user_id`.
   this size.
 - **Evaluation:** pages only, graph only, and both are compared before deciding what stays.
 
+**An HTTP API that adds no state of its own.**
+- The FastAPI service (`api/`) is a thin layer over the same `MemorySystem` the CLI uses.
+- Each request gets its own database connection around shared model clients. All state, including live
+  sessions and compaction summaries, is in the SQLite file, so restarts and multiple workers are safe.
+- Resources are scoped by user with ownership checks, errors are RFC 7807, and destructive calls default to
+  dry runs.
+
 **Modular by component.**
 - Each architecture component is its own package: `storage` (one repository per layer), `ingestion`, `llm`,
   `embeddings`, `retrieval`, `dreaming` (one module per step), `agent`.
@@ -209,9 +216,13 @@ The rule: every fact about past interactions that reaches the user is backed by 
   existing entity names to reuse. There is no merge step yet.
 - **Temporal errors.** A relative date is resolved against the wrong session date. Every note keeps
   `observed_at`, and evidence turns are always dated.
-- **Long live sessions.** The session's own history is sent verbatim only up to `AGENT_MEMORY_HISTORY_BUDGET`
-  tokens. Older turns leave the prompt but stay retrievable and citable. This is compaction without a lossy
-  summary; the cost is that an old turn returns only if retrieval finds it.
+- **Long live sessions.** When a session's turns pass `AGENT_MEMORY_HISTORY_BUDGET`, the older ones are
+  compacted into a running summary whose every line cites its turns, and the newest turns stay verbatim.
+  - The summary is folded in incrementally and stored per session.
+  - The compacted turns stay citable and retrievable.
+  - A failed summary call falls back to a recent-turns window.
+  - The risk is a summary that drops a detail. The original turns remain, so retrieval can still bring it
+    back.
 - **Evidence budget.** On very long histories the budget can drop the turn that matters. The budget is a
   config knob, and the tool loop gives the model a second search.
 - **Prompt injection through transcripts.** Turn text is shown as quoted data in user content. It never enters
@@ -232,8 +243,8 @@ The rule: every fact about past interactions that reaches the user is backed by 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
 and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Segment-level provenance with a grounding
-check. Budgeted session window. Forgetting with full cascade. Scripted walkthrough (`scripts/demo.py`).
-Tests: 87, all offline.
+check. In-session compaction with cited summaries. Forgetting with full cascade. Scripted walkthrough (`scripts/demo.py`).
+HTTP API (FastAPI, `docs/API.md`). Tests: 103, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,

@@ -154,6 +154,7 @@ class Forgetter:
             report.turns = q(f"DELETE FROM turns WHERE id IN ({m})", turn_ids).rowcount
         if session_ids:
             m = _marks(session_ids)
+            q(f"DELETE FROM session_compactions WHERE session_id IN ({m})", session_ids)  # summaries quote the turns
             q(f"DELETE FROM processed_sessions WHERE session_id IN ({m})", session_ids)
             report.sessions = q(f"DELETE FROM sessions WHERE id IN ({m})", session_ids).rowcount
         if whole_user:
