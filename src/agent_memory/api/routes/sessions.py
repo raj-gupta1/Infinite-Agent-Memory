@@ -6,10 +6,14 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Response, status
+from fastapi.responses import StreamingResponse
 
+from ...app import MemorySystem
 from ...domain import Session
 from ...ingestion import log_turn
+from ...tracing import Trace
 from ..deps import RuntimeDep, System
+from ..streaming import SSE_RESPONSES, stream
 from ..schemas import (
     CompactionState,
     DreamResult,
@@ -26,6 +30,7 @@ from ..schemas import (
     SessionSummary,
 )
 from .common import answer_out, require_session, session_summary
+from .dreaming import dream_work
 
 router = APIRouter(tags=["sessions"])
 
@@ -74,12 +79,32 @@ def get_session(user_id: str, session_id: str, system: System) -> SessionDetail:
 def send_message(user_id: str, session_id: str, body: MessageCreate, system: System) -> MessageResult:
     """Logs the user's turn, answers it from memory (with claim-level citations and
     in-session compaction when the session is long), and logs the reply."""
-    session = require_session(system, user_id, session_id)
-    history = system.store.transcripts.session_turns(session_id)
+    return _send(system, require_session(system, user_id, session_id), body, None)
+
+
+@router.post("/users/{user_id}/sessions/{session_id}/messages/stream", response_class=StreamingResponse,
+             responses=SSE_RESPONSES, summary="Send a message and watch the pipeline live (SSE)")
+def send_message_stream(user_id: str, session_id: str, body: MessageCreate, system: System,
+                        runtime: RuntimeDep) -> StreamingResponse:
+    """Same as `messages`, streamed as server-sent events: one `step` event per pipeline
+    step as it happens (turn logged, session context and compaction, each retrieval
+    signal, fused evidence, prompt blocks, tool calls, the model's raw segments, the
+    structural and grounding checks, the answer, reply logged), then `done` with the
+    `MessageResult`."""
+    session = require_session(system, user_id, session_id)  # 404 before the stream starts
+    return stream(runtime, lambda sys_, trace: _send(sys_, session, body, trace).model_dump())
+
+
+def _send(system: MemorySystem, session: Session, body: MessageCreate, trace: Trace | None) -> MessageResult:
+    history = system.store.transcripts.session_turns(session.id)
     user_turn = log_turn(system.store, session, "user", body.content)
-    answer = system.agent.answer(user_id, body.content, now=body.now or session.started_at, history=history,
-                                 current_turn=user_turn)
+    if trace is not None:
+        trace.emit("logged", "User turn logged", turn_id=user_turn.id, layer="transcripts (append-only)")
+    answer = system.agent.answer(session.user_id, body.content, now=body.now or session.started_at, history=history,
+                                 current_turn=user_turn, trace=trace)
     reply = log_turn(system.store, session, "assistant", answer.answer)
+    if trace is not None:
+        trace.emit("logged", "Reply logged", turn_id=reply.id, answer_id=answer.id, layer="transcripts (append-only)")
     record = system.store.answers.get(answer.id) if answer.id else None
     return MessageResult(user_turn_id=user_turn.id, reply_turn_id=reply.id, answer=answer_out(answer),
                          compaction=(record or {}).get("compaction") or {})
@@ -93,21 +118,23 @@ def end_session(user_id: str, session_id: str, body: EndSession, system: System,
     """`auto` (default) lets the scheduler decide: the light pass always, the deep pass
     when memory debt says so. `light`/`deep` force a pass; `none` skips dreaming."""
     require_session(system, user_id, session_id)
-
-    def work(sys_) -> dict:
-        if body.dream == "none":
-            return {"user_id": user_id, "mode": "none", "decision": None, "runs": []}
-        if body.dream == "auto":
-            outcome = sys_.end_session(user_id)
-            return {"user_id": user_id, "mode": "auto", "decision": outcome.as_dict(), "runs": [r.as_dict() for r in outcome.runs]}
-        runs = sys_.dream(user_id, deep=body.dream == "deep") if body.dream == "deep" else [sys_.dreamer.light_pass(user_id)]
-        sys_.sync_index(user_id)
-        return {"user_id": user_id, "mode": body.dream, "decision": None, "runs": [r.as_dict() for r in runs]}
+    work = dream_work(user_id, body.dream)
 
     if body.background:
         response.status_code = status.HTTP_202_ACCEPTED
         return Job(**runtime.jobs.submit("end_session", user_id, work))
     return DreamResult(**work(system))
+
+
+@router.post("/users/{user_id}/sessions/{session_id}/end/stream", response_class=StreamingResponse,
+             responses=SSE_RESPONSES, summary="End a session and watch dreaming live (SSE)")
+def end_session_stream(user_id: str, session_id: str, body: EndSession, system: System,
+                       runtime: RuntimeDep) -> StreamingResponse:
+    """Same as `end`, streamed: the scheduler's decision, each session the light pass
+    extracts (proposed, applied and rejected operations), each deep-pass step, the
+    vector index update, then `done` with the `DreamResult`. `background` is ignored."""
+    require_session(system, user_id, session_id)
+    return stream(runtime, lambda sys_, trace: dream_work(user_id, body.dream, trace)(sys_))
 
 
 @router.delete("/users/{user_id}/sessions/{session_id}", response_model=ForgetResult, tags=["forgetting"],

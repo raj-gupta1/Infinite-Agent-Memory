@@ -576,6 +576,100 @@
         }
       }
     },
+    "/v1/users/{user_id}/sessions/{session_id}/messages/stream": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Send a message and watch the pipeline live (SSE)",
+        "description": "Same as `messages`, streamed as server-sent events: one `step` event per pipeline\nstep as it happens (turn logged, session context and compaction, each retrieval\nsignal, fused evidence, prompt blocks, tool calls, the model's raw segments, the\nstructural and grounding checks, the answer, reply logged), then `done` with the\n`MessageResult`.",
+        "operationId": "send_message_stream_v1_users__user_id__sessions__session_id__messages_stream_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A `text/event-stream` of `step` events, then one `done` (or `error`) event.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/sessions/{session_id}/end": {
       "post": {
         "tags": [
@@ -688,6 +782,100 @@
         }
       }
     },
+    "/v1/users/{user_id}/sessions/{session_id}/end/stream": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "End a session and watch dreaming live (SSE)",
+        "description": "Same as `end`, streamed: the scheduler's decision, each session the light pass\nextracts (proposed, applied and rejected operations), each deep-pass step, the\nvector index update, then `done` with the `DreamResult`. `background` is ignored.",
+        "operationId": "end_session_stream_v1_users__user_id__sessions__session_id__end_stream_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A `text/event-stream` of `step` events, then one `done` (or `error`) event.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/ask": {
       "post": {
         "tags": [
@@ -773,6 +961,188 @@
         }
       }
     },
+    "/v1/users/{user_id}/ask/stream": {
+      "post": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "Answer a question and watch the pipeline live (SSE)",
+        "description": "Same as `ask`, streamed as server-sent events (one `step` per pipeline step),\nthen `done` with the `AnswerOut`.",
+        "operationId": "ask_stream_v1_users__user_id__ask_stream_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A `text/event-stream` of `step` events, then one `done` (or `error`) event.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{user_id}/answers": {
+      "get": {
+        "tags": [
+          "answers"
+        ],
+        "summary": "A user's answers, newest first",
+        "operationId": "list_answers_v1_users__user_id__answers_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/answers/{answer_id}": {
       "get": {
         "tags": [
@@ -839,6 +1209,165 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Trace"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Users with memory",
+        "operationId": "users_v1_users_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserSummary"
+                  },
+                  "title": "Response Users V1 Users Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{user_id}/turns": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Transcript turns by id",
+        "description": "Look up the turns behind citations. Turns of other users are left out.",
+        "operationId": "turns_v1_users__user_id__turns_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "comma-separated turn ids, e.g. a cited claim's turn_ids",
+              "title": "Ids"
+            },
+            "description": "comma-separated turn ids, e.g. a cited claim's turn_ids"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Turn"
+                  },
+                  "title": "Response Turns V1 Users  User Id  Turns Get"
                 }
               }
             }
@@ -1998,6 +2527,166 @@
         }
       }
     },
+    "/v1/users/{user_id}/dream/stream": {
+      "post": {
+        "tags": [
+          "dreaming"
+        ],
+        "summary": "Run dreaming and watch each step live (SSE)",
+        "description": "Same as `dream`, streamed as server-sent events: the scheduler decision (`auto`),\neach extracted session with its proposed, applied and rejected operations, the\nverification verdicts, pages, skills, the recompiled injected context and the\nindex update; then `done` with the `DreamResult`. `background` is ignored.",
+        "operationId": "dream_stream_v1_users__user_id__dream_stream_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DreamRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A `text/event-stream` of `step` events, then one `done` (or `error`) event.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{user_id}/dream/runs": {
+      "get": {
+        "tags": [
+          "dreaming"
+        ],
+        "summary": "Dreaming history and scheduler state",
+        "description": "Every dreaming run with its stats (newest first), the scheduler's learned\nthreshold, and the signals it would decide on right now.",
+        "operationId": "dream_runs_v1_users__user_id__dream_runs_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DreamRuns"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/jobs/{job_id}": {
       "get": {
         "tags": [
@@ -2075,6 +2764,37 @@
   },
   "components": {
     "schemas": {
+      "AnswerList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AnswerList"
+      },
       "AnswerOut": {
         "properties": {
           "id": {
@@ -2130,6 +2850,61 @@
           "evidence_turn_ids"
         ],
         "title": "AnswerOut"
+      },
+      "AnswerSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer"
+          },
+          "abstained": {
+            "type": "boolean",
+            "title": "Abstained"
+          },
+          "asked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked At"
+          },
+          "claims": {
+            "type": "integer",
+            "title": "Claims"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "has_pipeline": {
+            "type": "boolean",
+            "title": "Has Pipeline"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "question",
+          "answer",
+          "abstained",
+          "asked_at",
+          "claims",
+          "removed",
+          "has_pipeline"
+        ],
+        "title": "AnswerSummary"
       },
       "AskRequest": {
         "properties": {
@@ -2327,6 +3102,61 @@
           "runs"
         ],
         "title": "DreamResult"
+      },
+      "DreamRuns": {
+        "properties": {
+          "runs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Runs",
+            "description": "dreaming runs, newest first, with their stats"
+          },
+          "policy": {
+            "type": "string",
+            "title": "Policy"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold",
+            "description": "memory debt at which the next deep pass runs (learned per user when adaptive)"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "signals": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Signals",
+            "description": "the scheduler's inputs right now"
+          },
+          "next_decision": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Next Decision",
+            "description": "what the scheduler would run if the session ended now"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "policy",
+          "threshold",
+          "signals",
+          "next_decision"
+        ],
+        "title": "DreamRuns"
       },
       "EndSession": {
         "properties": {
@@ -3523,6 +4353,15 @@
             "type": "array",
             "title": "Skills Loaded"
           },
+          "pipeline": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Pipeline",
+            "description": "the answer's pipeline trace: one event per step"
+          },
           "record": {
             "additionalProperties": true,
             "type": "object",
@@ -3684,6 +4523,34 @@
           "content"
         ],
         "title": "TurnInput"
+      },
+      "UserSummary": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "sessions": {
+            "type": "integer",
+            "title": "Sessions"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          },
+          "notes": {
+            "type": "integer",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "sessions",
+          "turns",
+          "notes"
+        ],
+        "title": "UserSummary"
       },
       "ValidationError": {
         "properties": {

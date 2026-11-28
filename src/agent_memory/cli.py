@@ -97,6 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("trace", help="an answer's claims and the source turns behind each one")
     p.add_argument("answer_id", nargs="?", help="answer id like A3 (default: the latest)")
+    p.add_argument("--pipeline", action="store_true", help="also show each pipeline step with its timing")
     return parser
 
 
@@ -292,6 +293,8 @@ def cmd_trace(system: MemorySystem, args: argparse.Namespace) -> int:
         print("no such answer", file=sys.stderr)
         return 1
     print(render_trace(store, record))
+    if args.pipeline:
+        print("\n" + render_pipeline(record.get("pipeline") or []))
     return 0
 
 
@@ -382,6 +385,45 @@ def render_trace(store: MemoryStore, record: dict) -> str:
                 f"{len(record.get('evidence_note_ids', []))} notes; injected context version {record.get('core_version')}"]
     for call in record.get("tool_calls", []):
         out.append(f"Tool call: {call}")
+    return "\n".join(out)
+
+
+def _step_summary(event: dict) -> str:
+    d = event.get("data", {})
+    step = event["step"]
+    if step == "signals":
+        return "; ".join(f"{kind}: " + ", ".join(f"{r['signal']} {len(r['ids'])}" for r in lists)
+                         for kind, lists in d.get("rankings", {}).items()) + f"; {len(d.get('relations', []))} graph relations"
+    if step == "fusion":
+        return (f"{len(d.get('notes', []))} notes, {len(d.get('pages', []))} pages, {len(d.get('turns', []))} turns "
+                f"({d.get('used_tokens')}/{d.get('budget_tokens')} tokens)")
+    if step == "context":
+        return ", ".join(f"{b['name']} {b['tokens']}t" for b in d.get("blocks", []))
+    if step == "model":
+        u = d.get("usage", {})
+        return f"{d.get('model')}: {len(d.get('segments', []))} segments, {d.get('tool_calls', 0)} tool calls, usage {u}"
+    if step == "check":
+        return f"{len(d.get('segments', []))} segments, {d.get('removed', 0)} removed"
+    if step == "ground":
+        return f"{d.get('status')}, {len(d.get('removed', []))} removed"
+    if step == "session":
+        return (f"{d.get('history_turns')} turns; window {d.get('window_turns')}, summarised {d.get('summarised_turns')}"
+                + (" (compacted now)" if d.get("compacted_now") else ""))
+    if step == "tool":
+        return f"{d.get('tool')} {d.get('args')}"
+    if step == "answer":
+        return ("abstained: " if d.get("abstained") else "") + (d.get("answer") or "")[:100]
+    return ""
+
+
+def render_pipeline(events: list[dict]) -> str:
+    if not events:
+        return "Pipeline: not recorded for this answer"
+    out = ["Pipeline:"]
+    for e in events:
+        took = e.get("data", {}).get("duration_ms")
+        out.append(f"  {e['at_ms']:>8.1f} ms  {e['title']:<22}" + (f" [{took} ms]" if took is not None else "")
+                   + (f"  {_step_summary(e)}" if _step_summary(e) else ""))
     return "\n".join(out)
 
 

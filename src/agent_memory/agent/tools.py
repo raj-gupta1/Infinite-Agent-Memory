@@ -12,12 +12,14 @@ from ..domain import NOTE_KINDS, Note, Skill, Turn
 from ..dreaming.staging import contains_secret
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
+from ..tracing import NULL, Trace
 from .prompts import LOAD_SKILL_TOOL, MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL
 
 
 class MemoryTools:
     def __init__(self, store: MemoryStore, retriever: Retriever, settings: Settings, user_id: str,
-                 evidence: Evidence, session_turn_ids: set[str], skills: list[Skill] | None = None):
+                 evidence: Evidence, session_turn_ids: set[str], skills: list[Skill] | None = None,
+                 trace: Trace = NULL):
         self.store = store
         self.retriever = retriever
         self.settings = settings
@@ -28,6 +30,7 @@ class MemoryTools:
         self.log: list[dict] = []
         self.written: list[str] = []
         self.loaded_skills: list[str] = []
+        self.trace = trace
 
     def definitions(self) -> list[dict]:
         if self.settings.max_tool_rounds <= 0:
@@ -40,13 +43,18 @@ class MemoryTools:
         return tools
 
     def handle(self, name: str, args: dict) -> str:
-        if name == "memory_search":
-            return self.search(args.get("query", ""))
-        if name == "memory_write":
-            return self.write(args)
-        if name == "load_skill":
-            return self.load_skill(args.get("name", ""))
-        raise ValueError(f"unknown tool {name}")
+        with self.trace.span("tool", f"Tool call: {name}", tool=name, args=args) as out:
+            if name == "memory_search":
+                result = self.search(args.get("query", ""))
+            elif name == "memory_write":
+                result = self.write(args)
+            elif name == "load_skill":
+                result = self.load_skill(args.get("name", ""))
+            else:
+                raise ValueError(f"unknown tool {name}")
+            out["log"] = self.log[-1] if self.log else None
+            out["result"] = result[:1500]
+        return result
 
     def load_skill(self, name: str) -> str:
         """Bodies load on demand: only the index sits in the prompt."""

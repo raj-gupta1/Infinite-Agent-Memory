@@ -2,21 +2,34 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Response, status
+from collections.abc import Callable
 
+from fastapi import APIRouter, Response, status
+from fastapi.responses import StreamingResponse
+
+from ...app import MemorySystem
+from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..errors import NotFound
-from ..schemas import DreamRequest, DreamResult, Job
+from ..schemas import DreamRequest, DreamResult, DreamRuns, Job
+from ..streaming import SSE_RESPONSES, stream
 
 router = APIRouter(tags=["dreaming"])
 
 
-def _dream(user_id: str, mode: str):
-    def work(system) -> dict:
+def dream_work(user_id: str, mode: str, trace: Trace | None = None) -> Callable[[MemorySystem], dict]:
+    """One dreaming use case: `none`, `light`, `deep` (light then deep) or `auto` (the scheduler decides)."""
+    def work(system: MemorySystem) -> dict:
+        if mode == "none":
+            return {"user_id": user_id, "mode": "none", "decision": None, "runs": []}
         if mode == "auto":
-            outcome = system.end_session(user_id)
+            outcome = system.end_session(user_id, trace)
             return {"user_id": user_id, "mode": mode, "decision": outcome.as_dict(), "runs": [r.as_dict() for r in outcome.runs]}
-        runs = system.dream(user_id, deep=mode == "deep")
+        if mode == "light":
+            runs = [system.dreamer.light_pass(user_id, trace=trace)]
+            system.sync_index(user_id, trace)
+        else:
+            runs = system.dream(user_id, deep=True, trace=trace)
         return {"user_id": user_id, "mode": mode, "decision": None, "runs": [r.as_dict() for r in runs]}
     return work
 
@@ -28,11 +41,34 @@ def dream(user_id: str, body: DreamRequest, system: System, runtime: RuntimeDep,
     """`deep` (default) runs the light pass then the deep pass (verify, pages, skills,
     injected context); `light` only extracts notes; `auto` lets the scheduler decide.
     Set `background: true` for a 202 with a job id to poll."""
-    work = _dream(user_id, body.mode)
+    work = dream_work(user_id, body.mode)
     if body.background:
         response.status_code = status.HTTP_202_ACCEPTED
         return Job(**runtime.jobs.submit(f"dream:{body.mode}", user_id, work))
     return DreamResult(**work(system))
+
+
+@router.post("/users/{user_id}/dream/stream", response_class=StreamingResponse, responses=SSE_RESPONSES,
+             summary="Run dreaming and watch each step live (SSE)")
+def dream_stream(user_id: str, body: DreamRequest, runtime: RuntimeDep) -> StreamingResponse:
+    """Same as `dream`, streamed as server-sent events: the scheduler decision (`auto`),
+    each extracted session with its proposed, applied and rejected operations, the
+    verification verdicts, pages, skills, the recompiled injected context and the
+    index update; then `done` with the `DreamResult`. `background` is ignored."""
+    return stream(runtime, lambda system, trace: dream_work(user_id, body.mode, trace)(system))
+
+
+@router.get("/users/{user_id}/dream/runs", response_model=DreamRuns, summary="Dreaming history and scheduler state")
+def dream_runs(user_id: str, system: System) -> DreamRuns:
+    """Every dreaming run with its stats (newest first), the scheduler's learned
+    threshold, and the signals it would decide on right now."""
+    scheduler = system.scheduler
+    signals = scheduler.signals(user_id)
+    decision = scheduler.decide(user_id)
+    return DreamRuns(runs=list(reversed(system.store.runs.for_user(user_id))), policy=scheduler.policy.name,
+                     threshold=scheduler.threshold(user_id), state=system.store.runs.scheduler_state(user_id),
+                     signals={**signals.__dict__, "debt": round(signals.debt, 2)},
+                     next_decision={"light": decision.light, "deep": decision.deep, "reason": decision.reason})
 
 
 @router.get("/jobs/{job_id}", response_model=Job, summary="Background job status")

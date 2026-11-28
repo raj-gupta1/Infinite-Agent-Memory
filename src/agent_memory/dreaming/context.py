@@ -9,6 +9,7 @@ from ..config import Settings
 from ..domain import Note, Turn
 from ..llm import LLM
 from ..storage import MemoryStore
+from ..tracing import NULL, Trace
 
 
 @dataclass
@@ -47,12 +48,20 @@ class DreamStats:
     def as_dict(self) -> dict:
         return dict(self.__dict__)
 
+    def counts(self) -> dict[str, int]:
+        return {k: v for k, v in self.__dict__.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+    def delta(self, before: dict[str, int]) -> dict[str, int]:
+        """What changed since `before` (a counts() snapshot), non-zero only."""
+        return {k: v - before.get(k, 0) for k, v in self.counts().items() if v - before.get(k, 0)}
+
 
 @dataclass
 class DreamContext:
     store: MemoryStore
     llm: LLM
     settings: Settings
+    trace: Trace = NULL  # set by Dreamer for the duration of a traced run
 
     def start(self, user_id: str, kind: str) -> DreamStats:
         stats = DreamStats(run_id=f"{kind}-{uuid.uuid4().hex[:10]}", kind=kind)

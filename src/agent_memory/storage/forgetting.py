@@ -47,6 +47,20 @@ class ForgetReport:
         return asdict(self)
 
 
+def _strings(value: object, out: set[str] | None = None) -> set[str]:
+    """Every string value in a JSON document (ids appear as whole strings)."""
+    out = set() if out is None else out
+    if isinstance(value, str):
+        out.add(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _strings(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _strings(v, out)
+    return out
+
+
 def _marks(items: list) -> str:
     return ",".join("?" * len(items))
 
@@ -131,11 +145,11 @@ class Forgetter:
             if cites_doomed(r["source_note_ids"]):
                 report.skills += q("DELETE FROM skills WHERE seq = ?", (r["seq"],)).rowcount
 
-        # answer records that used doomed turns
+        # answer records that used doomed turns or notes anywhere: in the evidence, the claims,
+        # or the stored pipeline trace (which quotes retrieved notes and turns)
+        doomed_ids = doomed_turns | doomed_notes
         for r in q("SELECT seq, record FROM answers WHERE user_id = ?", (user_id,)).fetchall():
-            rec = json.loads(r["record"])
-            used = set(rec.get("evidence_turn_ids", [])) | {t for c in rec.get("claims", []) for t in c.get("turn_ids", [])}
-            if whole_user or doomed_turns & used:
+            if whole_user or doomed_ids & _strings(json.loads(r["record"])):
                 report.answers += q("DELETE FROM answers WHERE seq = ?", (r["seq"],)).rowcount
 
         # vectors: index entries for deleted items, then any cached vector nothing references any more
