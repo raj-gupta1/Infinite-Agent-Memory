@@ -8,9 +8,11 @@ Persistent, provenance-first memory for LLM agents:
 - **Answers:** every answer about the past cites the exact turns it rests on, and code removes any claim that
   can't be traced.
 
+- **Web console:** every step of the pipeline, live, as you chat (`agent-memory serve`, then open `/ui`)
+
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Evaluation: in progress (`EVAL.md`)
+- Evaluation: [EVAL.md](EVAL.md) (LongMemEval, `gpt-5.5` as the judge; pipeline built, real run pending)
 
 ## Setup
 
@@ -20,7 +22,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 103 tests, offline, about 2 seconds
+uv run pytest          # 121 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -121,6 +123,44 @@ recent turns.
     is `AGENT_MEMORY_DREAM_EVERY_N`. The full rules are in
     [dreaming/scheduler.py](src/agent_memory/dreaming/scheduler.py).
 
+## Web console
+
+```bash
+uv run agent-memory serve                    # then open http://127.0.0.1:8000/ui
+uv run agent-memory --llm offline serve      # no API key: the stub model (crude answers, every step still runs)
+```
+
+A browser client of the HTTP API; nothing in it is simulated. To start, load the demo sessions on the
+**Data** tab, then run dreaming on the **Dreaming** tab.
+
+- **Chat.** Each message goes through the real pipeline, and the right-hand panel shows every step as the
+  server performs it, streamed over server-sent events:
+  1. the turn is logged;
+  2. session context: whether the session was compacted, and what stays verbatim;
+  3. each search signal (BM25, vectors, graph) with its ranked ids;
+  4. the fused evidence with scores and the token budget used;
+  5. the prompt blocks in cache order (instructions, injected context, session, message) with their sizes;
+  6. tool calls as they happen;
+  7. the model's raw segments and token usage, including cache reads;
+  8. the structural check and the grounding check, with every removal and its reason;
+  9. the final answer, and the logged reply.
+
+  A waterfall shows where the time went. In the reply, claims are highlighted and every citation opens the
+  turn it points to. **End session** streams dreaming the same way. **Past answers** replays any stored
+  answer's pipeline.
+- **Memory.** The injected context, notes (filter, history, sources), the graph (click an entity), wiki pages
+  and skills (approve or reject proposals).
+- **Dreaming.** The scheduler's signals, memory debt against the learned threshold, and what it would run now.
+  You can run a pass and watch each step: every extracted session with its proposed, applied and rejected
+  operations, the verification verdicts, pages, skills and the recompiled injected context. Run history is
+  listed below.
+- **Data.** Ingest sessions (demo, file or paste). Forget a session or a user: a dry run shows what would go
+  before anything is deleted.
+- **Evaluation.** The results of `agent-memory eval run`.
+
+The same trace is stored with every answer: `agent-memory trace --pipeline` prints it, and
+`GET /v1/users/{user}/answers/{id}` returns it.
+
 ## Walkthrough
 
 ```bash
@@ -143,13 +183,16 @@ is shown rather than assumed. The steps:
 uv run agent-memory serve            # FastAPI on http://127.0.0.1:8000; Swagger UI at /docs
 ```
 
-25 endpoints under `/v1`:
+33 endpoints under `/v1`:
 - ingest past sessions;
 - run live sessions (messages are answered from memory, with citations and compaction);
-- ask a one-off question and trace any answer;
-- inspect notes, the graph, pages, the injected context and skills;
+- ask a one-off question and trace any answer, including its pipeline;
+- watch messages, questions and dreaming live: each has a `/stream` variant that sends the pipeline's steps
+  as server-sent events;
+- inspect users, turns, notes, the graph, pages, the injected context, skills and dreaming history;
 - run dreaming, synchronously or as background jobs;
-- forget a session or user.
+- forget a session or user;
+- read evaluation results.
 
 Errors are RFC 7807 documents, and auth is optional (`AGENT_MEMORY_API_KEY`). The full reference, with curl
 examples, is in [docs/API.md](docs/API.md); the schema is in [docs/openapi.json](docs/openapi.json).
@@ -188,7 +231,8 @@ with MemorySystem(Settings.from_env()) as memory:
 | Claim-level provenance | `agent/provenance.py` (segments, structural + grounding checks), `agent-memory trace` |
 | What to forget | `storage/forgetting.py`, `agent-memory forget` |
 | Example API/CLI calls | `docs/API.md` (HTTP + curl), "Python API" above, "Commands" below |
-| Evaluation pipeline | Not built yet |
+| Evaluation pipeline | `eval/`, `agent-memory eval`, [EVAL.md](EVAL.md): LongMemEval, baselines and ablations, official judge prompts with `gpt-5.5`, citation scoring against gold evidence, paired significance tests |
+| (Beyond the brief) Watching it work | `tracing.py`, the `/stream` endpoints, the web console at `/ui` |
 
 ## Commands
 
@@ -199,12 +243,13 @@ with MemorySystem(Settings.from_env()) as memory:
 | `dream --user U \| --all-users [--light-only \| --auto]` | Run the Dreaming agent (`--auto`: the scheduler decides). Prints per-run stats and token usage, including cache reads |
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
-| `trace [ANSWER_ID]` | Each claim with its source turns, session dates and derived notes |
+| `trace [ANSWER_ID] [--pipeline]` | Each claim with its source turns, session dates and derived notes; `--pipeline` adds every step with its timing |
+| `eval plan\|run\|report\|download [--config F] [--name N] [--n N] [--systems A,B]` | LongMemEval: estimate, run (answer, grade, report; resumable), or rebuild a report. See [EVAL.md](EVAL.md) |
 | `skills list\|show\|approve\|reject\|sync [NAME\|ID] [--user U] [--all]` | Procedural memory: built-in and learned skills, their source notes and gate reports; approve or reject pending proposals |
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `forget --user U [--session S] [--yes]` | Delete a session or a user and everything derived from it (a dry run unless `--yes`) |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
-| `serve [--host H] [--port P]` | Run the HTTP API (docs at `/docs`) |
+| `serve [--host H] [--port P]` | Run the HTTP API (docs at `/docs`) and the web console (`/ui`) |
 | `openapi` | Print the HTTP API's OpenAPI schema |
 | `config` | Print the resolved configuration |
 
@@ -277,10 +322,15 @@ src/agent_memory/
     scheduler.py         when to dream: fixed or adaptive (learned) policy
     dreamer.py           orchestrates the passes
   agent/               answering: answerer, tools, provenance (segments + grounding), compaction
-  api/                 HTTP API (FastAPI): schemas, routers per resource, problem+json errors, auth, jobs
+  tracing.py           pipeline trace: one event per step, stored with each answer, streamable
+  api/                 HTTP API (FastAPI): schemas, routers per resource, problem+json errors, auth, jobs,
+                       server-sent events (streaming.py)
+  ui/                  web console (static HTML, CSS and JS; a client of the API)
+  eval/                LongMemEval: dataset, systems, grader, metrics, statistics, runs, reports
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
 skills/                built-in skills (one SKILL.md per skill)
+evals/                 evaluation configs (TOML): main run, ablations, offline smoke test
 scripts/demo.py        scripted walkthrough (separate processes, one database)
 docs/                  architecture notes, diagrams, API.md, openapi.json
 examples/              sample sessions
@@ -308,7 +358,8 @@ tests/                 offline test suite
 - An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra tool rounds, plus one grounding call
   (low effort) unless `AGENT_MEMORY_VERIFY_CLAIMS=0`.
 - `dream` prints token usage per route, including cache reads, so real costs show up as you run.
-- Measured figures for a benchmark run will be in `EVAL.md`.
+- `agent-memory eval plan` estimates the tokens of a benchmark run before anything is spent (about 20M input
+  tokens for the 60-question LongMemEval run). Measured figures will be in [EVAL.md](EVAL.md).
 
 ## Branches
 

@@ -33,7 +33,7 @@ from .. import __version__
 from ..config import Settings, load_dotenv
 from . import errors
 from .deps import require_api_key
-from .routes import answers, dreaming, health, memory, sessions, skills
+from .routes import answers, dreaming, evaluation, health, memory, sessions, skills
 from .runtime import Runtime
 
 TAGS = [
@@ -44,6 +44,7 @@ TAGS = [
     {"name": "skills", "description": "Procedural memory: built-in and learned skills, approvals."},
     {"name": "dreaming", "description": "Run the Dreaming agent; poll background jobs."},
     {"name": "forgetting", "description": "Delete a session or a user and everything derived from it (dry run by default)."},
+    {"name": "evaluation", "description": "LongMemEval results written by `agent-memory eval run` (read-only)."},
     {"name": "health", "description": "Liveness and readiness probes."},
 ]
 
@@ -92,7 +93,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     errors.install(app)
     app.include_router(health.router)
     protected = [Depends(require_api_key)]
-    for module in (sessions, answers, memory, skills, dreaming):
+    for module in (sessions, answers, memory, skills, dreaming, evaluation):
         app.include_router(module.router, prefix="/v1", dependencies=protected)
 
     app.mount("/ui", StaticFiles(directory=UI_DIR, html=True), name="ui")

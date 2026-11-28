@@ -1,0 +1,9 @@
+# Offline smoke test of the whole pipeline: stub model and judge, no API key, no cost.
+# The numbers mean nothing about memory quality.
+name = "smoke"
+dataset = "oracle"
+n = 12
+seed = 7
+systems = ["no-memory", "full-context", "rag-turns", "ours", "ours-no-dreaming", "ours-bm25"]
+llm = "offline"
+concurrency = 4

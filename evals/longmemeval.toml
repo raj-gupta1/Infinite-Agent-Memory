@@ -1,0 +1,24 @@
+# LongMemEval run. `uv run agent-memory eval plan` first: it prints sizes and a token estimate.
+# Then `uv run agent-memory eval run` (asks before spending; resumable).
+name = "longmemeval-s-60"
+dataset = "s"            # oracle (evidence sessions only) | s (~50 sessions, ~115k tokens per question) | m
+n = 60                   # questions, stratified by type with abstention as its own stratum; 0 = all 500
+seed = 7
+systems = ["no-memory", "full-context", "rag-turns", "ours"]
+reference = "ours"
+
+llm = "openai"
+model = "gpt-5.5"
+answer_effort = "medium"
+grader_model = "gpt-5.5"
+grader_effort = "low"
+
+rag_top_k = 20
+full_context_tokens = 120000
+concurrency = 4
+
+# Optional: $ per 1M tokens, to report cost. Fill in from your provider's current price list.
+# [pricing."gpt-5.5"]
+# input = 0.0
+# cached_input = 0.0
+# output = 0.0

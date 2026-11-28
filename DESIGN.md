@@ -53,6 +53,21 @@ file (`.memory/memory.db`), scoped by `user_id`.
 5. **Provenance check and record.** Code removes any claim that cites nothing, or cites a turn the model was
    not shown. The answer is stored with its evidence, so `agent-memory trace` can show every claim next to the
    turn it rests on.
+6. **Trace.** Every step above emits a trace event as it runs: the compaction decision, each search signal's
+   ranking, the fused evidence and its token budget, the prompt blocks in cache order, tool calls, the
+   model's raw segments and usage, each provenance verdict, and the answer. Dreaming does the same: the
+   scheduler's decision, each extracted session (proposed, applied and rejected operations), each deep-pass
+   step and the index update. The events are stored with the answer as its pipeline and can be streamed live.
+
+### Around the memory core
+
+Three parts sit outside the memory layers and use them only through their public interfaces:
+
+| Part | What it is | Why it is separate |
+|---|---|---|
+| **Tracing** (`tracing.py`) | A `Trace` object passed optionally through the answer and dreaming paths. Without one, the answer path records events into a private trace and stores them; dreaming records nothing | Watching must never change behaviour. A broken listener is dropped, and the pipeline carries on |
+| **Delivery** (`api/`, `ui/`) | The HTTP API, server-sent events for the `/stream` endpoints, and a web console that is a plain client of that API | The console shows only what the server reports, so it can't drift from the real pipeline |
+| **Evaluation** (`eval/`) | LongMemEval runs: systems, judge, metrics, reports (see [EVAL.md](EVAL.md)) | It drives the system through `MemorySystem` like any other caller, and builds one memory per question in its own file |
 
 ## 3. Key choices and why
 
@@ -244,12 +259,17 @@ The rule: every fact about past interactions that reaches the user is backed by 
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
 and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Segment-level provenance with a grounding
 check. In-session compaction with cited summaries. Forgetting with full cascade. Scripted walkthrough (`scripts/demo.py`).
-HTTP API (FastAPI, `docs/API.md`). Tests: 103, all offline.
+HTTP API (FastAPI, `docs/API.md`). Pipeline tracing with live streaming (server-sent events). A web console
+that shows every step as it runs. The evaluation pipeline on LongMemEval: no-memory, full-context and
+vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
+gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
+(`EVAL.md`). Tests: 121, all offline.
 
 **Next:**
-1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,
-   full-context and RAG baselines, ablations (BM25 vs vectors vs hybrid, no dreaming, notes-only, no
-   injected context, no tool search), and one command that rebuilds results from raw outputs.
-2. Deep dreaming through a batch API.
-3. Entity merging.
-4. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
+1. **Run the evaluation with the real model** (needs `OPENAI_API_KEY`; `eval plan` estimates about 20M input
+   tokens for the main 60-question run) and write the results into `EVAL.md`.
+2. The remaining evaluation variants: a periodic-summary baseline, and ablations for the injected context
+   alone, tool search, and the fixed vs adaptive schedule.
+3. Deep dreaming through a batch API.
+4. Entity merging.
+5. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.

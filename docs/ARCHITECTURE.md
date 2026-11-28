@@ -24,6 +24,19 @@ The prompt is ordered so that it caches well. That cuts input cost per session b
 | **Semantic memory** box became a **search index** | Semantic facts now live in the notes and wiki layers. Retrieval is a hybrid search the agent calls, not only a top-K prefetch. |
 | **Compaction** separated from the dreaming trigger | Compaction trims one session's context. The article explicitly excludes it from memory. Dreaming runs between sessions. |
 
+### Architecture changes since the first build
+
+The memory layers and the Dreaming agent are unchanged. Three parts were added around them:
+
+| Change | What it adds | Effect on the memory design |
+|---|---|---|
+| **Pipeline tracing** | Every step of answering and dreaming emits an event: compaction, each search signal, fusion, prompt blocks, tool calls, raw segments, provenance verdicts, and for dreaming each extracted session and deep-pass step. Events are stored with each answer and can be streamed live | None: tracing only observes. One knock-on: forgetting now also deletes answer records whose stored pipeline mentions a forgotten turn or note, because the trace quotes them |
+| **Delivery layer** | Server-sent-event endpoints (`.../stream`) and a web console at `/ui` that is a client of the HTTP API | None: the console shows what the server reports and holds no logic of its own |
+| **Evaluation package** | LongMemEval runs: baselines, ablations, official judge prompts with `gpt-5.5`, citation scoring against gold evidence | None: it uses the system like any caller, with one memory per question in its own database file |
+
+One fix came out of this work: the API's per-request SQLite connection may now move between threads, but is
+never used by two threads at once. The console's parallel requests exposed it.
+
 ## 2. Architecture at a glance
 
 ![Updated architecture](agent-memory-architecture.svg)
@@ -365,14 +378,17 @@ The article is a research write-up rather than a blueprint. It leaves open:
 Each design runs as its own system on the same benchmark (LongMemEval, a reproducible subset), with the same
 answer model:
 
-| Variant | Stands for |
-|---|---|
-| No memory | Lower bound |
-| Full history in the prompt | Replaying everything |
-| Vector top-K over turns | The Miro diagram's retrieval |
-| Periodic summaries + top-K | The Miro diagram's consolidation |
-| Full system | The merged design |
-| Full system minus one part: graph, vectors, deep pass, injected context, tool search, skills; and fixed vs adaptive schedule | What each addition contributes |
+| Variant | Stands for | Built |
+|---|---|---|
+| No memory | Lower bound | yes (`no-memory`) |
+| Full history in the prompt | Replaying everything | yes (`full-context`) |
+| Vector top-K over turns | The Miro diagram's retrieval | yes (`rag-turns`) |
+| Periodic summaries + top-K | The Miro diagram's consolidation | not yet |
+| Full system | The merged design | yes (`ours`) |
+| Full system minus one part | What each addition contributes | dreaming, graph, vectors, skills, grounding check: yes. Injected context alone, tool search, fixed vs adaptive schedule: not yet |
+
+The judge is `gpt-5.5` with the benchmark's official prompts. The method, the deviations from the official
+protocol and the cost estimate are in [EVAL.md](../EVAL.md).
 
 Results will be broken down by question type:
 - **Updated facts** test verification and supersession.

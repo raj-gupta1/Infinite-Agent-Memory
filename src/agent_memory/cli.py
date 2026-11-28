@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 from . import __version__
@@ -76,7 +77,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--session", help="one session (default: the whole user)")
     p.add_argument("--yes", action="store_true", help="actually delete (without it: a dry run that only reports)")
 
-    p = sub.add_parser("serve", help="run the HTTP API (FastAPI); docs at /docs")
+    p = sub.add_parser("eval", help="LongMemEval: plan, run (answer + grade + report) or rebuild a report")
+    p.add_argument("action", choices=["plan", "run", "report", "download"])
+    p.add_argument("target", nargs="?", help="report: the run directory (e.g. runs/longmemeval)")
+    p.add_argument("--config", default="evals/longmemeval.toml", help="eval settings (TOML)")
+    p.add_argument("--name", help="run name (directory under runs/)")
+    p.add_argument("--dataset", choices=["oracle", "s", "m"], help="LongMemEval file")
+    p.add_argument("--n", type=int, help="questions to sample (0 = all)")
+    p.add_argument("--systems", help="comma-separated systems to run")
+    p.add_argument("--yes", action="store_true", help="run: skip the confirmation (model calls cost money)")
+
+    p = sub.add_parser("serve", help="run the HTTP API (FastAPI); docs at /docs and a web console at /ui")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
 
@@ -115,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "dream" and args.all_users:
         return dream_all(settings, args)
+    if args.command == "eval":
+        return cmd_eval(args)
     if args.command in ("serve", "openapi"):
         from .api import create_app
 
@@ -132,6 +145,40 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # ---------------------------------------------------------------------- commands
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from .eval import EvalConfig
+    from .eval.dataset import download
+    from .eval.report import build_report
+    from .eval.run import plan, run
+
+    if args.action == "report":
+        if not args.target:
+            print("eval report needs the run directory, e.g. runs/longmemeval", file=sys.stderr)
+            return 2
+        build_report(Path(args.target))
+        print((Path(args.target) / "report.md").read_text())
+        return 0
+    config = EvalConfig.load(args.config if Path(args.config).exists() else None, name=args.name, dataset=args.dataset,
+                             n=args.n, llm=args.llm,
+                             systems=[s.strip() for s in args.systems.split(",")] if args.systems else None)
+    if args.action == "download":
+        print(download(config.dataset, config.data_dir))
+        return 0
+    summary = plan(config)
+    print(json.dumps(summary, indent=2))
+    if args.action == "plan":
+        return 0
+    if config.llm != "offline" and not args.yes:
+        answer = input(f"\nThis makes real model calls ({config.model}; judge {config.grader_model}), roughly "
+                       f"{summary['estimated_input_tokens_total']:,} input tokens plus outputs. Continue? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("cancelled")
+            return 1
+    run(config, progress=lambda line: print(line, flush=True))
+    print((config.run_dir / "report.md").read_text())
+    return 0
+
 
 def cmd_ingest(system: MemorySystem, args: argparse.Namespace) -> int:
     print(json.dumps(system.ingest(args.path).as_dict(), indent=2))

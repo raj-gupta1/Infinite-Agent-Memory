@@ -810,6 +810,59 @@ async function forget(dryRun) {
   } catch (err) { toast(err.message, true); }
 }
 
+/* ------------------------------------------------------------------ evaluation tab */
+
+const pct = (x) => (x == null ? '—' : `${(100 * x).toFixed(1)}%`);
+const EVAL_HELP = [
+  'uv run agent-memory eval plan            # sizes and a token estimate, no model calls',
+  'uv run agent-memory eval run             # LongMemEval with gpt-5.5 (asks before spending)',
+  'uv run agent-memory --llm offline eval run --config evals/smoke.toml   # free pipeline check',
+].join('\n');
+
+async function renderEval() {
+  const sel = $('#eval-run');
+  const body = $('#eval-body');
+  try {
+    const runs = await api('/eval/runs');
+    if (!runs.length) {
+      sel.replaceChildren();
+      body.replaceChildren(h('div', { class: 'card' }, h('p', null, 'No evaluation runs yet.'), pre(EVAL_HELP)));
+      return;
+    }
+    const current = sel.value || store.get('am.evalRun') || runs.at(-1).name;
+    sel.replaceChildren(...runs.map((r) => h('option', { value: r.name, selected: r.name === current },
+      `${r.name} · ${r.dataset} · ${r.questions} questions${r.llm === 'offline' ? ' · offline stub' : ''}`)));
+    const r = await api(`/eval/runs/${enc(sel.value)}`);
+    const systems = Object.values(r.systems);
+    const strata = [...new Set(systems.flatMap((s) => Object.keys(s.by_type)))].sort();
+    const bar = (x) => h('div', { class: 'bar-cell' }, h('div', { class: 'meter' }, h('div', { style: { width: `${(x || 0) * 100}%` } })), pct(x));
+    const cfg = r.manifest.config;
+    body.replaceChildren(...nodes(
+      cfg.llm === 'offline' ? h('div', { class: 'banner' }, 'Offline smoke run: the model and the judge are the deterministic stub. These numbers test the pipeline, not memory quality.') : null,
+      h('div', { class: 'card' }, h('h3', null, 'Accuracy'),
+        h('p', { class: 'muted' }, `${r.questions} questions from ${r.manifest.dataset.file} (revision ${r.manifest.dataset.revision.slice(0, 10)}), `
+          + `answer model ${cfg.llm === 'offline' ? 'offline stub' : cfg.model}, judge ${cfg.llm === 'offline' ? 'offline stub' : cfg.grader_model}, official LongMemEval judge prompts.`),
+        table(['system', 'accuracy', 'answerable', ...strata, 'errors'], systems.map((s) => [h('b', null, s.system), bar(s.accuracy), pct(s.accuracy_answerable),
+          ...strata.map((k) => (s.by_type[k] ? `${pct(s.by_type[k].accuracy)} (${s.by_type[k].n})` : '—')), s.errors]))),
+      Object.keys(r.comparisons).length ? h('div', { class: 'card' }, h('h3', null, `Compared with ${r.reference} (paired, same questions)`),
+        table(['system', `Δ accuracy (${r.reference} − system)`, '95% bootstrap CI', 'McNemar p', `only ${r.reference} right / only system right`],
+          Object.entries(r.comparisons).map(([k, c]) => [k, pct(c.bootstrap.diff), `[${pct(c.bootstrap.low)}, ${pct(c.bootstrap.high)}]`, c.mcnemar.p, `${c.mcnemar.only_a} / ${c.mcnemar.only_b}`]))) : null,
+      systems.some((s) => s.citations) ? h('div', { class: 'card' }, h('h3', null, 'Citations (answerable questions)'),
+        table(['system', 'answers citing', 'session precision', 'session recall', 'turn precision', 'turn recall'],
+          systems.filter((s) => s.citations).map((s) => [s.system, `${s.citations.answers_with_citations}/${s.citations.n}`, pct(s.citations.session_precision),
+            pct(s.citations.session_recall), pct(s.citations.turn_precision), pct(s.citations.turn_recall)]))) : null,
+      h('div', { class: 'card' }, h('h3', null, 'Retrieval, latency and tokens per question'),
+        table(['system', 'evidence sessions reaching the model', 'latency p50 / p95', 'input tokens (uncached + cached)', 'output tokens', 'cost'],
+          systems.map((s) => [s.system, pct(s.retrieval_session_recall), `${fmtMs(s.latency_ms.p50)} / ${fmtMs(s.latency_ms.p95)}`,
+            `${s.answer_tokens_per_question.input_tokens || 0} + ${s.answer_tokens_per_question.cache_read_input_tokens || 0}`,
+            s.answer_tokens_per_question.output_tokens || 0, s.answer_cost_per_question == null ? '—' : `$${s.answer_cost_per_question.toFixed(4)}`]))),
+      Object.keys(r.memory_builds).length ? h('div', { class: 'card' }, h('h3', null, 'Memory builds (once per user, before any question)'),
+        table(['build', 'questions', 'time', 'model calls', 'notes', 'cost'], Object.entries(r.memory_builds).map(([k, b]) => [k, b.questions, `${b.seconds_mean} s`,
+          b.llm_calls_mean, b.notes_mean, b.cost_per_question == null ? '—' : `$${b.cost_per_question.toFixed(3)}`]))) : null,
+      h('div', { class: 'card' }, h('h3', null, 'Deviations from the official protocol'), h('ul', null, r.manifest.deviations.map((d) => h('li', null, d))))));
+  } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
 /* ------------------------------------------------------------------ wiring */
 
 function refreshActiveTab() {
@@ -817,6 +870,7 @@ function refreshActiveTab() {
   if (tab === 'memory') renderMemory();
   else if (tab === 'dreaming') renderDreaming();
   else if (tab === 'data') renderData();
+  else if (tab === 'eval') renderEval();
 }
 
 function bind() {
@@ -849,6 +903,7 @@ function bind() {
   $('#ingest').addEventListener('click', () => ingest($('#ingest-text').value));
   $('#forget-dry').addEventListener('click', () => forget(true));
   $('#forget-real').addEventListener('click', () => forget(false));
+  $('#eval-run').addEventListener('change', (e) => { store.set('am.evalRun', e.target.value); renderEval(); });
   $('#forget-target').addEventListener('change', () => { $('#forget-real').disabled = true; $('#forget-result').replaceChildren(); });
 }
 

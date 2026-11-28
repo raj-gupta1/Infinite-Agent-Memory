@@ -3,6 +3,7 @@
 The memory system as a REST service, built with FastAPI. The OpenAPI schema is the reference:
 
 - **Interactive docs:** Swagger UI at `/docs`, ReDoc at `/redoc`, raw schema at `/openapi.json`.
+- **Web console:** `/ui` (and `/` redirects there). It uses only the endpoints below.
 - **Committed schema:** [openapi.json](openapi.json). `tests/test_api.py` checks that it matches the code.
   Regenerate it with `uv run agent-memory --llm offline openapi > docs/openapi.json`.
 
@@ -41,10 +42,16 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
 | GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript and compaction state |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/messages/stream` | The same, streamed: each pipeline step as it happens (SSE) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end` | End a session; dreaming runs (`auto` lets the scheduler decide) |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/end/stream` | The same, streamed: the scheduler's decision and each dreaming step (SSE) |
 | DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
 | POST | `/v1/users/{user_id}/ask` | One-shot question from memory |
-| GET | `/v1/users/{user_id}/answers/{answer_id}` | Trace an answer: each claim with its source turns and notes; removed statements with reasons |
+| POST | `/v1/users/{user_id}/ask/stream` | The same, streamed (SSE) |
+| GET | `/v1/users/{user_id}/answers` | A user's answers, newest first (paginated) |
+| GET | `/v1/users/{user_id}/answers/{answer_id}` | Trace an answer: each claim with its source turns and notes; removed statements with reasons; its `pipeline` |
+| GET | `/v1/users` | Users with memory, with counts |
+| GET | `/v1/users/{user_id}/turns?ids=a,b` | Transcript turns by id (to show what a citation points to) |
 | GET | `/v1/users/{user_id}/notes` | Memory notes (`status=active\|all`, paginated) |
 | GET | `/v1/users/{user_id}/notes/{note_id}` | A note with its source turns and version history |
 | GET | `/v1/users/{user_id}/graph` | Memory graph, or the neighbourhood of `?query=` |
@@ -58,7 +65,11 @@ can share one database (WAL mode). The one exception is background job *status* 
 | POST | `/v1/users/{user_id}/skills/{skill_id}/approve` | Approve a pending proposal |
 | POST | `/v1/users/{user_id}/skills/{skill_id}/reject` | Reject a pending proposal |
 | POST | `/v1/users/{user_id}/dream` | Run dreaming (`deep`, `light` or `auto`); `background: true` returns 202 with a job |
+| POST | `/v1/users/{user_id}/dream/stream` | The same, streamed: each extracted session and each deep-pass step (SSE) |
+| GET | `/v1/users/{user_id}/dream/runs` | Dreaming history, the scheduler's signals, learned threshold and next decision |
 | GET | `/v1/jobs/{job_id}` | Background job status and result |
+| GET | `/v1/eval/runs` | Evaluation runs found under `runs/` (or `AGENT_MEMORY_RUNS_DIR`) |
+| GET | `/v1/eval/runs/{name}` | One run's `results.json` |
 
 ## Walkthrough with curl
 
@@ -88,6 +99,48 @@ curl -s $BASE/v1/jobs/<job id from the previous response>
 # 6. Forget a session: a dry run first, then for real
 curl -s -X DELETE "$BASE/v1/users/alice/sessions/demo-s1"
 curl -s -X DELETE "$BASE/v1/users/alice/sessions/demo-s1?dry_run=false"
+```
+
+## Watching the pipeline (server-sent events)
+
+Each `/stream` endpoint takes the same body as its plain counterpart and answers with `text/event-stream`:
+
+```
+event: step
+data: {"step": "signals", "title": "Search signals", "at_ms": 3.1, "data": {"rankings": {...}, "duration_ms": 2.4}}
+
+event: step
+data: {"step": "fusion", "title": "Fused evidence (RRF)", "at_ms": 3.6, "data": {"notes": [...], "turns": [...], "used_tokens": 510}}
+...
+event: done
+data: <the plain endpoint's response body>
+```
+
+If the work fails, the last event is `event: error` with `{title, status, detail}`. Ownership is checked before
+the stream starts, so a wrong user or session is still a plain 404.
+
+| Step | When |
+|---|---|
+| `logged` | the user's turn, and later the reply, were appended to the transcript |
+| `message` | the question and the date used |
+| `session` | session context: turns, budget, whether this message compacted the session, the summary |
+| `signals` | each search signal's ranked ids per layer (BM25, vectors, graph) and the graph relations found |
+| `fusion` | the fused evidence with scores, and the token budget used |
+| `context` | the prompt blocks in cache order with sizes, skills and tools offered, citable turns |
+| `tool` | a tool call (`memory_search`, `load_skill`, `memory_write`) with its result, as it happens |
+| `model` | the model's raw segments, usage (including cache reads), stop reason, duration |
+| `check` | the structural check: each segment kept or removed, with the reason |
+| `ground` | the grounding check's verdicts and removals |
+| `answer` | the final answer, claims and removed statements |
+| `schedule`, `adapt` | dreaming: the scheduler's signals and decision; the learned threshold after a deep pass |
+| `light`, `extract`, `light_done` | the light pass: pending sessions; per session, proposed, applied and rejected operations |
+| `deep`, `verify_notes`, `verify`, `pages`, `skills`, `core`, `deep_done` | the deep pass, step by step (`core` carries the new injected context) |
+| `index` | the vector index update |
+
+The answer's events are also stored: `GET /v1/users/{user_id}/answers/{answer_id}` returns them as `pipeline`.
+
+```bash
+curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '{"content": "When is the Atlas launch?"}'
 ```
 
 ## Responses worth knowing
