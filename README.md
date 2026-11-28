@@ -19,7 +19,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 42 tests, offline, about 1 second
+uv run pytest          # 51 tests, offline, about 1 second
 ```
 
 The default backend is OpenAI. Set your key in your shell (`export OPENAI_API_KEY=...`) and choose the
@@ -70,6 +70,7 @@ the deep pass at the end.
 | Command | What it does |
 |---|---|
 | `ingest PATH` | Load sessions (JSON list or JSONL) into transcripts. Idempotent |
+| `index [--user U]` | Embed new or changed turns, notes and pages for vector search (also runs lazily before each search) |
 | `dream --user U [--light-only]` | Run the Dreaming agent. Prints per-run stats and token usage, including cache reads |
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream none\|light\|deep]` | A live session. Every turn is logged |
@@ -79,14 +80,17 @@ the deep pass at the end.
 
 Global options:
 - `--db PATH` (default `.memory/memory.db`, or `$AGENT_MEMORY_DB`);
-- `--llm openai|anthropic|offline` (default `openai`, or `$AGENT_MEMORY_LLM`).
+- `--llm openai|anthropic|offline` (default `openai`, or `$AGENT_MEMORY_LLM`);
+- `--retrieval hybrid|bm25|vector` (default `hybrid`, or `$AGENT_MEMORY_RETRIEVAL`).
 
 Other settings come from environment variables, all read in `src/agent_memory/config.py`:
 - `AGENT_MEMORY_MODEL` and `AGENT_MEMORY_REASONING`;
 - `AGENT_MEMORY_ANSWER_EFFORT` and `AGENT_MEMORY_DREAM_EFFORT`;
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
-- `AGENT_MEMORY_MAX_TOOL_ROUNDS`.
+- `AGENT_MEMORY_MAX_TOOL_ROUNDS`;
+- `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
+  `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`.
 
 ## Input format
 
@@ -107,7 +111,8 @@ src/agent_memory/
   ingest.py       session ingestion and live turn logging
   dreaming.py     the Dreaming agent: light pass (extract/reconcile), deep pass (verify, pages, core)
   staging.py      plain-code checks applied to everything dreaming proposes
-  retrieval.py    hybrid BM25 retrieval with note-to-turn expansion and an evidence budget
+  retrieval.py    hybrid retrieval: BM25 + vector rankings fused (RRF), note-to-turn expansion, evidence budget
+  embeddings.py   text-embedding-3-small embedder, vector cache and per-user index in SQLite, cosine search
   agent.py        answering with memory_search / memory_write tools
   provenance.py   claim validation and the abstention rule
   llm.py          model interface + Claude backend; usage log

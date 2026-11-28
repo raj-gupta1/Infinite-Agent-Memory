@@ -86,7 +86,8 @@ def test_tool_search_evidence_becomes_citable(demo_store):
                stop_reason="end_turn", usage=tool_use.usage, model="claude-opus-5-5")
     calls = []
     client = NS(beta=NS(messages=NS(create=lambda **kw: calls.append(kw) or [tool_use, final][len(calls) - 1])))
-    settings = Settings(max_tool_rounds=1)  # the question shares no words with the marathon turn
+    # BM25 only: the question shares no words with the marathon turn, so only the tool finds it
+    settings = Settings(max_tool_rounds=1, retrieval="bm25")
     agent = MemoryAgent(demo_store, AnthropicLLM(settings, client=client), settings)
     answer = agent.answer("alice", "What sport am I preparing for?")
     assert [c.turn_ids for c in answer.claims] == [["demo-s2:t2"]]
