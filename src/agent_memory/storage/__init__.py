@@ -6,6 +6,7 @@
     store.notes         memory notes, source links, version history (BM25)
     store.pages         wiki pages per entity (BM25)
     store.core          injected context, versioned
+    store.graph         entities, aliases, dated relations (BM25 + bounded walk)
     store.vectors       embedding cache + per-user vector index
     store.runs          dreaming runs, processed sessions, scheduler state
     store.answers       answer records for provenance tracing
@@ -17,9 +18,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import answers, notes, representations, runs, transcripts, vectors
+from . import answers, graph, notes, representations, runs, transcripts, vectors
 from .answers import AnswerRepository
 from .database import SCHEMA_VERSION, ConflictError, Database, now_iso
+from .graph import GraphRepository, normalise_name
 from .notes import NoteRepository, is_note_id, note_id, note_seq
 from .representations import CoreMemoryRepository, PageRepository
 from .runs import DreamRunRepository
@@ -33,13 +35,14 @@ class MemoryStore:
     def __init__(self, path: str | Path):
         self.db = Database(path)
         self.db.executescript("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
-        for module in (transcripts, notes, representations, runs, vectors, answers):
+        for module in (transcripts, notes, representations, graph, runs, vectors, answers):
             self.db.executescript(module.SCHEMA)
         self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         self.transcripts = TranscriptRepository(self.db)
         self.notes = NoteRepository(self.db, self.transcripts)
         self.pages = PageRepository(self.db)
         self.core = CoreMemoryRepository(self.db)
+        self.graph = GraphRepository(self.db)
         self.vectors = VectorRepository(self.db)
         self.runs = DreamRunRepository(self.db, self.transcripts)
         self.answers = AnswerRepository(self.db)
@@ -71,5 +74,5 @@ class MemoryStore:
 __all__ = [
     "MemoryStore", "Database", "ConflictError", "now_iso", "note_id", "note_seq", "is_note_id",
     "TranscriptRepository", "NoteRepository", "PageRepository", "CoreMemoryRepository",
-    "VectorRepository", "DreamRunRepository", "AnswerRepository",
+    "VectorRepository", "DreamRunRepository", "AnswerRepository", "GraphRepository", "normalise_name",
 ]
