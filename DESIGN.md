@@ -74,9 +74,11 @@ file (`.memory/memory.db`), scoped by `user_id`.
 - Keeping it fixed during a session also keeps it byte-identical, so it is served from the prompt cache.
 
 **Cache-ordered prompts.**
-- Every request is laid out from most to least stable: frozen route instructions (cache breakpoint 1), the
-  user's injected context (breakpoint 2), then volatile evidence and the question, with automatic caching for
-  the growing tail.
+- Every request is laid out from most to least stable: frozen route instructions, then the user's injected
+  context, then volatile evidence and the question.
+- OpenAI caches matching prompt prefixes automatically, and a stable `prompt_cache_key` per prefix routes
+  repeat requests to the same cache. The Claude backend marks the same two blocks as explicit cache
+  breakpoints.
 - Nothing variable (dates, ids, retrieved text) enters the system prompt.
 - `docs/ARCHITECTURE.md` section 6 works through the cost: about 88% less input cost per 30-turn session.
 
@@ -95,9 +97,11 @@ prompts state the purpose and leave salience to the model.
 - The store survives restarts by construction and can be inspected with any SQLite client.
 - Embeddings are deliberately left out of the first version, so the evaluation can measure what they add.
 
-**Our own loop on the Messages API.** A managed memory store would hide exactly what this project is meant to
-design and evaluate. Owning the loop also makes runs reproducible: every model call goes through one
-structured-output function with per-route usage logging.
+**Our own agent loop behind a provider-neutral interface.** A hosted memory product would hide exactly what
+this project is meant to design and evaluate. Every model call goes through one `structured()` function with
+strict JSON-schema output and per-route usage logging (including cached tokens). That makes runs reproducible
+and lets the provider change without touching memory logic. OpenAI is the default; Claude is an alternative
+backend.
 
 ## 4. Provenance
 
@@ -127,7 +131,7 @@ recall against benchmark gold evidence.
 | Remove unsupported claims | Hard provenance guarantee | Occasionally drops a correct claim the model failed to cite |
 | BM25 only (no vectors yet) | No embedding service; deterministic | Misses paraphrases with no shared words. `memory_search` lets the model retry with other words |
 | Injected context fixed for a session | Cache hits; no mid-session drift | New facts reach it only at the next session. In-session they are reached through retrieval |
-| Opus 5.5 by default | Strongest judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`) |
+| One strong model for every route | Best judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`); a cheaper model for dreaming is a planned experiment |
 
 ## 6. Failure modes
 
@@ -151,8 +155,8 @@ recall against benchmark gold evidence.
 ## 7. Status and next steps
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
-answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. Tests: 35, all
-offline.
+answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
+and Claude backends. Tests: 42, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,

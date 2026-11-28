@@ -14,16 +14,17 @@ Persistent, provenance-first memory for LLM agents:
 
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the dependencies: `anthropic`,
-`pydantic`, and `pytest` for development.
+Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the dependencies: `openai`,
+`anthropic` (optional backend), `pydantic`, and `pytest` for development.
 
 ```bash
 uv sync
-uv run pytest          # 35 tests, offline, about 1 second
+uv run pytest          # 42 tests, offline, about 1 second
 ```
 
-To use Claude, set an API key in your shell (`export ANTHROPIC_API_KEY=...`). The default model is
-`claude-opus-5-5`.
+The default backend is OpenAI. Set your key in your shell (`export OPENAI_API_KEY=...`) and choose the
+model with `AGENT_MEMORY_MODEL` (default `gpt-5.5`). If the model doesn't accept `reasoning_effort`, set
+`AGENT_MEMORY_REASONING=0`. To use Claude instead, pass `--llm anthropic` and set `ANTHROPIC_API_KEY`.
 
 Without a key, add `--llm offline` (or `export AGENT_MEMORY_LLM=offline`) to use the deterministic stub
 model. It runs every command end to end, but its answers are crude. It exists for tests and demos, not for
@@ -78,10 +79,10 @@ the deep pass at the end.
 
 Global options:
 - `--db PATH` (default `.memory/memory.db`, or `$AGENT_MEMORY_DB`);
-- `--llm anthropic|offline`.
+- `--llm openai|anthropic|offline` (default `openai`, or `$AGENT_MEMORY_LLM`).
 
 Other settings come from environment variables, all read in `src/agent_memory/config.py`:
-- `AGENT_MEMORY_MODEL`;
+- `AGENT_MEMORY_MODEL` and `AGENT_MEMORY_REASONING`;
 - `AGENT_MEMORY_ANSWER_EFFORT` and `AGENT_MEMORY_DREAM_EFFORT`;
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
@@ -109,7 +110,8 @@ src/agent_memory/
   retrieval.py    hybrid BM25 retrieval with note-to-turn expansion and an evidence budget
   agent.py        answering with memory_search / memory_write tools
   provenance.py   claim validation and the abstention rule
-  llm.py          Claude client: structured output, cache-ordered prompts, fallbacks, usage log
+  llm.py          model interface + Claude backend; usage log
+  openai_llm.py   OpenAI backend (default): strict structured output, tool loop, prompt_cache_key
   prompts.py      frozen instructions and output schemas for every model route
   fake_llm.py, offline_routes.py   deterministic stub model for tests and key-less demos
   cli.py          the agent-memory command
