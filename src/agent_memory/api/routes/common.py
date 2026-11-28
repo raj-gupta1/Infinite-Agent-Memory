@@ -40,7 +40,8 @@ def context_state(system: MemorySystem, session_id: str) -> ContextState:
 
 def session_summary(system: MemorySystem, session: Session) -> SessionSummary:
     turns = system.store.transcripts.session_turns(session.id)
-    first = next((t.content for t in turns if t.role == "user"), None)
+    first = session.metadata.get("title") or next((t.content for t in turns if t.role == "user"), None)
     title = (" ".join(first.split())[:77] + ("…" if len(" ".join(first.split())) > 77 else "")) if first else None
+    kind = "document" if session.metadata.get("kind") == "document" else "chat"
     return SessionSummary(id=session.id, user_id=session.user_id, started_at=session.started_at, turns=len(turns),
-                          title=title, last_at=turns[-1].ts if turns else None)
+                          title=title, last_at=turns[-1].ts if turns else None, kind=kind)

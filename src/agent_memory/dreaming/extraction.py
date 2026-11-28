@@ -1,7 +1,7 @@
 """Light pass: extract and reconcile notes for each new session.
 
-For one session the model sees its turns and the existing notes they may
-touch, and proposes operations (add / supersede / confirm / retract). Each
+For one session the model sees its turns (only the new ones, when the session
+continued after an earlier pass) and the existing notes they may touch, and proposes operations (add / supersede / confirm / retract). Each
 operation goes through staging, and the survivors commit in one transaction
 together with marking the session processed. Sessions of one user run in
 date order, because a later session may supersede what an earlier one said.
@@ -32,7 +32,8 @@ class LightPass:
             pending = [s for s in pending if s.id in wanted]
         self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending])
         for session in pending:
-            turns = self.store.transcripts.session_turns(session.id)
+            # a session that continued after an earlier pass: extract only what was added since
+            turns = self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
             if not turns:
                 self.store.runs.mark_processed(session.id, PASS, stats.run_id)
                 continue

@@ -15,17 +15,19 @@
         <div class="brand"><span class="logo"></span><span>Agent Memory</span></div>
         <button id="close-sidebar" class="icon-btn only-mobile" aria-label="Close sidebar" data-icon="close"></button>
       </div>
-      <div id="profiles" class="profile-switch" role="radiogroup" aria-label="Profile"></div>
-      <div id="profile-hint" class="profile-hint"></div>
       <button id="new-chat" class="side-action" data-icon-left="edit">New chat</button>
       <button class="side-link" data-view="demo" data-profile="demo" data-icon-left="spark">Guided demo</button>
-      <div class="side-label">Chats</div>
+      <div id="chats-label" class="side-label">Chats</div>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="side-bottom">
         <button class="side-link" data-view="memory" data-icon-left="brain">Memory</button>
         <button class="side-link" data-view="dreaming" data-icon-left="moon">Dreaming</button>
         <button class="side-link" data-view="data" data-icon-left="database">Data</button>
         <button class="side-link" data-view="eval" data-profile="demo" data-icon-left="chart">Evaluation</button>
+        <div class="profile-wrap">
+          <div id="profile-menu" class="profile-menu" role="menu" hidden></div>
+          <button id="profile-button" class="profile-button" aria-haspopup="menu" title="Switch profile"></button>
+        </div>
         <div id="backend" class="backend"></div>
       </div>
     </aside>
@@ -40,7 +42,6 @@
         <div class="top-actions" id="chat-actions">
           <button id="context-meter" class="ctx" hidden title="How much of the session's context budget the next prompt uses"></button>
           <button id="compact" class="btn ghost" hidden title="Summarise earlier turns now (like /compact)">Compact</button>
-          <button id="end-session" class="btn ghost" title="End the session: dreaming turns it into memory">End session</button>
           <button id="toggle-pipeline" class="btn ghost" data-icon-left="flow">Pipeline</button>
         </div>
       </header>
@@ -52,11 +53,12 @@
           <div class="composer-box">
             <textarea id="message-input" rows="1" placeholder="Message your agent…" aria-label="Message"></textarea>
             <div class="composer-row">
-              <span id="composer-hint" class="muted small"></span>
+              <span class="composer-left"><button id="add-memory" class="add-btn" type="button" title="Add notes, a document or past conversations to memory" data-icon-left="plus">Add to memory</button>
+              <span id="composer-hint" class="muted small"></span></span>
               <button id="send" class="send" type="submit" aria-label="Send" data-icon="up"></button>
             </div>
           </div>
-          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is remembered when the session ends.</p>
+          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is remembered as you go.</p>
         </form>
       </section>
 
@@ -71,6 +73,8 @@
     <aside id="drawer" class="drawer" hidden>
       <div class="drawer-head">
         <h2 id="pipeline-title">Pipeline</h2>
+        <span class="spacer"></span>
+        <button id="expand-drawer" class="icon-btn" aria-label="Wider pipeline panel" title="Wider / narrower" data-icon="expand"></button>
         <button id="close-drawer" class="icon-btn" aria-label="Close pipeline" data-icon="close"></button>
       </div>
       <div id="pipeline" class="pipe drawer-pipe"></div>

@@ -62,10 +62,17 @@ class DreamRunRepository:
                         (session_id, pass_name, run_id, now_iso()))
 
     def unprocessed_sessions(self, user_id: str, pass_name: str) -> list[Session]:
+        """Sessions the pass has not seen, or that gained turns since it last processed them
+        (a chat that continues after dreaming ran)."""
         done = {r[0] for r in self.db.execute(
             "SELECT p.session_id FROM processed_sessions p JOIN sessions s ON s.id = p.session_id"
-            " WHERE p.pass = ? AND s.user_id = ?", (pass_name, user_id))}
+            " WHERE p.pass = ? AND s.user_id = ? AND NOT EXISTS"
+            " (SELECT 1 FROM turns t WHERE t.session_id = p.session_id AND t.created_at > p.at)", (pass_name, user_id))}
         return [s for s in self.transcripts.list_sessions(user_id) if s.id not in done]
+
+    def processed_at(self, session_id: str, pass_name: str) -> str | None:
+        row = self.db.execute("SELECT at FROM processed_sessions WHERE session_id = ? AND pass = ?", (session_id, pass_name)).fetchone()
+        return row[0] if row else None
 
     def processed_since(self, user_id: str, pass_name: str, since: str | None) -> int:
         sql = ("SELECT COUNT(*) FROM processed_sessions p JOIN sessions s ON s.id = p.session_id"

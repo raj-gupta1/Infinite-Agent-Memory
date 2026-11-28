@@ -125,6 +125,92 @@
         }
       }
     },
+    "/v1/users/{user_id}/memory": {
+      "post": {
+        "tags": [
+          "sessions",
+          "ingestion"
+        ],
+        "summary": "Add a note or document to memory",
+        "description": "Stores free text (notes, a pasted document) as a new session of the user, one turn per\nparagraph, so it is searchable at once and citable like any conversation. Run dreaming\n(light, with this `session_id`) to extract notes and graph relations from it.",
+        "operationId": "add_memory_v1_users__user_id__memory_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMemory"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddMemoryResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/sessions": {
       "post": {
         "tags": [
@@ -3012,6 +3098,57 @@
   },
   "components": {
     "schemas": {
+      "AddMemory": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "description": "notes, a document, anything to remember; paragraphs become turns"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "AddMemory"
+      },
+      "AddMemoryResult": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "turns_added": {
+            "type": "integer",
+            "title": "Turns Added"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "turns_added",
+          "title"
+        ],
+        "title": "AddMemoryResult"
+      },
       "AnswerList": {
         "properties": {
           "items": {
@@ -3401,6 +3538,21 @@
             "type": "boolean",
             "title": "Background",
             "default": false
+          },
+          "session_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Ids",
+            "description": "light mode only: process just these sessions"
           }
         },
         "type": "object",
@@ -4362,7 +4514,7 @@
               }
             ],
             "title": "Title",
-            "description": "the session's first user message, shortened"
+            "description": "the document's title, or the session's first user message, shortened"
           },
           "last_at": {
             "anyOf": [
@@ -4375,6 +4527,16 @@
             ],
             "title": "Last At",
             "description": "time of the latest turn"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "document"
+            ],
+            "title": "Kind",
+            "description": "document: added with POST /memory",
+            "default": "chat"
           },
           "transcript": {
             "items": {
@@ -4522,7 +4684,7 @@
               }
             ],
             "title": "Title",
-            "description": "the session's first user message, shortened"
+            "description": "the document's title, or the session's first user message, shortened"
           },
           "last_at": {
             "anyOf": [
@@ -4535,6 +4697,16 @@
             ],
             "title": "Last At",
             "description": "time of the latest turn"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "document"
+            ],
+            "title": "Kind",
+            "description": "document: added with POST /memory",
+            "default": "chat"
           }
         },
         "type": "object",

@@ -38,6 +38,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/healthz` | Liveness |
 | GET | `/readyz` | Readiness: database reachable; reports backend, model, embedder, and the names of any missing API key variables |
 | POST | `/v1/ingest` | Load past sessions (idempotent) |
+| POST | `/v1/users/{user_id}/memory` | Add a note or document: one turn per paragraph, searchable at once; then dream it with `mode: light` and its `session_ids` |
 | POST | `/v1/users/{user_id}/sessions` | Start a live session |
 | GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
 | GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript, compaction state, and context usage (`context`: tokens the session adds to the next prompt, against the budget) |
@@ -65,7 +66,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/users/{user_id}/skills/{skill_id}` | A skill with its gate report |
 | POST | `/v1/users/{user_id}/skills/{skill_id}/approve` | Approve a pending proposal |
 | POST | `/v1/users/{user_id}/skills/{skill_id}/reject` | Reject a pending proposal |
-| POST | `/v1/users/{user_id}/dream` | Run dreaming (`deep`, `light` or `auto`); `background: true` returns 202 with a job |
+| POST | `/v1/users/{user_id}/dream` | Run dreaming (`deep`, `light` or `auto`); `background: true` returns 202 with a job; `session_ids` limits a light pass to those sessions |
 | POST | `/v1/users/{user_id}/dream/stream` | The same, streamed: each extracted session and each deep-pass step (SSE) |
 | GET | `/v1/users/{user_id}/dream/runs` | Dreaming history, the scheduler's signals, learned threshold and next decision |
 | GET | `/v1/jobs/{job_id}` | Background job status and result |
