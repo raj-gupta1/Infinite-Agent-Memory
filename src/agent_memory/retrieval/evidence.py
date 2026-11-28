@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..domain import Note, Page, Turn
+from ..domain import Note, Page, Relation, Turn
 from ..storage import MemoryStore
 
 
@@ -13,6 +13,7 @@ class Evidence:
     turns: list[Turn] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
     pages: list[Page] = field(default_factory=list)
+    relations: list[Relation] = field(default_factory=list)
 
     @property
     def turn_ids(self) -> set[str]:
@@ -27,6 +28,8 @@ class Evidence:
         self.notes.extend(n for n in other.notes if n.id not in have_notes)
         have_pages = {p.id for p in self.pages}
         self.pages.extend(p for p in other.pages if p.id not in have_pages)
+        have_rel = {r.id for r in self.relations}
+        self.relations.extend(r for r in other.relations if r.id not in have_rel)
         return new_turns
 
 
@@ -50,6 +53,9 @@ def format_evidence(store: MemoryStore, evidence: Evidence) -> str:
             when = f"; event {n.event_date}" if n.event_date else ""
             lines.append(f"[{n.id}] {n.entity}: {n.text} (sources: {', '.join(n.source_turn_ids)}{when}{state})")
         parts.append("Memory notes:\n" + "\n".join(lines))
+    if evidence.relations:
+        lines = [f"[{r.id}] {r.render()} (sources: {', '.join(r.source_turn_ids)})" for r in evidence.relations]
+        parts.append("Memory graph (links between people, places and things):\n" + "\n".join(lines))
     if evidence.pages:
         parts.append("Memory pages:\n" + "\n\n".join(f"## {p.title}\n{p.body}" for p in evidence.pages))
     if evidence.turns:

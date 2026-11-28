@@ -92,6 +92,10 @@ class Settings:
     embedder: str = ""
     embedding_model: str = "text-embedding-3-small"
     embedding_dims: int = 0  # 0 = the model's full dimension
+    # Memory graph as an extra retrieval signal (entities + dated relations).
+    graph: bool = True
+    graph_hops: int = 2
+    graph_relations_k: int = 20
 
     # Parallel model/embedding calls (deep-pass steps, many users at once).
     concurrency: int = 8
@@ -120,6 +124,8 @@ class Settings:
             embedder=e("AGENT_MEMORY_EMBEDDER", ""),
             embedding_model=e("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
             embedding_dims=_env_int("AGENT_MEMORY_EMBEDDING_DIMS", 0),
+            graph=e("AGENT_MEMORY_GRAPH", "1").lower() not in ("0", "false", "no"),
+            graph_hops=_env_int("AGENT_MEMORY_GRAPH_HOPS", 2),
             concurrency=_env_int("AGENT_MEMORY_CONCURRENCY", 8),
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),

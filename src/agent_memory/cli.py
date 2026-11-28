@@ -60,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("pages", help="a user's wiki pages")
     p.add_argument("--user", required=True)
 
+    p = sub.add_parser("graph", help="a user's memory graph: entities and dated relations")
+    p.add_argument("--user", required=True)
+    p.add_argument("--query", help="show only the neighbourhood of what this text mentions")
+    p.add_argument("--all", action="store_true", help="include superseded and retracted relations")
+
     p = sub.add_parser("ask", help="answer one question from memory, with citations")
     p.add_argument("--user", required=True)
     p.add_argument("question")
@@ -180,6 +185,22 @@ def cmd_pages(system: MemorySystem, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_graph(system: MemorySystem, args: argparse.Namespace) -> int:
+    graph = system.store.graph
+    if args.query:
+        relations = graph.neighbourhood(args.user, args.query, hops=system.settings.graph_hops)
+    else:
+        relations = graph.relations_for_user(args.user, status=None if args.all else "active")
+        entities = graph.entities_for_user(args.user)
+        print(f"{len(entities)} entities: " + ", ".join(
+            e.name + (f" (aka {', '.join(a for a in e.aliases if a != e.name.lower())})" if len(e.aliases) > 1 else "")
+            for e in entities))
+    for r in relations:
+        hop = f"hop {r.hop}  " if args.query else ""
+        print(f"{r.id:>6}  {hop}{r.render()}  <- {r.note_id}: {', '.join(r.source_turn_ids)}")
+    return 0
+
+
 def cmd_ask(system: MemorySystem, args: argparse.Namespace) -> int:
     answer = system.ask(args.user, args.question, now=args.now)
     print(answer.model_dump_json(indent=2) if args.json else render_answer(answer))
@@ -239,7 +260,7 @@ def cmd_chat(system: MemorySystem, args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "ingest": cmd_ingest, "stats": cmd_stats, "dream": cmd_dream, "index": cmd_index, "notes": cmd_notes,
-    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
+    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "graph": cmd_graph, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
 }
 
 

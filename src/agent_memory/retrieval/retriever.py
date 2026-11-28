@@ -5,8 +5,12 @@ similarity over embeddings; see embeddings/):
   - notes  (distilled facts; each expands to the turns it cites)
   - pages  (wiki pages; the whole picture of an entity)
   - turns  (raw transcripts; catch what dreaming did not extract)
+and the memory graph adds a third ranking: relations around the entities the
+message mentions (up to `graph_hops` links away), each pointing to its note
+and source turns. That is how a question about "my daughter" reaches a turn
+that only says "Priya".
 
-The two rankings of each layer are fused with RRF. Turn candidates from
+The rankings of each layer are fused with RRF. Turn candidates from
 direct search and from note expansion are merged the same way, then cut to
 the evidence token budget. The model always sees turns, because claims
 must cite turns.
@@ -42,6 +46,11 @@ class Retriever:
             out["note"].append([n.id for n, _ in self.store.notes.search(user_id, query, k=s.notes_k, include_inactive=True)])
             out["turn"].append([t.id for t, _ in self.store.transcripts.search(user_id, query, k=s.turns_k)])
             out["page"].append([p.id for p, _ in self.store.pages.search(user_id, query, k=s.pages_k)])
+        if s.graph:
+            relations = self.store.graph.neighbourhood(user_id, query, hops=s.graph_hops, limit=s.graph_relations_k)
+            out["relations"] = relations  # type: ignore[assignment]
+            out["note"].append(list(dict.fromkeys(r.note_id for r in relations if r.note_id)))
+            out["turn"].append(list(dict.fromkeys(t for r in relations for t in r.source_turn_ids)))
         if self.index is not None:
             self.index.sync(user_id)
             qvec = self.index.embed_query(query)
@@ -73,7 +82,8 @@ class Retriever:
         ranked = sorted((tid for tid in scores if tid not in exclude), key=lambda tid: -scores[tid])
 
         turns_by_id = {t.id: t for t in self.store.transcripts.get_turns(ranked)}
-        used = sum(estimate_tokens(n.text) + 12 for n in notes) + sum(estimate_tokens(p.body) for p in pages)
+        used = (sum(estimate_tokens(n.text) + 12 for n in notes) + sum(estimate_tokens(p.body) for p in pages)
+                + sum(estimate_tokens(r.render()) + 8 for r in rankings.get("relations", [])))  # type: ignore[union-attr]
         chosen: list[Turn] = []
         for tid in ranked:
             turn = turns_by_id.get(tid)
@@ -86,4 +96,5 @@ class Retriever:
             used += cost
         if notes:
             self.store.notes.touch(n.id for n in notes)
-        return Evidence(turns=chosen, notes=notes, pages=pages)
+        relations = rankings.get("relations", [])
+        return Evidence(turns=chosen, notes=notes, pages=pages, relations=relations)  # type: ignore[arg-type]
