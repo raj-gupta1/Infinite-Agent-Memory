@@ -156,6 +156,7 @@ class Claim(BaseModel):
 
     text: str
     turn_ids: list[str] = Field(default_factory=list)
+    reason: str | None = None  # set when the provenance check removed it
 
 
 class Answer(BaseModel):

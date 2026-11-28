@@ -15,37 +15,74 @@ context (a briefing written between sessions, shown below these instructions) an
 current message (transcript turns, each with an id and a date, plus notes, pages and graph links distilled
 from them; a graph link such as "user --has_daughter--> Priya" lets you connect facts across sessions).
 
-Answer the user's message. Every claim you make about past interactions must be traceable, so list each such
-claim separately with the ids of the transcript turns that show it (cite turn ids like "s12:t4", not note or
-relation ids; their sources tell you which turns to cite). Claims that are not about the past, such as general knowledge
-or advice, need no citation and should not be listed.
+Write your reply as a list of segments, in the order the user should read them; the reply the user sees is
+exactly these segments joined together. Mark each segment:
+- memory: it states something from past interactions (what the user said, did, prefers or planned, or what
+  you told them). Cite the ids of the transcript turns that show it, like "s12:t4" (not note or relation ids;
+  their sources tell you which turns to cite). Keep one fact per memory segment.
+- general: everything else (greetings, reasoning steps, general knowledge, advice). No citations.
+Every fact about the past must be in a memory segment with its citation; a memory segment that cannot be
+cited, or a past fact hidden in a general segment, is removed before the user sees the reply.
 
 Skills are procedures for kinds of requests. The skills index lists them by name with when to use each; when
 one applies, call load_skill to read it before answering, and follow it. If the evidence does not show the
-answer, say you don't know or don't remember instead of guessing, and set
-abstain to true. When something changed over time, give the latest state unless the question asks about the
-past, and use the turn dates to reason about when things happened. If the evidence looks incomplete, you may
-call memory_search with a different query before answering."""
+answer, say you don't know or don't remember instead of guessing, and set abstain to true. When something
+changed over time, give the latest state unless the question asks about the past, and use the turn dates to
+reason about when things happened. If the evidence looks incomplete, you may call memory_search with a
+different query before answering."""
 
 ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
-        "answer": {"type": "string", "description": "the reply the user sees"},
-        "claims": {
+        "segments": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "text": {"type": "string", "description": "one factual statement about past interactions"},
+                    "text": {"type": "string"},
+                    "source": {"type": "string", "enum": ["memory", "general"]},
                     "turn_ids": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["text", "turn_ids"],
+                "required": ["text", "source", "turn_ids"],
                 "additionalProperties": False,
             },
         },
         "abstain": {"type": "boolean", "description": "true when memory does not contain the answer"},
     },
-    "required": ["answer", "claims", "abstain"],
+    "required": ["segments", "abstain"],
+    "additionalProperties": False,
+}
+
+GROUND_INSTRUCTIONS = """You check a reply for grounding before the user sees it. The reply is split into
+numbered segments. Memory segments come with the transcript turns they cite; general segments cite nothing.
+For each segment decide:
+- about_past: does it state something specific about past interactions with this user (what they said, did,
+  prefer, planned, or what the assistant told them)? Greetings, reasoning, general knowledge and advice are
+  not about the past.
+- supported: for a segment about the past, do its cited turns actually say it? Paraphrase, resolving a date
+  from the turn's date and simple arithmetic are fine; anything the turns do not say is not supported. A
+  segment about the past with no citations is not supported. For segments not about the past, answer true.
+Be strict: an unsupported claim would be presented to the user as something they said."""
+
+GROUND_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "segments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "index": {"type": "integer"},
+                    "about_past": {"type": "boolean"},
+                    "supported": {"type": "boolean"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["index", "about_past", "supported", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["segments"],
     "additionalProperties": False,
 }
 

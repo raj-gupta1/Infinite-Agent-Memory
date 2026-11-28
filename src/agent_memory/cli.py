@@ -314,7 +314,7 @@ def render_answer(answer: Answer) -> str:
     for i, claim in enumerate(answer.claims, 1):
         lines.append(f"  [{i}] {claim.text}  <- {', '.join(claim.turn_ids)}")
     if answer.rejected_claims:
-        lines.append(f"  ({len(answer.rejected_claims)} claim(s) removed: no supporting turn in memory)")
+        lines.append(f"  ({len(answer.rejected_claims)} statement(s) removed by the provenance check; see trace)")
     lines.append(f"  answer id: {answer.id}  (agent-memory trace {answer.id})")
     return "\n".join(lines)
 
@@ -336,7 +336,11 @@ def render_trace(store: MemoryStore, record: dict) -> str:
         if notes:
             out.append("    notes from these turns: " + "; ".join(f"{n.id} ({n.status}) {n.text}" for n in notes))
     for claim in record.get("rejected_claims", []):
-        out.append(f"Removed claim (no supporting turn): {claim['text']}  cited {claim['turn_ids'] or 'nothing'}")
+        out.append(f"Removed before the user saw it: {claim['text']}  (cited {claim['turn_ids'] or 'nothing'}; "
+                   f"{claim.get('reason') or 'no supporting turn'})")
+    grounding = record.get("grounding") or {}
+    if grounding:
+        out.append(f"Grounding check: {grounding.get('status')}" + (f" ({grounding.get('error')})" if grounding.get("error") else ""))
     out += ["", f"Evidence shown to the model: {len(record.get('evidence_turn_ids', []))} turns, "
                 f"{len(record.get('evidence_note_ids', []))} notes; injected context version {record.get('core_version')}"]
     for call in record.get("tool_calls", []):
