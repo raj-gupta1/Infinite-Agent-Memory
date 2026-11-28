@@ -144,3 +144,50 @@ CORE_SCHEMA = {
     "required": ["body"],
     "additionalProperties": False,
 }
+
+# ---------------------------------------------------------------------------- deep pass: procedural memory
+
+SKILL_INSTRUCTIONS = MEMORY_PURPOSE + """
+
+Procedural memory holds how the assistant should act for this user: procedures for kinds of requests that
+will come up again, built from the user's standing instructions, preferences and corrections. You receive
+the user's rule and preference notes and the skills already learned for them.
+
+Propose a skill only for behaviour that will recur (constraints, formats, steps to follow), never for a
+one-off fact. Each skill has a short kebab-case name; a description that says when to use it (it is all the
+assistant sees until it loads the skill, so make the trigger clear); and a body of concrete instructions.
+Update an existing skill instead of creating an overlapping one, and retire a skill the notes no longer
+support. Cite the note ids each skill rests on. Return an empty list when no change is needed."""
+
+SKILL_OPERATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "op": {"type": "string", "enum": ["create", "update", "retire"]},
+        "name": {"type": "string", "description": "kebab-case, e.g. recipe-suggestions"},
+        "description": {"type": "string", "description": "when to use this skill"},
+        "body": {"type": "string", "description": "the instructions; empty for retire"},
+        "source_note_ids": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+    },
+    "required": ["op", "name", "description", "body", "source_note_ids", "reason"],
+    "additionalProperties": False,
+}
+
+SKILL_SCHEMA = {
+    "type": "object",
+    "properties": {"operations": {"type": "array", "items": SKILL_OPERATION_SCHEMA}},
+    "required": ["operations"],
+    "additionalProperties": False,
+}
+
+JUDGE_INSTRUCTIONS = """You compare two assistant replies to the same user message. The user has stated
+standing instructions and preferences (listed below the message). Decide which reply follows them better
+while staying at least as accurate and helpful. Judge only what is in the replies; do not reward length.
+Answer A, B, or tie when neither is clearly better."""
+
+JUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {"better": {"type": "string", "enum": ["A", "B", "tie"]}, "reason": {"type": "string"}},
+    "required": ["better", "reason"],
+    "additionalProperties": False,
+}

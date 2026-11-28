@@ -26,6 +26,11 @@ class DreamStats:
     corrected: int = 0
     unsupported: int = 0
     pages: int = 0
+    skills_proposed: int = 0
+    skills_activated: int = 0
+    skills_rejected: int = 0
+    skills_pending: int = 0
+    skills_retired: int = 0
     core_version: int | None = None
     rejected: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
