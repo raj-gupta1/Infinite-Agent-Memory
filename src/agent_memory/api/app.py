@@ -13,6 +13,8 @@ Design:
 - optional API key (AGENT_MEMORY_API_KEY), health and readiness probes,
   X-Request-ID and X-Process-Time-Ms on every response
 - slow work (dreaming) can run as a background job (202 + poll /v1/jobs/{id})
+- the pipeline of any answer or dreaming run can be streamed live (SSE)
+- a web console at /ui (static files; a client of this same API)
 """
 
 from __future__ import annotations
@@ -21,7 +23,11 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..config import Settings, load_dotenv
@@ -46,6 +52,10 @@ DESCRIPTION = """Persistent, provenance-first memory for an LLM agent.
 Every fact about past interactions in an answer is returned as a **claim** with the ids of the
 transcript turns that support it; statements that fail the provenance checks are listed under
 `removed`. Long live sessions are compacted automatically, with citations.
+
+Every answer stores its **pipeline** (one trace event per step: compaction, each retrieval signal,
+fusion, prompt blocks, tool calls, raw segments, provenance checks). The `.../stream` endpoints
+send those events live as server-sent events. A web console that uses this API is served at `/ui`.
 
 Authentication: if the server sets `AGENT_MEMORY_API_KEY`, send it as `Authorization: Bearer <key>`
 or `X-API-Key: <key>`. Errors use `application/problem+json` (RFC 7807).
@@ -84,4 +94,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     protected = [Depends(require_api_key)]
     for module in (sessions, answers, memory, skills, dreaming):
         app.include_router(module.router, prefix="/v1", dependencies=protected)
+
+    app.mount("/ui", StaticFiles(directory=UI_DIR, html=True), name="ui")
+
+    @app.get("/", include_in_schema=False)
+    def home() -> RedirectResponse:
+        return RedirectResponse("/ui/")
+
     return app
+
+
+UI_DIR = Path(__file__).resolve().parent.parent / "ui"

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Infinite Agent Memory API",
-    "description": "Persistent, provenance-first memory for an LLM agent.\n\nEvery fact about past interactions in an answer is returned as a **claim** with the ids of the\ntranscript turns that support it; statements that fail the provenance checks are listed under\n`removed`. Long live sessions are compacted automatically, with citations.\n\nAuthentication: if the server sets `AGENT_MEMORY_API_KEY`, send it as `Authorization: Bearer <key>`\nor `X-API-Key: <key>`. Errors use `application/problem+json` (RFC 7807).\n",
+    "description": "Persistent, provenance-first memory for an LLM agent.\n\nEvery fact about past interactions in an answer is returned as a **claim** with the ids of the\ntranscript turns that support it; statements that fail the provenance checks are listed under\n`removed`. Long live sessions are compacted automatically, with citations.\n\nEvery answer stores its **pipeline** (one trace event per step: compaction, each retrieval signal,\nfusion, prompt blocks, tool calls, raw segments, provenance checks). The `.../stream` endpoints\nsend those events live as server-sent events. A web console that uses this API is served at `/ui`.\n\nAuthentication: if the server sets `AGENT_MEMORY_API_KEY`, send it as `Authorization: Bearer <key>`\nor `X-API-Key: <key>`. Errors use `application/problem+json` (RFC 7807).\n",
     "version": "0.1.0"
   },
   "paths": {
