@@ -1,0 +1,212 @@
+"""The HTTP contract: request and response bodies.
+
+API types are kept separate from internal domain types where they differ
+(requests, envelopes, pagination), so the internals can change without
+breaking clients. Stable domain records (Note, Page, Skill, Relation,
+CoreMemory) are returned as they are.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from ..domain import Claim, CoreMemory, Entity, Note, Page, Relation, Skill, Turn
+from ..ingestion import SessionInput
+
+__all__ = ["Claim", "CoreMemory", "Entity", "Note", "Page", "Relation", "Skill", "Turn", "SessionInput"]
+
+
+class Problem(BaseModel):
+    """RFC 7807 problem details, returned for every error."""
+
+    type: str = "about:blank"
+    title: str
+    status: int
+    detail: str | None = None
+    request_id: str | None = None
+
+
+class Health(BaseModel):
+    status: Literal["ok"] = "ok"
+    version: str
+
+
+class Ready(BaseModel):
+    status: Literal["ready", "not_ready"]
+    database: bool
+    llm: str
+    model: str
+    embedder: str
+
+
+# ---------------------------------------------------------------------- ingestion / sessions
+
+class IngestRequest(BaseModel):
+    sessions: list[SessionInput] = Field(min_length=1, description="sessions with their turns; re-sending is a no-op")
+
+
+class IngestResult(BaseModel):
+    sessions_added: int
+    sessions_seen: int
+    turns_added: int
+    turns_seen: int
+    new_session_ids: list[str]
+
+
+class SessionCreate(BaseModel):
+    session_id: str | None = Field(None, description="omit to get a generated id")
+    started_at: str | None = Field(None, description="ISO 8601; defaults to now")
+
+
+class SessionSummary(BaseModel):
+    id: str
+    user_id: str
+    started_at: str | None
+    turns: int
+
+
+class CompactionState(BaseModel):
+    version: int
+    summary: str
+    summarised_turn_ids: list[str]
+
+
+class SessionDetail(SessionSummary):
+    transcript: list[Turn]
+    compaction: CompactionState | None = None
+
+
+class SessionList(BaseModel):
+    items: list[SessionSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class MessageCreate(BaseModel):
+    content: str = Field(min_length=1)
+    now: str | None = Field(None, description="current date to reason with (ISO 8601); defaults to the session start")
+
+
+class AnswerOut(BaseModel):
+    id: str | None
+    answer: str
+    abstained: bool
+    claims: list[Claim] = Field(description="facts about past interactions, each with its source turn ids")
+    removed: list[Claim] = Field(description="statements the provenance check removed, with reasons")
+    evidence_turn_ids: list[str]
+
+
+class MessageResult(BaseModel):
+    user_turn_id: str
+    reply_turn_id: str
+    answer: AnswerOut
+    compaction: dict = Field(default_factory=dict, description="whether this message triggered compaction, and its state")
+
+
+class EndSession(BaseModel):
+    dream: Literal["auto", "none", "light", "deep"] = "auto"
+    background: bool = Field(False, description="run dreaming as a job and return 202 with its id")
+
+
+# ---------------------------------------------------------------------- answers
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1)
+    now: str | None = None
+
+
+class TracedClaim(BaseModel):
+    text: str
+    turn_ids: list[str]
+    sources: list[Turn]
+    notes: list[Note]
+
+
+class Trace(BaseModel):
+    id: str
+    user_id: str
+    question: str
+    answer: str
+    asked_at: str | None
+    claims: list[TracedClaim]
+    removed: list[Claim]
+    grounding: dict
+    compaction: dict | None = None
+    tool_calls: list[dict]
+    skills_loaded: list[str]
+    record: dict = Field(description="the full stored answer record")
+
+
+# ---------------------------------------------------------------------- memory inspection
+
+class NoteList(BaseModel):
+    items: list[Note]
+    total: int
+    limit: int
+    offset: int
+
+
+class NoteDetail(BaseModel):
+    note: Note
+    sources: list[Turn]
+    history: list[dict]
+
+
+class GraphView(BaseModel):
+    entities: list[Entity]
+    relations: list[Relation]
+
+
+class Stats(BaseModel):
+    sessions: int
+    turns: int
+    notes: int
+    pages: int
+    answers: int
+
+
+class SkillDecision(BaseModel):
+    reason: str | None = None
+
+
+# ---------------------------------------------------------------------- dreaming / jobs
+
+class DreamRequest(BaseModel):
+    mode: Literal["auto", "light", "deep"] = Field("deep", description="auto lets the scheduler decide; deep runs light then deep")
+    background: bool = False
+
+
+class DreamResult(BaseModel):
+    user_id: str
+    mode: str
+    decision: dict | None = None
+    runs: list[dict]
+
+
+class Job(BaseModel):
+    id: str
+    kind: str
+    user_id: str
+    status: Literal["queued", "running", "succeeded", "failed"]
+    created_at: str
+    finished_at: str | None = None
+    result: dict | None = None
+    error: str | None = None
+
+
+class ForgetResult(BaseModel):
+    sessions: int
+    turns: int
+    notes: int
+    relations: int
+    entities: int
+    pages: int
+    core_versions: int
+    skills: int
+    answers: int
+    vectors: int
+    sessions_requeued: int
+    dry_run: bool

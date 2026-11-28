@@ -130,6 +130,13 @@ file (`.memory/memory.db`), scoped by `user_id`.
   this size.
 - **Evaluation:** pages only, graph only, and both are compared before deciding what stays.
 
+**An HTTP API that adds no state of its own.**
+- The FastAPI service (`api/`) is a thin layer over the same `MemorySystem` the CLI uses.
+- Each request gets its own database connection around shared model clients. All state, including live
+  sessions and compaction summaries, is in the SQLite file, so restarts and multiple workers are safe.
+- Resources are scoped by user with ownership checks, errors are RFC 7807, and destructive calls default to
+  dry runs.
+
 **Modular by component.**
 - Each architecture component is its own package: `storage` (one repository per layer), `ingestion`, `llm`,
   `embeddings`, `retrieval`, `dreaming` (one module per step), `agent`.
@@ -237,7 +244,7 @@ The rule: every fact about past interactions that reaches the user is backed by 
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
 and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Segment-level provenance with a grounding
 check. In-session compaction with cited summaries. Forgetting with full cascade. Scripted walkthrough (`scripts/demo.py`).
-Tests: 93, all offline.
+HTTP API (FastAPI, `docs/API.md`). Tests: 103, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,

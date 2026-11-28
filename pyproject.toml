@@ -6,16 +6,21 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=0.80",
+    "fastapi>=0.115",
     "numpy>=1.26",
     "openai>=1.60",
     "pydantic>=2.7",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]
 agent-memory = "agent_memory.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "httpx>=0.27",
+    "pytest>=8.0",
+]
 
 [build-system]
 requires = ["hatchling"]
