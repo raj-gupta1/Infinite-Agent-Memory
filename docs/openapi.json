@@ -3038,6 +3038,18 @@
           "has_pipeline": {
             "type": "boolean",
             "title": "Has Pipeline"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id",
+            "description": "the user turn this answered, in a live session"
           }
         },
         "type": "object",
@@ -3396,6 +3408,11 @@
           "answers": {
             "type": "integer",
             "title": "Answers"
+          },
+          "answer_traces_redacted": {
+            "type": "integer",
+            "title": "Answer Traces Redacted",
+            "default": 0
           },
           "vectors": {
             "type": "integer",
@@ -3972,6 +3989,14 @@
           "embedder": {
             "type": "string",
             "title": "Embedder"
+          },
+          "missing_credentials": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Credentials",
+            "description": "API key variables the backend needs but the server lacks (names only)"
           }
         },
         "type": "object",
@@ -4144,6 +4169,30 @@
             "type": "integer",
             "title": "Turns"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "the session's first user message, shortened"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At",
+            "description": "time of the latest turn"
+          },
           "transcript": {
             "items": {
               "$ref": "#/components/schemas/Turn"
@@ -4269,6 +4318,30 @@
           "turns": {
             "type": "integer",
             "title": "Turns"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "the session's first user message, shortened"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At",
+            "description": "time of the latest turn"
           }
         },
         "type": "object",

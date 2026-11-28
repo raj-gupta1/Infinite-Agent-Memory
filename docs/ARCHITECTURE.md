@@ -30,7 +30,7 @@ The memory layers and the Dreaming agent are unchanged. Three parts were added a
 
 | Change | What it adds | Effect on the memory design |
 |---|---|---|
-| **Pipeline tracing** | Every step of answering and dreaming emits an event: compaction, each search signal, fusion, prompt blocks, tool calls, raw segments, provenance verdicts, and for dreaming each extracted session and deep-pass step. Events are stored with each answer and can be streamed live | None: tracing only observes. One knock-on: forgetting now also deletes answer records whose stored pipeline mentions a forgotten turn or note, because the trace quotes them |
+| **Pipeline tracing** | Every step of answering and dreaming emits an event: compaction, each search signal, fusion, prompt blocks, tool calls, raw segments, provenance verdicts, and for dreaming each extracted session and deep-pass step. Events are stored with each answer and can be streamed live | None: tracing only observes. One knock-on: forgetting now also scrubs stored traces. Pipeline steps that mention a forgotten turn, note or page are redacted, and the answer is deleted only if it stated something from the forgotten content |
 | **Delivery layer** | Server-sent-event endpoints (`.../stream`) and a web console at `/ui` that is a client of the HTTP API | None: the console shows what the server reports and holds no logic of its own |
 | **Evaluation package** | LongMemEval runs: baselines, ablations, official judge prompts with `gpt-5.5`, citation scoring against gold evidence | None: it uses the system like any caller, with one memory per question in its own database file |
 

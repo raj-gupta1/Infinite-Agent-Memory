@@ -1,0 +1,68 @@
+[
+  {
+    "session_id": "sample-1",
+    "user_id": "sample",
+    "started_at": "2026-01-10T09:15:00",
+    "turns": [
+      {"role": "user", "content": "Hi! I'm Ana. I just adopted a beagle puppy called Biscuit."},
+      {"role": "assistant", "content": "Congratulations, Ana! Beagles are wonderful. How old is Biscuit?"},
+      {"role": "user", "content": "He's ten weeks old. Also, I'm vegetarian, so please never suggest recipes with meat."},
+      {"role": "assistant", "content": "Noted: vegetarian recipes only. Enjoy the puppy months with Biscuit!"}
+    ]
+  },
+  {
+    "session_id": "sample-2",
+    "user_id": "sample",
+    "started_at": "2026-02-02T14:30:00",
+    "turns": [
+      {"role": "user", "content": "I'm leading the Atlas launch at work. It's planned for February 28."},
+      {"role": "assistant", "content": "Got it: Atlas launches on February 28. Do you want help with the launch checklist?"},
+      {"role": "user", "content": "Yes, draft a short status update for my team about Atlas."},
+      {"role": "assistant", "content": "Atlas status: on track for February 28. Remaining work: final QA pass and release notes."}
+    ]
+  },
+  {
+    "session_id": "sample-3",
+    "user_id": "sample",
+    "started_at": "2026-02-20T19:05:00",
+    "turns": [
+      {"role": "user", "content": "My daughter Priya starts kindergarten in September at Maple Elementary."},
+      {"role": "assistant", "content": "That's a big step for Priya! September at Maple Elementary, noted."},
+      {"role": "user", "content": "One more thing: always give me distances in kilometres, never miles."},
+      {"role": "assistant", "content": "Understood: kilometres from now on."}
+    ]
+  },
+  {
+    "session_id": "sample-4",
+    "user_id": "sample",
+    "started_at": "2026-03-05T10:40:00",
+    "turns": [
+      {"role": "user", "content": "Change of plans: we moved the Atlas launch to March 15 because QA found a blocker."},
+      {"role": "assistant", "content": "Thanks for the update: Atlas now launches on March 15."},
+      {"role": "user", "content": "Can you remind me what's left before the launch?"},
+      {"role": "assistant", "content": "Fixing the QA blocker, a final QA pass, and the release notes."}
+    ]
+  },
+  {
+    "session_id": "sample-5",
+    "user_id": "sample",
+    "started_at": "2026-03-20T18:15:00",
+    "turns": [
+      {"role": "user", "content": "Biscuit had his first vet visit today, all healthy. He weighs 6 kg now."},
+      {"role": "assistant", "content": "Great news! 6 kg is a healthy weight for a young beagle."},
+      {"role": "user", "content": "I'm also training for a half marathon in May."},
+      {"role": "assistant", "content": "Good luck with the training! A half marathon is 21.1 km."}
+    ]
+  },
+  {
+    "session_id": "sample-6",
+    "user_id": "sample",
+    "started_at": "2026-04-02T20:00:00",
+    "turns": [
+      {"role": "user", "content": "We're planning a family trip to Lisbon in June, with Priya."},
+      {"role": "assistant", "content": "Lisbon in June is lovely. Do you want ideas for things to do with a child?"},
+      {"role": "user", "content": "How far is Lisbon from Porto?"},
+      {"role": "assistant", "content": "About 313 km by road, roughly three hours by car or train."}
+    ]
+  }
+]

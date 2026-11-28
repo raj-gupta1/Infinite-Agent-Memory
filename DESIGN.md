@@ -248,8 +248,10 @@ The rule: every fact about past interactions that reaches the user is backed by 
 - **Forgetting.** `agent-memory forget` deletes a session or user and cascades through notes, relations,
   pages, injected context, skills, answer records and vectors in one transaction. A note that cites a
   forgotten turn is deleted even if it also cites surviving ones, and the surviving sessions are re-queued so
-  dreaming re-derives what they still support. Answer records that used a forgotten turn are deleted, because
-  they can quote it.
+  dreaming re-derives what they still support. An answer record that stated something from a forgotten turn
+  (a claim or segment cites it) is deleted; other records are kept with the forgotten ids scrubbed from their
+  evidence lists and trace. Replies already logged in other sessions keep their text: transcripts are never
+  rewritten, so forget those sessions too, or the whole user.
 - **The offline stub is not a model.** It exists so tests and demos run without a key. It is never used for
   reported numbers.
 
@@ -263,7 +265,7 @@ HTTP API (FastAPI, `docs/API.md`). Pipeline tracing with live streaming (server-
 that shows every step as it runs. The evaluation pipeline on LongMemEval: no-memory, full-context and
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
-(`EVAL.md`). Tests: 121, all offline.
+(`EVAL.md`). Tests: 124, all offline.
 
 **Next:**
 1. **Run the evaluation with the real model** (needs `OPENAI_API_KEY`; `eval plan` estimates about 20M input

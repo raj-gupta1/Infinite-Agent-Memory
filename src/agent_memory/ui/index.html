@@ -4,140 +4,88 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agent Memory Console</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%233b6fd8'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='%234f6bed'/><circle cx='8' cy='8' r='3' fill='white'/></svg>">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand"><span class="dot"></span>Agent Memory Console</div>
-    <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="chat" class="active">Chat</button>
-      <button role="tab" data-tab="memory">Memory</button>
-      <button role="tab" data-tab="dreaming">Dreaming</button>
-      <button role="tab" data-tab="data">Data</button>
-      <button role="tab" data-tab="eval">Evaluation</button>
-    </nav>
-    <div class="who">
-      <label for="user-select">User</label>
-      <select id="user-select"></select>
-      <button id="new-user" class="ghost" title="Start a new user">+</button>
-      <span id="backend" class="badge" title="Model backend"></span>
-      <button id="api-key" class="ghost" title="API key (only if the server requires one)">Key</button>
-    </div>
-  </header>
-
-  <main>
-    <!-- Chat: sessions | conversation | live pipeline -->
-    <section id="tab-chat" class="tab active">
-      <aside class="sessions">
-        <div class="pane-head"><h2>Sessions</h2><button id="new-session" class="small">New</button></div>
-        <ul id="session-list" class="list"></ul>
-        <h2 class="sub">Past answers</h2>
-        <ul id="answer-list" class="list compact"></ul>
-      </aside>
-      <section class="conversation">
-        <div class="pane-head">
-          <h2 id="session-title">No session</h2>
-          <div class="end-controls">
-            <select id="end-mode" title="What dreaming does when the session ends">
-              <option value="auto">auto: scheduler decides</option>
-              <option value="light">light pass</option>
-              <option value="deep">light + deep pass</option>
-              <option value="none">no dreaming</option>
-            </select>
-            <button id="end-session" class="small">End session</button>
-          </div>
+  <div id="app" class="app">
+    <!-- Sidebar: chats and navigation -->
+    <aside id="sidebar" class="sidebar">
+      <div class="side-top">
+        <div class="brand"><span class="logo"></span><span>Agent Memory</span></div>
+        <button id="close-sidebar" class="icon-btn only-mobile" aria-label="Close sidebar" data-icon="close"></button>
+      </div>
+      <button id="new-chat" class="side-action" data-icon-left="edit">New chat</button>
+      <button class="side-link" data-view="demo" data-icon-left="spark">Guided demo</button>
+      <div class="side-label">Chats</div>
+      <ul id="chat-list" class="chat-list"></ul>
+      <div class="side-bottom">
+        <button class="side-link" data-view="memory" data-icon-left="brain">Memory</button>
+        <button class="side-link" data-view="dreaming" data-icon-left="moon">Dreaming</button>
+        <button class="side-link" data-view="data" data-icon-left="database">Data</button>
+        <button class="side-link" data-view="eval" data-icon-left="chart">Evaluation</button>
+        <div class="user-box">
+          <span id="user-avatar" class="avatar"></span>
+          <select id="user-select" aria-label="User"></select>
         </div>
-        <div id="compaction-banner" class="banner" hidden></div>
-        <div id="messages" class="messages"><p class="empty">Pick a session or start a new one. Each message runs the full memory pipeline; the panel on the right shows every step as it happens.</p></div>
+        <div id="backend" class="backend"></div>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <!-- Main area: one view at a time -->
+    <main class="main">
+      <header class="topbar">
+        <button id="open-sidebar" class="icon-btn only-mobile" aria-label="Open sidebar" data-icon="menu"></button>
+        <h1 id="view-title">New chat</h1>
+        <div class="top-actions" id="chat-actions">
+          <select id="end-mode" title="What dreaming does when the session ends" aria-label="Dreaming mode">
+            <option value="auto">Dream: scheduler decides</option>
+            <option value="light">Dream: light pass</option>
+            <option value="deep">Dream: light + deep</option>
+            <option value="none">No dreaming</option>
+          </select>
+          <button id="end-session" class="btn ghost">End session</button>
+          <button id="toggle-pipeline" class="btn ghost" data-icon-left="flow">Pipeline</button>
+        </div>
+      </header>
+      <div id="notice" class="notice" hidden></div>
+
+      <section id="view-chat" class="view chat-view">
+        <div id="messages" class="messages"></div>
         <form id="composer" class="composer">
-          <textarea id="message-input" rows="2" placeholder="Message… (Enter to send, Shift+Enter for a new line)"></textarea>
-          <div class="composer-row">
-            <label class="muted">Current date <input id="now-input" type="date" title="The date the agent reasons with. Empty = the session's start date"></label>
-            <button id="send" type="submit">Send</button>
+          <div class="composer-box">
+            <textarea id="message-input" rows="1" placeholder="Message your agent…" aria-label="Message"></textarea>
+            <div class="composer-row">
+              <label class="date-chip" title="The date the agent reasons with (empty: the session's start date)">
+                <span data-icon-left="calendar"></span><input id="now-input" type="date" aria-label="Current date">
+              </label>
+              <button id="send" class="send" type="submit" aria-label="Send" data-icon="up"></button>
+            </div>
           </div>
+          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is remembered when the session ends.</p>
         </form>
       </section>
-      <aside class="pipeline">
-        <div class="pane-head"><h2 id="pipeline-title">Pipeline</h2><span id="pipeline-status" class="muted"></span></div>
-        <div id="waterfall" class="waterfall"></div>
-        <ol id="steps" class="steps"><li class="empty">Send a message to watch it go through compaction, retrieval, prompt assembly, the model, and both provenance checks.</li></ol>
-      </aside>
-    </section>
 
-    <!-- Memory explorer -->
-    <section id="tab-memory" class="tab">
-      <nav class="subtabs">
-        <button data-mem="core" class="active">Injected context</button>
-        <button data-mem="notes">Notes</button>
-        <button data-mem="graph">Graph</button>
-        <button data-mem="pages">Pages</button>
-        <button data-mem="skills">Skills</button>
-        <span class="spacer"></span>
-        <span id="mem-stats" class="muted"></span>
-      </nav>
-      <div id="mem-body" class="mem-body"></div>
-    </section>
+      <section id="view-demo" class="view page" hidden></section>
+      <section id="view-memory" class="view page" hidden></section>
+      <section id="view-dreaming" class="view page" hidden></section>
+      <section id="view-data" class="view page" hidden></section>
+      <section id="view-eval" class="view page" hidden></section>
+    </main>
 
-    <!-- Dreaming -->
-    <section id="tab-dreaming" class="tab">
-      <div class="dream-grid">
-        <div>
-          <div class="card" id="scheduler-card"></div>
-          <div class="card">
-            <h3>Run dreaming now</h3>
-            <div class="row">
-              <select id="dream-mode">
-                <option value="deep">light + deep pass</option>
-                <option value="light">light pass only</option>
-                <option value="auto">auto: scheduler decides</option>
-              </select>
-              <button id="dream-run">Run</button>
-            </div>
-            <p class="muted">The light pass extracts notes from sessions not yet processed. The deep pass verifies unconfirmed notes against transcripts, rebuilds pages, learns skills (gated), and recompiles the injected context.</p>
-          </div>
-          <div class="card"><h3>Run history</h3><div id="run-history"></div></div>
-        </div>
-        <div class="card">
-          <h3>Live run</h3>
-          <div id="dream-waterfall" class="waterfall"></div>
-          <ol id="dream-steps" class="steps"><li class="empty">Run dreaming to watch each step.</li></ol>
-        </div>
+    <!-- Pipeline drawer -->
+    <aside id="drawer" class="drawer" hidden>
+      <div class="drawer-head">
+        <div><h2 id="pipeline-title">Pipeline</h2><div id="pipeline-status" class="muted small"></div></div>
+        <button id="close-drawer" class="icon-btn" aria-label="Close pipeline" data-icon="close"></button>
       </div>
-    </section>
+      <div id="waterfall" class="waterfall"></div>
+      <ol id="steps" class="steps"></ol>
+    </aside>
+  </div>
 
-    <!-- Data: ingest and forget -->
-    <section id="tab-data" class="tab">
-      <div class="data-grid">
-        <div class="card">
-          <h3>Load past sessions</h3>
-          <p class="muted">JSON list of sessions: <code>[{"session_id", "user_id", "started_at", "turns": [{"role", "content"}]}]</code>. Loading is idempotent.</p>
-          <div class="row"><button id="load-demo" class="small">Load demo sessions (user alice)</button><input id="ingest-file" type="file" accept=".json,application/json"></div>
-          <textarea id="ingest-text" rows="10" placeholder="…or paste JSON here"></textarea>
-          <div class="row"><button id="ingest">Ingest</button><span id="ingest-result" class="muted"></span></div>
-        </div>
-        <div class="card">
-          <h3>Forget</h3>
-          <p class="muted">Deletes transcripts and everything derived from them: notes, graph relations, pages, injected-context versions, skills, answer records, compaction summaries and vectors. A dry run shows the effect first.</p>
-          <div class="row">
-            <select id="forget-target"></select>
-            <button id="forget-dry" class="small">Dry run</button>
-            <button id="forget-real" class="small danger" disabled>Forget</button>
-          </div>
-          <div id="forget-result"></div>
-        </div>
-        <div class="card"><h3>Server</h3><div id="server-info"></div></div>
-      </div>
-    </section>
-    <!-- Evaluation results -->
-    <section id="tab-eval" class="tab">
-      <div class="eval-wrap">
-        <div class="row"><label for="eval-run">Run</label><select id="eval-run"></select><span class="muted">Runs come from <code>agent-memory eval run</code>; see EVAL.md.</span></div>
-        <div id="eval-body"></div>
-      </div>
-    </section>
-  </main>
-
+  <div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"></div></div>
   <div id="popover" class="popover" hidden></div>
   <div id="toast" class="toast" hidden></div>
   <script src="app.js"></script>

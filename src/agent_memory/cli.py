@@ -137,6 +137,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         import uvicorn
 
+        print(f"\n  Agent Memory: http://{args.host}:{args.port}/ui   (API docs: /docs)")
+        print(f"  backend {settings.llm}, model {settings.resolved_model()}, embedder {settings.resolved_embedder()}, "
+              f"database {settings.db_path}")
+        missing = settings.missing_credentials()
+        if missing:
+            print(f"  WARNING: {', '.join(missing)} is not set, so model calls will fail. Put it in .env, "
+                  "or run with --llm offline (stub model).")
+        print()
         uvicorn.run(app, host=args.host, port=args.port)
         return 0
     with MemorySystem(settings) as system:

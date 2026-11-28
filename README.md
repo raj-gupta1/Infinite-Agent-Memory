@@ -8,11 +8,76 @@ Persistent, provenance-first memory for LLM agents:
 - **Answers:** every answer about the past cites the exact turns it rests on, and code removes any claim that
   can't be traced.
 
-- **Web console:** every step of the pipeline, live, as you chat (`agent-memory serve`, then open `/ui`)
+- **Web console:** a chat app that shows every step of the pipeline live, plus a guided demo on sample data
+  (see [Run it locally](#run-it-locally)).
 
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Evaluation: [EVAL.md](EVAL.md) (LongMemEval, `gpt-5.5` as the judge; pipeline built, real run pending)
+
+## Run it locally
+
+You need [uv](https://docs.astral.sh/uv/) (`brew install uv` on a Mac) and, for real answers, an OpenAI API
+key.
+
+**1. Get the code and install it.** Run every command from the project folder, `Infinite-Agent-Memory`.
+From its parent folder, `uv run agent-memory` fails with "Failed to spawn: agent-memory".
+
+```bash
+git clone https://github.com/raj-gupta1/Infinite-Agent-Memory.git
+cd Infinite-Agent-Memory
+uv sync                    # installs Python 3.12 and the dependencies into .venv
+```
+
+**2. Add your OpenAI key.** This is what gives you the full system: real extraction, real answers, real
+embeddings.
+
+```bash
+cp .env.example .env       # if .env doesn't exist yet
+# then edit .env and set:  OPENAI_API_KEY=sk-...
+```
+
+`.env` is git-ignored and never committed. The defaults use `gpt-5.5` for answers and dreaming, and
+`text-embedding-3-small` for vector search.
+
+**3. Start the server and open the console.**
+
+```bash
+uv run agent-memory serve
+```
+
+Open **http://127.0.0.1:8000/ui**. The terminal prints the address and warns you if the key is missing.
+Stop the server with Ctrl+C. Memory is kept in `.memory/memory.db`, so restarting loses nothing.
+
+**4. See it work.** In the console, click **Guided demo**, then **Run all steps**. It loads six past
+conversations for a sample user (Ana) and runs ten steps:
+1. load the conversations;
+2. dream them into memory;
+3. inspect the notes and the injected context;
+4. ask about a fact that changed;
+5. ask a question that needs two hops through the graph;
+6. check that a standing preference is applied unasked;
+7. ask about something never said: the agent declines;
+8. tell it something new and end the session;
+9. a fresh session that remembers it;
+10. forget a conversation.
+
+Each step shows its answer with citations and its full pipeline.
+
+Then chat yourself:
+- **New chat** starts a session. Each message shows its pipeline in the right-hand panel, live.
+- **End session** runs dreaming, so what you said is remembered in later chats.
+- The trash icon on a chat deletes it, and memory forgets it too. You see a preview of what will be
+  deleted first.
+- Switch or create users at the bottom of the sidebar.
+
+| Run | What you get |
+|---|---|
+| `uv run agent-memory serve` (key in `.env`) | The full system: `gpt-5.5` answers and dreaming, OpenAI embeddings |
+| `uv run agent-memory --llm offline serve` | No key needed. Every step still runs, but answers come from simple rules, not a language model. Useful for a first look at the interface, not for judging quality |
+| `uv run agent-memory serve --port 8080` | Another port, if 8000 is taken |
+
+If the console shows a yellow banner, the server is missing its key: fix `.env`, then restart `serve`.
 
 ## Setup
 
@@ -22,7 +87,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 121 tests, offline, about 2 seconds
+uv run pytest          # 124 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -125,16 +190,20 @@ recent turns.
 
 ## Web console
 
-```bash
-uv run agent-memory serve                    # then open http://127.0.0.1:8000/ui
-uv run agent-memory --llm offline serve      # no API key: the stub model (crude answers, every step still runs)
-```
+A chat app served by the API at `/ui` (how to start it: [Run it locally](#run-it-locally)). It is a plain
+browser client of the HTTP API: nothing in it is simulated.
 
-A browser client of the HTTP API; nothing in it is simulated. To start, load the demo sessions on the
-**Data** tab, then run dreaming on the **Dreaming** tab.
-
-- **Chat.** Each message goes through the real pipeline, and the right-hand panel shows every step as the
-  server performs it, streamed over server-sent events:
+- **Chats (sidebar).** **New chat** starts a session. The list shows every session of the current user,
+  titled by its first message.
+  - Click a chat to reopen it. Past answers come back with their citations and pipelines.
+  - The trash icon deletes a chat and makes memory forget it, after a preview of what goes.
+  - Switch or create users at the bottom.
+- **Conversation.** Each message runs the real pipeline.
+  - In a reply, claims about the past are highlighted. Numbered markers open the turn each claim cites.
+  - Under each reply: **Sources** lists the cited turns; **Removed by provenance check** shows what the
+    checks dropped and why; **Pipeline** replays every step; a banner marks a declined answer.
+  - **End session** runs dreaming (the scheduler decides, or pick light or deep), so later chats remember.
+- **Pipeline panel.** Every step as the server performs it, streamed over server-sent events:
   1. the turn is logged;
   2. session context: whether the session was compacted, and what stays verbatim;
   3. each search signal (BM25, vectors, graph) with its ranked ids;
@@ -145,21 +214,21 @@ A browser client of the HTTP API; nothing in it is simulated. To start, load the
   8. the structural check and the grounding check, with every removal and its reason;
   9. the final answer, and the logged reply.
 
-  A waterfall shows where the time went. In the reply, claims are highlighted and every citation opens the
-  turn it points to. **End session** streams dreaming the same way. **Past answers** replays any stored
-  answer's pipeline.
+  A waterfall shows where the time went. Click any step for its details.
+- **Guided demo.** Ten steps on sample data (Ana's six conversations), each with what to watch for. Run them
+  one by one or all at once. **Reset demo** forgets the sample user.
 - **Memory.** The injected context, notes (filter, history, sources), the graph (click an entity), wiki pages
   and skills (approve or reject proposals).
 - **Dreaming.** The scheduler's signals, memory debt against the learned threshold, and what it would run now.
-  You can run a pass and watch each step: every extracted session with its proposed, applied and rejected
-  operations, the verification verdicts, pages, skills and the recompiled injected context. Run history is
-  listed below.
-- **Data.** Ingest sessions (demo, file or paste). Forget a session or a user: a dry run shows what would go
-  before anything is deleted.
+  You can also run a pass and watch each step: every extracted session with its proposed, applied and
+  rejected operations, the verification verdicts, pages, skills and the recompiled injected context. Run
+  history is listed below.
+- **Data.** Ingest sessions (the two samples, a file, or pasted JSON). Forget a session or a user, with a dry
+  run first.
 - **Evaluation.** The results of `agent-memory eval run`.
 
-The same trace is stored with every answer: `agent-memory trace --pipeline` prints it, and
-`GET /v1/users/{user}/answers/{id}` returns it.
+A banner says when the server has no API key, or runs the offline stub. The same trace is stored with every
+answer: `agent-memory trace --pipeline` prints it, and `GET /v1/users/{user}/answers/{id}` returns it.
 
 ## Walkthrough
 
