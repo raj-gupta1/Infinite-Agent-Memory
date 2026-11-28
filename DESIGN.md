@@ -161,22 +161,31 @@ backend.
 
 ## 4. Provenance
 
-- Every note row links to its source turns in `note_sources`. A note cannot be created without at least one
-  existing turn, enforced in the store.
-- Every answer claim lists turn ids. The validator accepts a claim only if all of its ids were in the evidence
-  shown to the model: retrieved turns, turns behind the injected context, turns found by `memory_search`, and
-  the live session.
-- If any claim is removed, the answer shown to the user is rebuilt from the surviving claims. If none survive,
-  the answer becomes an abstention. The model's original output is kept in the record.
-- `agent-memory trace <id>` prints, for each claim:
+The rule: every fact about past interactions that reaches the user is backed by a source turn.
+
+- **Notes:** every note row links to its source turns in `note_sources`. The store refuses a note that cites
+  no existing turn. Graph relations and learned skills inherit their notes' sources.
+- **Answers are written as segments.** The model returns its reply as segments, each marked `memory` (must
+  cite turn ids) or `general` (greetings, reasoning, general knowledge). The user sees only the segments that
+  pass the checks below, joined in order. No uncited past fact can ride along in free prose.
+- **Structural check (code).** A memory segment must cite at least one turn, and only turns the model was
+  shown: retrieved evidence, turns behind the injected context, turns found by `memory_search`, and the live
+  session.
+- **Grounding check (one extra model call; `AGENT_MEMORY_VERIFY_CLAIMS`).** It asks whether the cited turns
+  actually say what each memory segment says, and whether any general segment is really an uncited claim
+  about the past. Failing segments are removed.
+- **Abstention.** If every fact about the past fails, the reply becomes an abstention. Removed segments and
+  their reasons stay in the answer record.
+- **`agent-memory trace <id>`** prints, for each claim:
   - the cited turns, with their session and date;
   - the notes derived from those turns, with their status;
   - a lexical support score;
-  - any removed claims and tool calls.
+  - every removed statement with its reason;
+  - the grounding verdicts and tool calls.
 
-**Limitation:** a valid citation shows that the cited turn was available, not that it entails the claim.
-Lexical support is reported but advisory. Entailment will be measured in evaluation as citation precision and
-recall against benchmark gold evidence.
+**Limitations:**
+- The grounding check is itself a model judgement. It is reported and inspectable, not infallible.
+- Citation precision and recall against benchmark gold evidence will measure how often it is right.
 
 ## 5. Tradeoffs
 
@@ -200,6 +209,9 @@ recall against benchmark gold evidence.
   existing entity names to reuse. There is no merge step yet.
 - **Temporal errors.** A relative date is resolved against the wrong session date. Every note keeps
   `observed_at`, and evidence turns are always dated.
+- **Long live sessions.** The session's own history is sent verbatim only up to `AGENT_MEMORY_HISTORY_BUDGET`
+  tokens. Older turns leave the prompt but stay retrievable and citable. This is compaction without a lossy
+  summary; the cost is that an old turn returns only if retrieval finds it.
 - **Evidence budget.** On very long histories the budget can drop the turn that matters. The budget is a
   config knob, and the tool loop gives the model a second search.
 - **Prompt injection through transcripts.** Turn text is shown as quoted data in user content. It never enters
@@ -207,6 +219,11 @@ recall against benchmark gold evidence.
 - **Cost of dreaming on long histories.** One call per session plus deep-pass calls. Mitigations: incremental
   passes (processed sessions are skipped), a deep pass only when due, deep-pass model calls run in parallel,
   users processed in parallel, and caching. A batch API is planned for offline runs.
+- **Forgetting.** `agent-memory forget` deletes a session or user and cascades through notes, relations,
+  pages, injected context, skills, answer records and vectors in one transaction. A note that cites a
+  forgotten turn is deleted even if it also cites surviving ones, and the surviving sessions are re-queued so
+  dreaming re-derives what they still support. Answer records that used a forgotten turn are deleted, because
+  they can quote it.
 - **The offline stub is not a model.** It exists so tests and demos run without a key. It is never used for
   reported numbers.
 
@@ -214,7 +231,9 @@ recall against benchmark gold evidence.
 
 **Done:** ingestion, persistence across restarts, light and deep dreaming with staging, hybrid retrieval,
 answers with enforced claim-level provenance, `trace`, and a live chat with `memory_write`. OpenAI (default)
-and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Tests: 78, all offline.
+and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). Learned dreaming schedule. Temporal memory graph. Procedural memory with a replay gate. Segment-level provenance with a grounding
+check. Budgeted session window. Forgetting with full cascade. Scripted walkthrough (`scripts/demo.py`).
+Tests: 87, all offline.
 
 **Next:**
 1. **Evaluation pipeline** (`EVAL.md`): an open benchmark with gold evidence, a reproducible subset,
@@ -222,4 +241,4 @@ and Claude backends. Hybrid BM25 + vector retrieval (`text-embedding-3-small`). 
    injected context, no tool search), and one command that rebuilds results from raw outputs.
 2. Deep dreaming through a batch API.
 3. Entity merging.
-4. Deletion that cascades from a turn to the notes, pages and injected context built on it.
+4. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
