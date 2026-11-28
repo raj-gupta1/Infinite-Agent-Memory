@@ -128,3 +128,11 @@ def _skill_judge(payload: dict) -> dict:
     a = len(rules & content_words(payload.get("a", "")))
     b = len(rules & content_words(payload.get("b", "")))
     return {"better": "A" if a > b else "B" if b > a else "tie", "reason": f"rule overlap {a} vs {b}"}
+
+
+@offline_route("compact")
+def _compact(payload: dict) -> dict:
+    """Keep the previous briefing and add each new user turn as a cited line."""
+    lines = [payload["previous"]] if payload.get("previous") else []
+    lines += [f"- {t['content'][:160]} [{t['id']}]" for t in payload.get("turns", []) if t["role"] == "user"]
+    return {"summary": "\n".join(lines)}

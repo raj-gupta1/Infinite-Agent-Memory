@@ -19,7 +19,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 87 tests, offline, about 1 second
+uv run pytest          # 93 tests, offline, about 1 second
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -93,6 +93,19 @@ Skills are procedures for kinds of requests: a name, a one-line "when to use it"
 
   The decision and its reasons are stored with the skill (`agent-memory skills show NAME --user U`).
 
+### Long sessions: compaction
+
+When a live session's turns pass `AGENT_MEMORY_HISTORY_BUDGET`, the older ones are replaced in the prompt by a
+running summary, and the newest `AGENT_MEMORY_COMPACT_KEEP` tokens stay verbatim. This works like the
+compaction in Claude's apps, with three differences:
+- **It stays traceable.** Every summary line cites the turns it came from, and those turns stay citable.
+- **Nothing is lost.** The original turns remain in the transcript layer.
+- **It's stored per session.** The summary survives restarts and changes only when a new compaction happens,
+  so the prompt stays cacheable between compactions.
+
+`chat` prints a note when it compacts. If the summary call fails, the session falls back to a window of
+recent turns.
+
 ### When dreaming runs
 
 - **Light pass:** after every session. It costs one model call per new session and keeps notes current.
@@ -153,7 +166,7 @@ with MemorySystem(Settings.from_env()) as memory:
 | Ingest interactions across sessions | `ingestion/`, `agent-memory ingest`, `chat` (live turns) |
 | Memory architecture: what to retain and how | `DESIGN.md`, `docs/ARCHITECTURE.md`; transcripts, notes, graph, pages, injected context, skills |
 | Persist across runs; use in future responses | `storage/` (one SQLite file); `agent/`; `tests/test_store.py::test_memory_survives_restart`, `scripts/demo.py` |
-| Context budget as histories grow | Retrieval evidence budget, budgeted session window, small injected context, prompt caching |
+| Context budget as histories grow | In-session compaction (cited running summary), retrieval evidence budget, small injected context, prompt caching |
 | Claim-level provenance | `agent/provenance.py` (segments, structural + grounding checks), `agent-memory trace` |
 | What to forget | `storage/forgetting.py`, `agent-memory forget` |
 | Evaluation pipeline | Not built yet |
@@ -185,7 +198,8 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
 - `AGENT_MEMORY_MAX_TOOL_ROUNDS`, `AGENT_MEMORY_VERIFY_CLAIMS` (the grounding check, 1 or 0) and
-  `AGENT_MEMORY_HISTORY_BUDGET` (live-session turns sent verbatim; default 6000 tokens);
+  `AGENT_MEMORY_HISTORY_BUDGET` (a live session's turns are compacted when they pass this; default 6000 tokens),
+  `AGENT_MEMORY_COMPACTION` (1 or 0) and `AGENT_MEMORY_COMPACT_KEEP` (recent turns kept verbatim; default 2000);
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
 - `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
@@ -224,6 +238,7 @@ src/agent_memory/
     skills.py            procedural memory: versioned skills (built-in and learned)
     vectors.py           embedding cache + per-user vector index
     runs.py              dreaming runs, processed sessions, scheduler state
+    compactions.py       running summaries of long live sessions (versioned)
     answers.py           answer records for provenance tracing
     forgetting.py        delete a session or user with a full cascade (dry-run capable)
   ingestion/           sessions in (idempotent), live turn logging
@@ -240,7 +255,7 @@ src/agent_memory/
     staging.py           plain-code checks on everything the model proposes
     scheduler.py         when to dream: fixed or adaptive (learned) policy
     dreamer.py           orchestrates the passes
-  agent/               answering: answerer, memory_search / memory_write tools, provenance
+  agent/               answering: answerer, tools, provenance (segments + grounding), compaction
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
 skills/                built-in skills (one SKILL.md per skill)

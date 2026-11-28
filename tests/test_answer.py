@@ -165,8 +165,8 @@ def test_ask_abstains_without_memory(tmp_path, capsys):
     assert "don't remember" in capsys.readouterr().out
 
 
-def test_long_sessions_send_a_recent_window_and_retrieve_the_rest(store):
-    """In-session compaction: old turns leave the prompt but stay citable through retrieval."""
+def test_without_compaction_old_turns_leave_the_prompt_but_stay_retrievable(store):
+    """The fallback when compaction is off (or fails): a recent window plus retrieval."""
     from agent_memory.agent.tools import recent_window
     from agent_memory.domain import Session
     from agent_memory.ingestion import log_turn
@@ -181,7 +181,8 @@ def test_long_sessions_send_a_recent_window_and_retrieve_the_rest(store):
     current = log_turn(store, session, "user", "What was my locker combination hint?")
     llm = ScriptedLLM({"answer": lambda kw: {"abstain": False, "segments": [
         {"text": "Your hint is the blue heron.", "source": "memory", "turn_ids": ["long:t0"]}]}})
-    settings = Settings(llm="offline", retrieval="bm25", history_budget_tokens=500, max_tool_rounds=0, verify_claims=False)
+    settings = Settings(llm="offline", retrieval="bm25", history_budget_tokens=500, max_tool_rounds=0, verify_claims=False,
+                        compaction=False)
     answer = MemorySystem(settings, store=store, llm=llm).agent.answer("kim", current.content, history=history, current_turn=current)
     sent = llm.calls[0][1]["history"]
     assert all("blue heron" not in m["content"] for m in sent)  # not resent verbatim...

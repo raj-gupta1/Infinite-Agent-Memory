@@ -78,9 +78,14 @@ class Settings:
 
     # Injected context must stay small: it is loaded into every session.
     core_budget_tokens: int = 2000
-    # Live-session turns sent verbatim with each message; older turns of the
-    # session drop out of the prompt but stay retrievable (in-session compaction).
+    # In-session compaction: when a live session's uncompacted turns exceed
+    # history_budget_tokens, the older ones are summarised (with citations) and
+    # the newest compact_keep_tokens stay verbatim. With compaction off, older
+    # turns simply drop out of the prompt (they stay retrievable either way).
     history_budget_tokens: int = 6000
+    compaction: bool = True
+    compact_keep_tokens: int = 2000
+    compact_max_words: int = 400
     # Retrieved evidence shown to the answer model per message.
     evidence_budget_tokens: int = 8000
     notes_k: int = 20
@@ -135,6 +140,8 @@ class Settings:
             core_budget_tokens=_env_int("AGENT_MEMORY_CORE_BUDGET", 2000),
             evidence_budget_tokens=_env_int("AGENT_MEMORY_EVIDENCE_BUDGET", 8000),
             history_budget_tokens=_env_int("AGENT_MEMORY_HISTORY_BUDGET", 6000),
+            compaction=e("AGENT_MEMORY_COMPACTION", "1").lower() not in ("0", "false", "no"),
+            compact_keep_tokens=_env_int("AGENT_MEMORY_COMPACT_KEEP", 2000),
             max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
             verify_claims=e("AGENT_MEMORY_VERIFY_CLAIMS", "1").lower() not in ("0", "false", "no"),
             retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),

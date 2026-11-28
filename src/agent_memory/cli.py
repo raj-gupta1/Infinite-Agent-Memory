@@ -302,6 +302,9 @@ def cmd_chat(system: MemorySystem, args: argparse.Namespace) -> int:
             continue
         user_turn = log_turn(store, session, "user", text)
         answer = system.agent.answer(args.user, text, now=session.started_at, history=history, current_turn=user_turn)
+        compaction = (system.store.answers.get(answer.id) or {}).get("compaction") or {}
+        if compaction.get("compacted_now"):
+            print(f"(context compacted: {compaction['summarised_turns']} earlier turns now summarised, with citations)")
         print("agent> " + render_answer(answer).replace("\n", "\n       "))
         history += [user_turn, log_turn(store, session, "assistant", answer.answer)]
     if not history or args.dream == "none":
