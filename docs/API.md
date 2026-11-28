@@ -36,15 +36,16 @@ can share one database (WAL mode). The one exception is background job *status* 
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/healthz` | Liveness |
-| GET | `/readyz` | Readiness: database reachable; reports backend, model and embedder |
+| GET | `/readyz` | Readiness: database reachable; reports backend, model, embedder, and the names of any missing API key variables |
 | POST | `/v1/ingest` | Load past sessions (idempotent) |
 | POST | `/v1/users/{user_id}/sessions` | Start a live session |
 | GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
-| GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript and compaction state |
+| GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript, compaction state, and context usage (`context`: tokens the session adds to the next prompt, against the budget) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages/stream` | The same, streamed: each pipeline step as it happens (SSE) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end` | End a session; dreaming runs (`auto` lets the scheduler decide) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end/stream` | The same, streamed: the scheduler's decision and each dreaming step (SSE) |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary |
 | DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
 | POST | `/v1/users/{user_id}/ask` | One-shot question from memory |
 | POST | `/v1/users/{user_id}/ask/stream` | The same, streamed (SSE) |

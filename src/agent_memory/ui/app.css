@@ -64,7 +64,7 @@ a { color: var(--accent); }
 
 /* ------------------------------------------------ layout */
 .app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
-.app.with-drawer { grid-template-columns: 264px minmax(0, 1fr) minmax(360px, 34vw); }
+.app.with-drawer { grid-template-columns: 264px minmax(0, 1fr) minmax(340px, 32vw); }
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* ------------------------------------------------ sidebar */
@@ -285,9 +285,12 @@ svg .node text { fill: var(--text); font-size: 11.5px; pointer-events: none; }
 
 /* ------------------------------------------------ responsive */
 @media (max-width: 1100px) {
-  .app.with-drawer { grid-template-columns: 264px minmax(0, 1fr); }
-  .app.with-drawer .drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 92vw); z-index: 30; box-shadow: var(--shadow); }
   .cols, .graph-wrap { grid-template-columns: 1fr; }
+}
+@media (max-width: 960px) {
+  /* the panel floats over the chat, below the top bar, so the Pipeline button stays clickable */
+  .app.with-drawer { grid-template-columns: 264px minmax(0, 1fr); }
+  .app.with-drawer .drawer { position: fixed; right: 0; top: 54px; bottom: 0; width: min(440px, 92vw); z-index: 30; box-shadow: var(--shadow); border-top: 1px solid var(--border); border-radius: 12px 0 0 0; }
 }
 @media (max-width: 760px) {
   .app, .app.with-drawer { grid-template-columns: 1fr; }
@@ -303,3 +306,51 @@ svg .node text { fill: var(--text); font-size: 11.5px; pointer-events: none; }
   .topbar { padding: 8px 10px; }
   .messages, .composer, .page { padding-left: 12px; padding-right: 12px; }
 }
+
+/* ------------------------------------------------ profiles */
+.profiles { display: flex; flex-direction: column; gap: 2px; padding: 0 0 4px; }
+.profile { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 10px; padding: 6px 8px; color: var(--text); }
+.profile:hover { background: var(--side-hover); }
+.profile.active { background: var(--bg); border-color: var(--border); }
+.profile .who { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.profile .who b { font-size: 13.5px; font-weight: 600; }
+.profile .who span { font-size: 11.5px; color: var(--muted); }
+.avatar.demo { background: linear-gradient(135deg, #10b981, #0ea5e9); }
+
+/* ------------------------------------------------ context meter and compaction */
+.ctx { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); background: var(--bg); border-radius: 999px; padding: 5px 11px; font-size: 12.5px; color: var(--muted); }
+.ctx .bar { width: 46px; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.ctx .bar div { height: 100%; background: var(--accent); }
+.ctx.high { color: var(--warn); }
+.ctx.high .bar div { background: var(--warn); }
+.compact-divider { display: flex; flex-direction: column; align-items: center; margin: 10px auto; }
+.compact-divider .line { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--memory); font-size: 12.5px; font-weight: 600; }
+.compact-divider .line::before, .compact-divider .line::after { content: ""; flex: 1; height: 1px; background: var(--memory-soft); }
+.compact-divider details { width: 100%; font-size: 13px; }
+.compact-divider summary { text-align: center; color: var(--muted); cursor: pointer; font-size: 12.5px; }
+.compact-divider pre { white-space: pre-wrap; }
+.end-divider { text-align: center; color: var(--muted); font-size: 12.5px; margin: 12px auto; }
+
+/* ------------------------------------------------ flow diagram (connected stages) */
+.flow { padding: 6px 16px 10px; }
+.flow-title { font-size: 12px; color: var(--muted); margin: 0 0 8px; display: flex; justify-content: space-between; }
+.flow-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: start; }
+.flow-node { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; cursor: pointer; padding: 0 1px; min-width: 0; }
+.flow-node::before { content: ""; position: absolute; top: 13px; right: 50%; width: 100%; height: 2px; background: var(--border); z-index: 0; }
+.flow-node:first-child::before { display: none; }
+.flow-node.done::before, .flow-node.active::before { background: var(--accent); }
+.flow-node .dot2 { position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 700; background: var(--panel); border: 2px solid var(--border); color: var(--muted); }
+.flow-node .dot2 .icon { width: 14px; height: 14px; stroke-width: 3; }
+.flow-node .lbl { font-size: 11px; font-weight: 600; margin-top: 4px; line-height: 1.2; white-space: nowrap; }
+.flow-node .ms { font-size: 10px; color: var(--muted); font-family: var(--mono); min-height: 13px; }
+.flow-node.done .dot2 { background: var(--accent); border-color: var(--accent); color: #fff; }
+.flow-node.active .dot2 { border-color: var(--accent); color: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.flow-node.skipped .dot2 { border-style: dashed; opacity: .55; }
+.flow-node.skipped .lbl { color: var(--muted); }
+.flow-node.failed .dot2 { background: var(--bad); border-color: var(--bad); color: #fff; }
+.flow-node.warn .dot2 { background: var(--warn); border-color: var(--warn); color: #fff; }
+.flow-desc { margin: 10px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.flow-desc li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.flow-desc li b { font-weight: 600; }
+.flow-desc .n2 { color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding-top: 1px; }
+.demo-out .flow { padding: 8px 0 4px; }

@@ -66,10 +66,12 @@ Each step shows its answer with citations and its full pipeline.
 
 Then chat yourself:
 - **New chat** starts a session. Each message shows its pipeline in the right-hand panel, live.
-- **End session** runs dreaming, so what you said is remembered in later chats.
+- **End session** runs dreaming (the scheduler decides how much), so what you said is remembered in later
+  chats.
 - The trash icon on a chat deletes it, and memory forgets it too. You see a preview of what will be
   deleted first.
-- Switch or create users at the bottom of the sidebar.
+- Two profiles at the bottom of the sidebar: **You** (your real memory) and **Demo · Ana** (the sample data
+  the guided demo uses).
 
 | Run | What you get |
 |---|---|
@@ -87,7 +89,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 124 tests, offline, about 2 seconds
+uv run pytest          # 125 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -171,6 +173,11 @@ compaction in Claude's apps, with three differences:
 - **It's stored per session.** The summary survives restarts and changes only when a new compaction happens,
   so the prompt stays cacheable between compactions.
 
+You can also compact on request, like `/compact` in Claude's apps: the console's **Compact** button, or
+`POST /v1/users/{user}/sessions/{session}/compact`. That folds everything but the last two turns into the
+summary. The console shows how much of the budget the session uses, and marks the place in the chat where
+the summary takes over.
+
 `chat` prints a note when it compacts. If the summary call fails, the session falls back to a window of
 recent turns.
 
@@ -197,13 +204,22 @@ browser client of the HTTP API: nothing in it is simulated.
   titled by its first message.
   - Click a chat to reopen it. Past answers come back with their citations and pipelines.
   - The trash icon deletes a chat and makes memory forget it, after a preview of what goes.
-  - Switch or create users at the bottom.
+  - Two profiles: **You** (your real memory) and **Demo · Ana** (sample data). Ingesting on the Data page
+    always loads into the current profile.
 - **Conversation.** Each message runs the real pipeline.
   - In a reply, claims about the past are highlighted. Numbered markers open the turn each claim cites.
   - Under each reply: **Sources** lists the cited turns; **Removed by provenance check** shows what the
     checks dropped and why; **Pipeline** replays every step; a banner marks a declined answer.
-  - **End session** runs dreaming (the scheduler decides, or pick light or deep), so later chats remember.
-- **Pipeline panel.** Every step as the server performs it, streamed over server-sent events:
+  - **End session** runs dreaming. The scheduler decides whether the deep pass is due, and later chats
+    remember what was said.
+  - **Context meter** (top bar): how much of the session budget the next prompt uses. **Compact** summarises
+    the earlier turns now, and a "Conversation compacted" marker shows where the summary takes over. Long
+    sessions are also compacted automatically.
+- **Pipeline panel.** At the top is a flow diagram of the stages (Log, Compact, Search, Fuse, Prompt, Model,
+  Check, Ground, Answer). Each stage lights up as the server finishes it, a dashed stage was skipped, and
+  clicking a stage opens its details. Before any message it explains each stage. After **End session** it
+  shows the dreaming flow (Schedule, Extract, Verify, Pages, Skills, Injected, Index). Below it, every step
+  as the server performs it, streamed over server-sent events:
   1. the turn is logged;
   2. session context: whether the session was compacted, and what stays verbatim;
   3. each search signal (BM25, vectors, graph) with its ranked ids;
@@ -216,7 +232,8 @@ browser client of the HTTP API: nothing in it is simulated.
 
   A waterfall shows where the time went. Click any step for its details.
 - **Guided demo.** Ten steps on sample data (Ana's six conversations), each with what to watch for. Run them
-  one by one or all at once. **Reset demo** forgets the sample user.
+  one by one or all at once. Each step shows the flow diagram filling in, stage by stage, then its result.
+  **Reset demo** forgets the sample user.
 - **Memory.** The injected context, notes (filter, history, sources), the graph (click an entity), wiki pages
   and skills (approve or reject proposals).
 - **Dreaming.** The scheduler's signals, memory debt against the learned threshold, and what it would run now.
