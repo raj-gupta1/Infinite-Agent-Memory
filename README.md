@@ -54,8 +54,8 @@ bottom left of the sidebar:
 
 | Profile | For | What it has |
 |---|---|---|
-| **You** | your own memory | Chats, Memory, Dreaming, Data (your own conversations). No sample data |
-| **Demo · Kalki** | showing the system | Everything in **You**, plus the guided demo, Kalki's sample conversations, and the evaluation results |
+| **You** | your own memory | Chats, Memory, Dreaming, Data, Evaluation, How it works. No sample data |
+| **Demo · Kalki** | showing the system | Everything in **You**, plus the guided demo and Kalki's sample conversations |
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
 
@@ -97,6 +97,7 @@ Then switch to **You** and chat:
 |---|---|
 | `uv run agent-memory serve` (key in `.env`) | The full system: `gpt-5.5` answers and dreaming, OpenAI embeddings |
 | `uv run agent-memory --llm offline serve` | No key needed. Every step still runs, but answers come from simple rules, not a language model. Useful for a first look at the interface, not for judging quality |
+| `uv run agent-memory --llm anthropic serve` (`ANTHROPIC_API_KEY` in `.env`) | Claude (`claude-opus-5-5`) for answers and dreaming. Claude has no embeddings API, so without an OpenAI key vector search uses the local embedder; keyword search and the graph are unchanged |
 | `uv run agent-memory serve --port 8080` | Another port, if 8000 is taken |
 
 If the console shows a yellow banner, the server is missing its key: fix `.env`, then restart `serve`.
@@ -109,7 +110,7 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 127 tests, offline, about 2 seconds
+uv run pytest          # 128 tests, offline, about 2 seconds
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -118,7 +119,8 @@ in your shell override the file. The default backend is OpenAI with `gpt-5.5` fo
 `text-embedding-3-small` for embeddings.
 
 - If the model doesn't accept `reasoning_effort`, set `AGENT_MEMORY_REASONING=0`.
-- To use Claude instead, set `AGENT_MEMORY_LLM=anthropic` and `ANTHROPIC_API_KEY`.
+- To use Claude instead, set `AGENT_MEMORY_LLM=anthropic` and `ANTHROPIC_API_KEY`. Without `OPENAI_API_KEY`, embeddings then
+  fall back to the local embedder.
 
 Without a key, add `--llm offline` (or `export AGENT_MEMORY_LLM=offline`) to use the deterministic stub
 model. It runs every command end to end, but its answers are crude. It exists for tests and demos, not for
@@ -220,6 +222,10 @@ recent turns.
 A chat app served by the API at `/ui` (how to start it: [Run it locally](#run-it-locally)). It is a plain
 browser client of the HTTP API: nothing in it is simulated.
 
+Every page has its own address (`#/chat/<id>`, `#/memory`, `#/dreaming`, `#/data`, `#/eval`, `#/how`,
+`#/demo`). You can open a page in its own browser tab, Back and Forward work, and a reload stays on the page.
+The sidebar hides with the button at its top left, and that choice is remembered.
+
 - **Chats (sidebar).** **New chat** starts a session. The list shows every session of the current user,
   titled by its first message.
   - Click a chat to reopen it. Past answers come back with their citations and pipelines.
@@ -272,7 +278,13 @@ browser client of the HTTP API: nothing in it is simulated.
   history is listed below.
 - **Data.** Ingest sessions (the two samples, a file, or pasted JSON). Forget a session or a user, with a dry
   run first.
-- **Evaluation** (demo profile). The results of `agent-memory eval run`.
+- **Evaluation.** The results of `agent-memory eval run`.
+- **How it works.** The path from data to answers, with the live numbers for the current profile:
+  - where data comes in: chat, **+ Add to memory**, and the Data page;
+  - transcripts, dreaming, and the memory layers;
+  - retrieval, the RAG part: BM25, vectors and the graph, fused within a token budget;
+  - answers with provenance checks;
+  - evaluation.
 
 A banner says when the server has no API key, or runs the offline stub. The same trace is stored with every
 answer: `agent-memory trace --pipeline` prints it, and `GET /v1/users/{user}/answers/{id}` returns it.

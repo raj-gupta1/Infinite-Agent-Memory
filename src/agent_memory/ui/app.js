@@ -13,7 +13,8 @@ const PROFILES = [
   { id: REAL_USER, label: 'You', hint: 'your own memory', cls: '' },
   { id: SAMPLE_USER, label: 'Demo · Kalki', hint: 'sample data, guided demo, evaluation', cls: 'demo' },
 ];
-const DEMO_ONLY_VIEWS = new Set(['demo', 'eval']);
+const DEMO_ONLY_VIEWS = new Set(['demo']);
+const VIEWS = ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval', 'how'];
 const store = {
   get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
   set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* private mode */ } },
@@ -64,6 +65,9 @@ const ICONS = {
   calendar: ['M3 5h18v16H3Z', 'M16 3v4', 'M8 3v4', 'M3 10h18'],
   chevron: ['M6 15l6-6 6 6'],
   plus: ['M12 5v14', 'M5 12h14'],
+  sidebar: ['M3 4h18v16H3Z', 'M9 4v16'],
+  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M12 16v-4', 'M12 8h.01'],
+  arrowDown: ['M12 5v14', 'M19 12l-7 7-7-7'],
   expand: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
   compress: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
   up: ['M12 19V5', 'M5 12l7-7 7 7'],
@@ -528,7 +532,7 @@ function drawerIdle() {
   $('#pipeline-title').textContent = 'Pipeline';
   drawerTimeline.reset('waiting for a message');
 }
-const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation' };
+const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation', how: 'How it works' };
 const isDemo = () => state.user === SAMPLE_USER;
 
 function setView(view) {
@@ -538,7 +542,9 @@ function setView(view) {
   for (const id of ['#new-chat', '#chats-label', '#chat-list']) $(id).hidden = view === 'demo';
   $('#profile-tag').hidden = !isDemo();
   $('#app').classList.toggle('demo-mode', isDemo());
-  for (const v of ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval']) $(`#view-${v}`).hidden = v !== view;
+  for (const v of VIEWS) $(`#view-${v}`).hidden = v !== view;
+  const hash = `#/${view}${view === 'chat' && state.session ? `/${enc(state.session)}` : ''}`;
+  if (location.hash !== hash) history.pushState(null, '', hash);  // every page has its own address
   $$('.side-link').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#chat-actions').hidden = view !== 'chat';
   applyDrawer();
@@ -550,7 +556,30 @@ function setView(view) {
   else if (view === 'dreaming') renderDreaming();
   else if (view === 'data') renderData();
   else if (view === 'eval') renderEval();
+  else if (view === 'how') renderHow();
   renderChatList();
+}
+
+/* ================================================================== routing: #/memory, #/chat/<id>, #/doc/<id>, … */
+
+function parseRoute() {
+  const m = location.hash.match(/^#\/([a-z]+)(?:\/(.+))?$/);
+  return m ? { view: m[1], id: m[2] ? decodeURIComponent(m[2]) : null } : { view: null, id: null };
+}
+
+async function applyRoute() {
+  const { view, id } = parseRoute();
+  if (view === 'chat' && id) { if (id !== state.session) await openChat(id); return; }
+  if (view === 'doc' && id) { const s = state.sessions.find((x) => x.id === id); if (s) await openDocument(s); else renderHero(); return; }
+  if (view === 'chat' || !VIEWS.includes(view)) { if (state.view !== 'chat' || state.session) renderHero(); return; }
+  if (view !== state.view) setView(view);
+}
+window.addEventListener('hashchange', applyRoute);
+
+/** Hide or show the sidebar (remembered). On phones it slides over the page instead. */
+function setSidebar(hidden) {
+  $('#app').classList.toggle('side-hidden', hidden);
+  store.set('am.sideHidden', hidden ? '1' : '0');
 }
 
 function setDrawer(open) {
@@ -732,6 +761,7 @@ async function openChat(id) {
 async function openDocument(summary) {
   state.session = null;
   setView('chat');
+  history.replaceState(null, '', `#/doc/${enc(summary.id)}`);
   $('#view-title').textContent = summary.title || 'Document';
   const box = $('#messages');
   try {
@@ -833,6 +863,7 @@ async function send(event) {
     if (!state.session) {
       const s = await createSession();
       state.session = s.id;
+      history.replaceState(null, '', `#/chat/${enc(s.id)}`);  // the new chat gets its own address
       if (box.querySelector('.hero, .doc-view')) box.replaceChildren();
       await refreshChats();
       updateChatTitle();
@@ -1549,6 +1580,48 @@ async function renderEval() {
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
 
+/* ================================================================== how it works (live, per profile) */
+
+async function renderHow() {
+  const page = $('#view-how');
+  page.replaceChildren(h('div', { class: 'page-inner' }, h('p', { class: 'muted' }, 'Loading…')));
+  const get = (p) => api(userPath(p)).catch(() => null);
+  const [stats, graph, core, runs, evals] = await Promise.all([get('/stats'), get('/graph?status=active'), get('/core'), get('/dream/runs'), api('/eval/runs').catch(() => [])]);
+  const r = state.ready || {};
+  const who = isDemo() ? 'Kalki\'s' : 'your';
+  const n = (x) => (x == null ? '—' : x);
+  const step = (num, title, live, body, link) => h('div', { class: 'how-step' },
+    h('div', { class: 'how-num' }, num),
+    h('div', { class: 'how-card' }, h('div', { class: 'how-title' }, h('b', null, title), live ? h('span', { class: 'how-live' }, live) : null),
+      h('div', { class: 'how-body' }, body), link ? h('a', { class: 'how-link', href: link[0] }, link[1], ' →') : null));
+  page.replaceChildren(h('div', { class: 'page-inner how' },
+    h('p', { class: 'page-intro' }, `How ${who} memory is built and used, with the live numbers for this profile. Everything below runs on this server; each box links to the page where you can look inside.`),
+    h('h3', null, 'Where data comes in'),
+    h('div', { class: 'cols-3' },
+      h('div', { class: 'card' }, h('b', null, 'Chat messages'), h('p', { class: 'muted small' }, 'Every message and reply is logged as it happens. It is searchable at once, and memory updates from it after each reply.')),
+      h('div', { class: 'card' }, h('b', null, '+ Add to memory'), h('p', { class: 'muted small' }, 'In the message box: paste notes or a document, or upload a .txt, .md or .json file. Each paragraph becomes a citable turn, dreamed at once.')),
+      h('div', { class: 'card' }, h('b', null, 'Data page'), h('p', { class: 'muted small' }, 'Bulk import of past conversations (JSON), and forgetting with a dry run.'), h('a', { class: 'how-link', href: '#/data' }, 'Data →'))),
+    h('h3', null, 'From data to answers'),
+    h('div', { class: 'how-flow' },
+      step(1, 'Transcripts', `${n(stats?.sessions)} conversations · ${n(stats?.turns)} turns`,
+        'Append-only ground truth: every message and every added document, never rewritten. Answers cite these turns.', ['#/chat', 'Chats']),
+      step(2, 'Dreaming', `${n(runs?.runs?.length)} runs · deep pass at debt ${runs ? runs.threshold.toFixed(1) : '—'}`,
+        'The light pass reads what is new and proposes notes and graph links; plain code checks every proposal. The deep pass, when the scheduler says it is due, verifies notes against the transcript, writes wiki pages, learns skills and compiles the injected context.', ['#/dreaming', 'Dreaming']),
+      step(3, 'Memory layers', `${n(stats?.notes)} notes · ${graph ? graph.relations.length : '—'} links between ${graph ? graph.entities.length : '—'} entities · ${n(stats?.pages)} pages · injected context ${core ? 'v' + core.version : 'not yet'}`,
+        'Notes are atomic facts citing their turns, with history when they change. The graph links people, places and things. Pages gather what is known about one entity. The injected context is a short briefing placed in every prompt.', ['#/memory', 'Memory']),
+      step(4, 'Retrieval: the RAG part', `${r.embedder || '—'} · evidence budget 8,000 tokens`,
+        h('div', null, 'For each message, three searches run over notes, pages and turns:',
+          h('ul', null,
+            h('li', null, h('b', null, 'BM25 keyword search'), ' (SQLite full-text index): exact words and names.'),
+            h('li', null, h('b', null, 'Vector search'), ` (${r.embedder === 'offline' ? 'an offline hashing embedder' : 'OpenAI embeddings'}, cosine similarity): same meaning in other words.`),
+            h('li', null, h('b', null, 'Graph walk'), ': up to two links from the entities the message mentions ("my daughter" → Priya).')),
+          'The rankings are merged (reciprocal rank fusion), notes expand to the turns they cite, and the best evidence is cut to the token budget. The model can search again with the memory_search tool.'), null),
+      step(5, 'Answer and provenance', `${r.model || '—'} · ${n(stats?.answers)} answers so far`,
+        'The model answers in segments that cite turns. Code removes any claim citing nothing or a turn it was not shown; a grounding check removes claims the cited turns do not support. If nothing survives, it declines. Open the Pipeline panel in a chat to watch every stage.', ['#/chat', 'Chat']),
+      step(6, 'Evaluation', `${evals.length} run${evals.length === 1 ? '' : 's'}`,
+        'LongMemEval, an open benchmark of questions about long chat histories with marked evidence. The same model answers in every system compared: no memory, the full history, vector RAG over raw turns, and this system with parts switched off. A judge model grades answers with the benchmark\'s own prompts. See EVAL.md.', ['#/eval', 'Evaluation']))));
+}
+
 /* ================================================================== wiring */
 
 function decorateIcons() {
@@ -1558,7 +1631,8 @@ function decorateIcons() {
 
 function bind() {
   $('#new-chat').addEventListener('click', newChat);
-  $$('.side-link').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  // sidebar links are real links (#/memory, …): they open in a new tab with a middle click, and the router handles a plain click
+  $$('.side-link').forEach((a) => a.addEventListener('click', () => { if (location.hash === a.getAttribute('href')) setView(a.dataset.view); }));
   $('#composer').addEventListener('submit', send);
   $('#message-input').addEventListener('input', autoGrow);
   $('#message-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
@@ -1572,8 +1646,10 @@ function bind() {
     h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => { $('#popover').hidden = true; compactNow(); } }, 'Compact now'))));
   $('#toggle-pipeline').addEventListener('click', () => setDrawer(!state.drawer));
   $('#close-drawer').addEventListener('click', () => setDrawer(false));
-  $('#open-sidebar').addEventListener('click', () => $('#app').classList.add('side-open'));
-  $('#close-sidebar').addEventListener('click', () => $('#app').classList.remove('side-open'));
+  const phone = () => window.matchMedia('(max-width: 760px)').matches;
+  $('#open-sidebar').addEventListener('click', () => (phone() ? $('#app').classList.add('side-open') : setSidebar(false)));
+  $('#close-sidebar').addEventListener('click', () => (phone() ? $('#app').classList.remove('side-open') : setSidebar(true)));
+  if (store.get('am.sideHidden') === '1') $('#app').classList.add('side-hidden');
   $('#scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
 }
 
@@ -1589,7 +1665,9 @@ async function init() {
   drawerIdle();
   await loadUsers();
   await refreshChats();
-  if (isDemo()) setView('demo'); else renderHero();
+  if (parseRoute().view) await applyRoute();  // opened at a page's address
+  else if (isDemo()) setView('demo');
+  else renderHero();
   setBusy(false);
 }
 

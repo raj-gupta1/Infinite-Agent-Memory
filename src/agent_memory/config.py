@@ -181,7 +181,11 @@ class Settings:
             return "none"
         if self.embedder:
             return self.embedder
-        return "offline" if self.llm == "offline" else "openai"
+        if self.llm == "offline":
+            return "offline"
+        if self.llm == "anthropic" and not os.environ.get("OPENAI_API_KEY", "").strip():
+            return "offline"  # Claude has no embeddings API: without an OpenAI key, vectors use the local embedder
+        return "openai"
 
     def to_dict(self) -> dict:
         data = asdict(self)
