@@ -1560,10 +1560,13 @@ async function renderEval() {
   const runBox = h('div', { class: 'card eval-run' }, h('p', { class: 'muted' }, 'Loading…'));
   const sel = h('select');
   const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
-  page.replaceChildren(h('div', { class: 'page-inner' },
-    h('p', { class: 'page-intro' }, 'How well does this memory answer questions about long chat histories, compared with other designs? Run an open benchmark, then read the results below. Every system answers with the same model and is graded by the same judge.'),
-    runBox, evalMethod(),
-    h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body));
+  const results = [h('div', { class: 'row' }, h('h3', { style: { margin: '0' } }, 'Results'), h('span', { class: 'muted small' }, 'Run'), sel), body];
+  page.replaceChildren(h('div', { class: 'page-inner' }, isDemo()
+    // demo: what the evaluation is and how it works, then a free practice run, then its results
+    ? [h('p', { class: 'page-intro' }, 'How well does this memory answer questions about long chat histories, compared with other designs? Run an open benchmark, then read the results below. Every system answers with the same model and is graded by the same judge.'),
+      runBox, evalMethod(), results]
+    // yours: the real results first, then the controls to run one
+    : [results, runBox]));
   renderRunControls(runBox);
   try {
     const runs = (await api('/eval/runs')).filter((x) => (isDemo() ? x.llm === 'offline' : x.llm !== 'offline'));
