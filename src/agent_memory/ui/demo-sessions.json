@@ -1,0 +1,35 @@
+[
+  {
+    "session_id": "demo-s1",
+    "user_id": "alice",
+    "started_at": "2026-03-01T10:00:00",
+    "turns": [
+      {"role": "user", "content": "Hi! I just adopted a beagle puppy. His name is Biscuit."},
+      {"role": "assistant", "content": "Congratulations on Biscuit! Beagles are energetic and friendly."},
+      {"role": "user", "content": "I'm vegetarian, so please never suggest recipes with meat."},
+      {"role": "assistant", "content": "Noted: vegetarian recipes only."}
+    ]
+  },
+  {
+    "session_id": "demo-s2",
+    "user_id": "alice",
+    "started_at": "2026-03-08T09:30:00",
+    "turns": [
+      {"role": "user", "content": "Work update: the Atlas launch is planned for February 28."},
+      {"role": "assistant", "content": "Got it, Atlas launches on February 28."},
+      {"role": "user", "content": "I'm also training for a half marathon in May."},
+      {"role": "assistant", "content": "Good luck with the training!"}
+    ]
+  },
+  {
+    "session_id": "demo-s3",
+    "user_id": "alice",
+    "started_at": "2026-03-20T18:15:00",
+    "turns": [
+      {"role": "user", "content": "Change of plans: we moved the Atlas launch to March 15 because QA found a blocker."},
+      {"role": "assistant", "content": "Thanks, Atlas now launches on March 15."},
+      {"role": "user", "content": "Biscuit had his first vet visit today, all healthy."},
+      {"role": "assistant", "content": "Great news about Biscuit!"}
+    ]
+  }
+]

@@ -7,6 +7,17 @@ cascade upward or the forgotten content survives in derived text:
     context versions and learned skills built on those notes
           -> answer records that used them -> vectors of all of the above
 
+An answer record is deleted when the answer stated something from forgotten
+content: a claim or segment (kept or removed) cites a forgotten turn, or a
+tool call touched it. Otherwise the record is kept and scrubbed: forgotten
+ids leave its evidence lists, and pipeline steps that mention them are
+redacted (the trace lists every search candidate, used or not, so most
+answers mention some turn of most sessions).
+
+Limit: replies already logged in other sessions' transcripts keep their
+text. Transcripts are append-only ground truth, so forgetting one session
+does not rewrite another; forget those sessions too, or the whole user.
+
 A note that cites a deleted turn is deleted even if it also cites surviving
 turns (its text may still carry the forgotten fact). The surviving sessions
 it cited are queued again for the light pass, so dreaming re-derives what
@@ -19,6 +30,7 @@ rolls back.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass
 
 from .database import Database
@@ -39,12 +51,39 @@ class ForgetReport:
     core_versions: int = 0
     skills: int = 0
     answers: int = 0
+    answer_traces_redacted: int = 0
     vectors: int = 0
     sessions_requeued: int = 0
     dry_run: bool = False
 
     def as_dict(self) -> dict:
         return asdict(self)
+
+
+def _strings(value: object, out: set[str] | None = None) -> set[str]:
+    """Every string value in a JSON document (ids appear as whole strings)."""
+    out = set() if out is None else out
+    if isinstance(value, str):
+        out.add(value)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _strings(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _strings(v, out)
+    return out
+
+
+# fields of an answer record that say what the answer used (as opposed to its trace)
+_USED = ("claims", "rejected_claims", "segments", "tool_calls", "notes_written")
+
+
+def _mentions(ids: set[str]) -> re.Pattern | None:
+    """Matches any of the ids as a whole token, also inside text like '[s1:t0]' or '[N12]'."""
+    if not ids:
+        return None
+    alternatives = "|".join(re.escape(i) for i in sorted(ids, key=len, reverse=True))
+    return re.compile(rf"(?<![A-Za-z0-9_:-])(?:{alternatives})(?![A-Za-z0-9_])")
 
 
 def _marks(items: list) -> str:
@@ -131,12 +170,24 @@ class Forgetter:
             if cites_doomed(r["source_note_ids"]):
                 report.skills += q("DELETE FROM skills WHERE seq = ?", (r["seq"],)).rowcount
 
-        # answer records that used doomed turns
+        # answer records: delete those that used doomed turns or notes; redact trace steps that only mention them
+        doomed_ids = doomed_turns | doomed_notes | {f"P{p}" for p in page_seqs}
+        pattern = None if whole_user else _mentions(doomed_ids)
         for r in q("SELECT seq, record FROM answers WHERE user_id = ?", (user_id,)).fetchall():
             rec = json.loads(r["record"])
-            used = set(rec.get("evidence_turn_ids", [])) | {t for c in rec.get("claims", []) for t in c.get("turn_ids", [])}
-            if whole_user or doomed_turns & used:
+            if whole_user or doomed_ids & _strings({k: rec.get(k) for k in _USED}):
                 report.answers += q("DELETE FROM answers WHERE seq = ?", (r["seq"],)).rowcount
+                continue
+            pipeline = rec.get("pipeline") or []
+            hit = [pattern is not None and bool(pattern.search(json.dumps(e))) for e in pipeline]
+            evidence = {k: [i for i in rec.get(k) or [] if i not in doomed_ids] for k in ("evidence_turn_ids", "evidence_note_ids")}
+            if any(hit) or any(len(v) != len(rec.get(k) or []) for k, v in evidence.items()):
+                rec.update(evidence)
+                rec["pipeline"] = [{"step": e["step"], "title": e["title"], "at_ms": e.get("at_ms"),
+                                    "data": {"redacted": "mentioned forgotten content"}} if h else e
+                                   for e, h in zip(pipeline, hit)]
+                q("UPDATE answers SET record = ? WHERE seq = ?", (json.dumps(rec, sort_keys=True), r["seq"]))
+                report.answer_traces_redacted += 1
 
         # vectors: index entries for deleted items, then any cached vector nothing references any more
         doomed_items = [("turn", t) for t in turn_ids] + [("note", n) for n in doomed_notes] + [("page", f"P{p}") for p in page_seqs]

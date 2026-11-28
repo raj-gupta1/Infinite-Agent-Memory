@@ -26,4 +26,4 @@ def readyz(runtime: RuntimeDep) -> Ready:
     except Exception:
         ok = False
     return Ready(status="ready" if ok else "not_ready", database=ok, llm=s.llm, model=s.resolved_model(),
-                 embedder=s.resolved_embedder())
+                 embedder=s.resolved_embedder(), missing_credentials=s.missing_credentials())

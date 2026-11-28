@@ -8,9 +8,24 @@ from fastapi import APIRouter, Query
 
 from ..deps import System
 from ..errors import NotFound
-from ..schemas import CoreMemory, ForgetResult, GraphView, NoteDetail, NoteList, Page, Stats
+from ..schemas import CoreMemory, ForgetResult, GraphView, NoteDetail, NoteList, Page, Stats, Turn, UserSummary
 
 router = APIRouter(tags=["memory"])
+
+
+@router.get("/users", response_model=list[UserSummary], summary="Users with memory")
+def users(system: System) -> list[UserSummary]:
+    store = system.store
+    return [UserSummary(user_id=u, **{t: store.count(t, u) for t in ("sessions", "turns", "notes")})
+            for u in store.transcripts.list_users()]
+
+
+@router.get("/users/{user_id}/turns", response_model=list[Turn], summary="Transcript turns by id")
+def turns(user_id: str, system: System,
+          ids: Annotated[str, Query(description="comma-separated turn ids, e.g. a cited claim's turn_ids")]) -> list[Turn]:
+    """Look up the turns behind citations. Turns of other users are left out."""
+    wanted = [i.strip() for i in ids.split(",") if i.strip()][:200]
+    return [t for t in system.store.transcripts.get_turns(wanted) if t.user_id == user_id]
 
 
 @router.get("/users/{user_id}/notes", response_model=NoteList, summary="List memory notes")

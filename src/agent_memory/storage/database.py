@@ -21,16 +21,23 @@ class ConflictError(RuntimeError):
 
 
 class Database:
-    """One SQLite connection. Create one per thread; WAL mode lets readers
-    run alongside the single writer, and busy_timeout makes concurrent
-    writers wait for each other instead of failing."""
+    """One SQLite connection. Use one per unit of work (a request, a worker),
+    never from two threads at once; WAL mode lets readers run alongside the
+    single writer, and busy_timeout makes concurrent writers wait for each
+    other instead of failing.
+
+    The connection may move between threads (check_same_thread=False): the
+    HTTP API opens it in one thread-pool thread and FastAPI may run the
+    endpoint in another, one after the other. Concurrent use is still
+    forbidden, which is why parallel steps keep database work on the calling
+    thread (see concurrency.parallel_map)."""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
         memory = str(self.path) == ":memory:"
         if not memory:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=30.0)
+        self.conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=30.0, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA busy_timeout = 30000")

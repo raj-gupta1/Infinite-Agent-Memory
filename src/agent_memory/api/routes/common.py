@@ -22,5 +22,8 @@ def answer_out(answer: Answer) -> AnswerOut:
 
 
 def session_summary(system: MemorySystem, session: Session) -> SessionSummary:
-    return SessionSummary(id=session.id, user_id=session.user_id, started_at=session.started_at,
-                          turns=len(system.store.transcripts.session_turns(session.id)))
+    turns = system.store.transcripts.session_turns(session.id)
+    first = next((t.content for t in turns if t.role == "user"), None)
+    title = (" ".join(first.split())[:77] + ("…" if len(" ".join(first.split())) > 77 else "")) if first else None
+    return SessionSummary(id=session.id, user_id=session.user_id, started_at=session.started_at, turns=len(turns),
+                          title=title, last_at=turns[-1].ts if turns else None)

@@ -1,0 +1,1253 @@
+/* Agent Memory Console: a browser client of the HTTP API (/v1). No build step, no dependencies.
+ *
+ * Nothing here is simulated. Messages go through POST .../messages/stream, and the
+ * pipeline drawer renders the trace events the server emits while it works
+ * (server-sent events). The guided demo drives the same endpoints on sample data.
+ */
+'use strict';
+
+const API = '/v1';
+const SAMPLE_USER = 'sample';
+const store = {
+  get(key, fallback = null) { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch { /* private mode */ } },
+};
+const state = {
+  user: store.get('am.user'), session: null, sessions: [], view: 'chat', busy: false, ready: null,
+  drawer: store.get('am.drawer', window.innerWidth > 1100 ? '1' : '0') === '1', memTab: 'core', notesAll: false,
+};
+
+/* ================================================================== helpers */
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') for (const [p, val] of Object.entries(v)) el.style.setProperty(p.startsWith('--') ? p : p.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()), val);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...nodes(kids));
+  return el;
+}
+/** Flatten nested arrays of nodes and drop empty values (for append/replaceChildren). */
+function nodes(...items) {
+  return items.flat(Infinity).filter((x) => x != null && x !== false && x !== '').map((x) => (x instanceof Node ? x : document.createTextNode(String(x))));
+}
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const enc = encodeURIComponent;
+const fmtMs = (ms) => (ms == null ? '' : ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const short = (text, n = 140) => (text && text.length > n ? text.slice(0, n - 1) + '…' : text || '');
+const fmtTime = (iso) => (iso ? iso.replace('T', ' ').replace(/\.\d+/, '').replace(/\+00:00$/, ' UTC') : '');
+const pct = (x) => (x == null ? '—' : `${(100 * x).toFixed(1)}%`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const ICONS = {
+  edit: ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z'],
+  spark: ['M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8Z', 'M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8Z'],
+  brain: ['M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-2 5 3 3 0 0 0 3 4 3 3 0 0 0 5 1V5a3 3 0 0 0-3-1Z', 'M15 4a3 3 0 0 1 3 3v1a3 3 0 0 1 2 5 3 3 0 0 1-3 4 3 3 0 0 1-5 1'],
+  moon: ['M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z'],
+  database: ['M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Z', 'M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6', 'M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3'],
+  chart: ['M4 20V10', 'M10 20V4', 'M16 20v-7', 'M22 20H2'],
+  close: ['M18 6 6 18', 'M6 6l12 12'],
+  menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+  flow: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', 'M18 9a9 9 0 0 1-9 9'],
+  calendar: ['M3 5h18v16H3Z', 'M16 3v4', 'M8 3v4', 'M3 10h18'],
+  up: ['M12 19V5', 'M5 12l7-7 7 7'],
+  trash: ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'],
+  copy: ['M9 9h11v11H9Z', 'M5 15H4V4h11v1'],
+  book: ['M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5Z', 'M4 19.5V21h16'],
+  play: ['M7 4l13 8-13 8Z'],
+  check: ['M20 6 9 17l-5-5'],
+  alert: ['M12 9v4', 'M12 17h.01', 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z'],
+  bot: ['M12 3v3', 'M5 8h14v11H5Z', 'M9 13h.01', 'M15 13h.01'],
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ICONS[name] || []) { const p = document.createElementNS(NS, 'path'); p.setAttribute('d', d); svg.append(p); }
+  return svg;
+}
+
+function toast(message, error = false) {
+  const t = $('#toast');
+  t.textContent = message;
+  t.className = 'toast' + (error ? ' error' : '');
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, error ? 6000 : 2600);
+}
+
+/** A small dialog; resolves true when confirmed. */
+function confirmDialog(title, body, { confirm = 'Confirm', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const modal = $('#modal');
+    const close = (value) => { modal.hidden = true; resolve(value); };
+    $('.modal-card', modal).replaceChildren(...nodes(h('h3', null, title), body,
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => close(false) }, 'Cancel'),
+        h('button', { class: `btn ${danger ? 'danger' : ''}`, onclick: () => close(true) }, confirm))));
+    modal.hidden = false;
+    modal.onclick = (e) => { if (e.target === modal) close(false); };
+  });
+}
+
+/* ================================================================== API */
+
+function headers(json = true) {
+  const out = json ? { 'content-type': 'application/json' } : {};
+  const key = store.get('am.key');
+  if (key) out['X-API-Key'] = key;
+  return out;
+}
+
+async function problem(res) {
+  let detail = `${res.status} ${res.statusText}`;
+  try { const body = await res.json(); detail = [body.title, body.detail].filter(Boolean).join(': '); } catch { /* not JSON */ }
+  if (res.status === 401) askForKey();
+  return new Error(detail);
+}
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(API + path, { method, headers: headers(body !== undefined), body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) throw await problem(res);
+  return res.status === 204 ? null : res.json();
+}
+
+/** POST and read a text/event-stream; onStep(event) per pipeline step; resolves with the `done` payload. */
+async function streamPost(path, body, onStep) {
+  const res = await fetch(API + path, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+  if (!res.ok) throw await problem(res);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let result = null;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) >= 0) {
+      const chunk = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let name = 'message';
+      let data = '';
+      for (const line of chunk.split('\n')) {
+        if (line.startsWith('event: ')) name = line.slice(7);
+        else if (line.startsWith('data: ')) data += line.slice(6);
+      }
+      if (!data) continue;
+      const payload = JSON.parse(data);
+      if (name === 'step') onStep(payload);
+      else if (name === 'done') result = payload;
+      else if (name === 'error') throw new Error([payload.title, payload.detail].filter(Boolean).join(': '));
+    }
+  }
+  if (!result) throw new Error('the stream ended without a result');
+  return result;
+}
+
+function askForKey() {
+  const key = prompt('This server requires an API key (AGENT_MEMORY_API_KEY). It is kept in this browser only.', store.get('am.key') || '');
+  if (key !== null) { store.set('am.key', key.trim() || null); toast('API key saved; retry the action'); }
+}
+
+const userPath = (suffix = '', user = state.user) => `/users/${enc(user)}${suffix}`;
+
+/* ================================================================== citations: chips and popovers */
+
+function turnChip(id, user) {
+  return h('span', { class: 'chip turn', title: 'Show the transcript turn', onclick: (e) => showTurns([id], e, user) }, id);
+}
+function noteChip(id, user) {
+  return h('span', { class: 'chip note', title: 'Show the note', onclick: (e) => showNote(id, e, user) }, id);
+}
+
+function openPopover(event, ...content) {
+  const pop = $('#popover');
+  pop.replaceChildren(...nodes(content));
+  pop.hidden = false;
+  const x = Math.min(event.clientX + 8, window.innerWidth - pop.offsetWidth - 12);
+  const y = Math.min(event.clientY + 12, window.innerHeight - pop.offsetHeight - 12);
+  pop.style.left = `${Math.max(8, x)}px`;
+  pop.style.top = `${Math.max(8, y)}px`;
+  event.stopPropagation();
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('#popover')) $('#popover').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#popover').hidden = true; });
+
+async function showTurns(ids, event, user = state.user) {
+  openPopover(event, h('div', { class: 'muted' }, 'Loading…'));
+  try {
+    const turns = await api(userPath(`/turns?ids=${enc(ids.join(','))}`, user));
+    openPopover(event, turns.length ? turns.map((t) => h('div', { class: 'turn-pop' },
+      h('div', { class: 'muted mono' }, `${t.id} · ${t.role}${t.ts ? ' · ' + fmtTime(t.ts) : ''}`), h('div', null, t.content)))
+      : h('div', { class: 'muted' }, 'Turn not found (forgotten, or another user\'s).'));
+  } catch (err) { openPopover(event, h('div', { class: 'muted' }, err.message)); }
+}
+
+async function showNote(id, event, user = state.user) {
+  openPopover(event, h('div', { class: 'muted' }, 'Loading…'));
+  try {
+    const d = await api(userPath(`/notes/${enc(id)}`, user));
+    const n = d.note;
+    openPopover(event,
+      h('div', null, h('b', null, `${n.id} · ${n.entity}`), ' ', statusTags(n)),
+      h('p', null, n.text),
+      h('div', { class: 'label' }, 'Sources'),
+      d.sources.map((t) => h('div', { class: 'turn-pop' }, h('span', { class: 'mono muted' }, `${t.id} `), t.content)),
+      h('div', { class: 'label' }, 'History'),
+      h('ul', null, d.history.map((v) => h('li', null, `v${v.version} ${v.op}${v.run_id ? ' (' + v.run_id + ')' : ''} · ${fmtTime(v.at)}`))));
+  } catch (err) { openPopover(event, h('div', { class: 'muted' }, err.message)); }
+}
+
+function statusTags(n) {
+  return [h('span', { class: `tag ${n.status === 'active' ? 'good' : 'bad'}` }, n.status), ' ',
+    h('span', { class: `tag ${n.confidence === 'verified' ? 'acc' : 'warn'}` }, n.confidence)];
+}
+
+/* ================================================================== pipeline timeline */
+
+const NEXT_HINT = {
+  logged: 'Starting the pipeline', message: 'Preparing session context', session: 'Searching memory',
+  signals: 'Fusing rankings', fusion: 'Assembling the prompt', context: 'Thinking with memory', tool: 'Thinking with memory',
+  model: 'Checking citations', check: 'Grounding check', ground: 'Assembling the answer', answer: 'Logging the reply',
+  schedule: 'Running the passes it chose', light: 'Extracting notes from each session', extract: 'Extracting notes',
+  light_done: 'Next pass', deep: 'Verifying unconfirmed notes', verify_notes: 'Applying verdicts', verify: 'Rebuilding wiki pages',
+  pages: 'Learning skills', skills: 'Recompiling the injected context', core: 'Finishing the deep pass',
+  deep_done: 'Updating the vector index', index: 'Finishing', adapt: 'Finishing',
+};
+
+class Timeline {
+  constructor(list, waterfall, status) { Object.assign(this, { list, waterfall, status, events: [], pending: null }); }
+
+  reset(note = '') {
+    this.events = [];
+    this.list.replaceChildren();
+    this.waterfall.replaceChildren();
+    if (this.status) this.status.textContent = note;
+    this.pending = null;
+  }
+
+  add(event) {
+    this.events.push(event);
+    this.pending?.remove();
+    this.list.append(renderStep(event));
+    this.setPending(NEXT_HINT[event.step]);
+    this.drawWaterfall();
+    if (this.list.closest('.drawer')) this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  setPending(text) {
+    this.pending?.remove();
+    this.pending = null;
+    if (!text) return;
+    this.pending = h('li', { class: 'step running' }, h('span', { class: 'node' }), h('div', { class: 'head' }, h('span', { class: 'title muted' }, text + '…')));
+    this.list.append(this.pending);
+  }
+
+  finish(note) {
+    this.setPending(null);
+    if (this.status) {
+      const last = this.events.at(-1);
+      this.status.textContent = [note, last ? `total ${fmtMs(last.at_ms)}` : ''].filter(Boolean).join(' · ');
+    }
+  }
+
+  fail(message) {
+    this.setPending(null);
+    this.list.append(h('li', { class: 'step bad open' }, h('span', { class: 'node' }), h('div', { class: 'head' }, h('span', { class: 'title' }, 'Failed')), h('div', { class: 'detail' }, message)));
+    if (this.status) this.status.textContent = 'failed';
+  }
+
+  showAll(events, note) {
+    this.reset();
+    for (const e of events) { this.events.push(e); this.list.append(renderStep(e)); }
+    this.drawWaterfall();
+    this.finish(note);
+  }
+
+  drawWaterfall() {
+    const total = Math.max(1, ...this.events.map((e) => e.at_ms));
+    const spans = this.events.filter((e) => e.data && e.data.duration_ms != null);
+    this.waterfall.replaceChildren(...nodes(spans.map((e) => {
+      const end = e.at_ms;
+      const start = Math.max(0, end - e.data.duration_ms);
+      return h('div', { class: 'bar-row', title: `${e.title}: ${fmtMs(e.data.duration_ms)}` }, h('span', null, short(e.title, 20)),
+        h('div', { class: 'track' }, h('div', { class: 'fill' + (['model', 'ground', 'extract'].includes(e.step) ? ' model' : ''),
+          style: { left: `${(start / total) * 100}%`, width: `${((end - start) / total) * 100}%` } })));
+    })));
+  }
+}
+
+function renderStep(event) {
+  const d = event.data || {};
+  const bad = (event.step === 'check' && d.removed) || (event.step === 'ground' && (d.removed || []).length) || d.error;
+  const li = h('li', { class: `step kind-${event.step}${bad ? ' bad' : ''}` });
+  const detail = h('div', { class: 'detail' });
+  let built = false;
+  li.append(h('span', { class: 'node' }),
+    h('div', { class: 'head', onclick: () => { if (!built) { detail.append(...nodes(stepDetail(event))); built = true; } li.classList.toggle('open'); } },
+      h('span', { class: 'title' }, event.title),
+      h('span', { class: 'time' }, d.duration_ms != null ? `${fmtMs(d.duration_ms)} · @${fmtMs(event.at_ms)}` : `@${fmtMs(event.at_ms)}`)),
+    h('div', { class: 'summary' }, stepSummary(event)), detail);
+  return li;
+}
+
+function usageText(u) {
+  if (!u || !Object.keys(u).length) return 'no token usage (offline stub)';
+  const parts = [];
+  if (u.input_tokens != null) parts.push(`${u.input_tokens} in`);
+  if (u.cache_read_input_tokens) parts.push(`${u.cache_read_input_tokens} cached`);
+  if (u.output_tokens != null) parts.push(`${u.output_tokens} out`);
+  if (u.reasoning_tokens) parts.push(`${u.reasoning_tokens} reasoning`);
+  return parts.join(' · ');
+}
+
+function countBy(items, key) {
+  const counts = {};
+  for (const item of items || []) counts[key(item)] = (counts[key(item)] || 0) + 1;
+  return Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(' · ') || 'nothing to check';
+}
+
+function statsLine(s) {
+  if (!s) return '';
+  const keys = ['sessions', 'added', 'superseded', 'confirmed', 'retracted', 'relations', 'checked', 'verified', 'corrected', 'unsupported', 'pages', 'skills_proposed', 'skills_activated'];
+  return keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
+}
+
+function stepSummary(e) {
+  const d = e.data || {};
+  switch (e.step) {
+    case 'logged': return `${d.turn_id} → ${d.layer}`;
+    case 'message': return short(d.question, 120);
+    case 'session': return `${plural(d.history_turns, 'earlier turn')} (${d.history_tokens} of ${d.budget_tokens} tokens); `
+      + (d.compacted_now ? `compacted now: summary covers ${d.summarised_turns}, ${d.window_turns} verbatim`
+        : d.summarised_turns ? `summary v${d.version} covers ${d.summarised_turns}, ${d.window_turns} verbatim` : `all ${d.window_turns} verbatim`);
+    case 'signals': return `${d.mode}${d.graph ? ' + graph' : ''} · ` + Object.entries(d.rankings || {}).map(([kind, lists]) => `${kind}s: ` + lists.map((r) => `${r.signal} ${r.ids.length}`).join(', ')).join(' · ')
+      + ` · ${plural((d.relations || []).length, 'relation')}`;
+    case 'fusion': return `${plural(d.notes.length, 'note')}, ${plural(d.pages.length, 'page')}, ${plural(d.turns.length, 'turn')} · ${d.used_tokens}/${d.budget_tokens} tokens`
+      + (d.skipped_for_budget ? ` · ${d.skipped_for_budget} skipped for budget` : '');
+    case 'context': return d.blocks.map((b) => `${b.name} ${b.tokens}`).join(' · ') + ` tokens · ${plural(d.citable_turns, 'citable turn')}`;
+    case 'tool': return d.tool === 'memory_search' ? `query "${short(d.args.query, 60)}" → ${plural((d.log?.new_turn_ids || []).length, 'new turn')}`
+      : d.tool === 'load_skill' ? `loaded ${d.args.name}` : short(d.log?.result || '', 100);
+    case 'model': return `${d.model} · ${plural((d.segments || []).length, 'segment')}${d.abstain ? ' · abstain' : ''} · ${plural(d.tool_calls || 0, 'tool call')} · ${usageText(d.usage)}`;
+    case 'check': return `${plural(d.segments.length, 'segment')} · ${d.removed ? d.removed + ' removed' : 'all citations valid'}`;
+    case 'ground': return d.status === 'off' ? 'off' : `${d.status}${d.error ? ': ' + d.error : ''} · ${(d.removed || []).length ? d.removed.length + ' removed' : 'nothing removed'}`;
+    case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · ${usageText(d.usage)}`;
+    case 'schedule': return d.signals ? `${d.policy}: debt ${d.signals.debt} vs threshold ${d.threshold} → light ${d.light ? 'yes' : 'no'}, deep ${d.deep ? 'yes' : 'no'}` : `deep ${d.deep ? 'yes' : 'no'}: ${d.reason}`;
+    case 'light': return `${plural(d.pending_sessions.length, 'session')} to process`;
+    case 'extract': return d.error ? `error: ${d.error}` : `${plural((d.proposed || []).length, 'proposed op')} · ${Object.entries(d.applied || {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing applied'}${d.rejected.length ? ` · ${d.rejected.length} rejected` : ''}`;
+    case 'light_done': case 'deep_done': return statsLine(d.stats);
+    case 'deep': return d.run_id;
+    case 'verify_notes': return countBy(d.notes, (n) => n.verdict || 'error');
+    case 'verify': case 'pages': case 'skills': case 'core':
+      return (Object.entries(d.changes || {}).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ') || 'no changes') + (d.version ? ` · injected context v${d.version}` : '') + (d.errors?.length ? ` · ${d.errors.length} errors` : '');
+    case 'index': return Object.keys(d.embedded || {}).length ? `embedded ${Object.entries(d.embedded).map(([k, v]) => `${v} ${k}s`).join(', ')}` : 'up to date';
+    case 'adapt': return `threshold ${d.before} → ${d.after}` + (d.correction_rate != null ? ` (correction rate ${(d.correction_rate * 100).toFixed(0)}%)` : '');
+    default: return '';
+  }
+}
+
+function table(head, rows, rowAttrs) {
+  return h('table', { class: 'grid' }, h('thead', null, h('tr', null, head.map((c) => h('th', null, c)))),
+    h('tbody', null, rows.map((r, i) => h('tr', rowAttrs ? rowAttrs(i) : null, r.map((c) => h('td', null, c))))));
+}
+const pre = (text) => h('pre', { class: 'block' }, text ?? '');
+const kv = (pairs) => h('div', { class: 'kv' }, pairs.filter(([, v]) => v != null && v !== '').flatMap(([k, v]) => [h('span', { class: 'k' }, k), h('span', null, v)]));
+const BLOCK_COLORS = { instructions: 'var(--accent)', injected: 'var(--memory)', session: 'var(--good)', message: 'var(--warn)' };
+
+function stepDetail(e) {
+  const d = e.data || {};
+  switch (e.step) {
+    case 'message': return kv([['user', d.user_id], ['date used', d.now], ['turn', d.turn_id || '(one-shot question)'], ['question', d.question]]);
+    case 'session': return [kv([['session', d.session_id], ['earlier turns', d.history_turns], ['budget', `${d.budget_tokens} tokens`], ['summary version', d.version], ['note', d.note]]),
+      d.summary ? [h('div', { class: 'label' }, 'Running summary (each line cites its turns):'), pre(d.summary)] : null,
+      h('div', { class: 'label' }, 'Sent verbatim:'), h('div', null, (d.window_turn_ids || []).map((id) => turnChip(id)))];
+    case 'signals': return [
+      table(['layer', 'signal', 'ranked ids (best first)'], Object.entries(d.rankings || {}).flatMap(([kind, lists]) => lists.map((r) => [kind, r.signal,
+        h('div', null, r.ids.length ? r.ids.map((id) => (kind === 'turn' ? turnChip(id) : kind === 'note' ? noteChip(id) : h('span', { class: 'chip' }, id))) : h('span', { class: 'muted' }, 'none'))]))),
+      (d.relations || []).length ? [h('div', { class: 'label' }, 'Graph neighbourhood:'), h('ul', null, d.relations.map((r) => h('li', null, r.text, ' ', r.note_id ? noteChip(r.note_id) : null)))] : null];
+    case 'fusion': return [
+      h('div', { class: 'label' }, `Token budget: ${d.used_tokens} of ${d.budget_tokens} (RRF k=${d.rrf_k}, ${d.candidates} turn candidates)`),
+      h('div', { class: 'meter' }, h('div', { style: { width: `${Math.min(100, (d.used_tokens / d.budget_tokens) * 100)}%` } })),
+      d.notes.length ? table(['note', 'score', 'text', 'cites'], d.notes.map((n) => [noteChip(n.id), n.score, h('span', { class: n.status === 'active' ? '' : 'muted' }, `${n.entity}: ${n.text}`, n.status !== 'active' ? ` (${n.status})` : ''), h('div', null, n.source_turn_ids.map((t) => turnChip(t)))])) : null,
+      d.pages.length ? table(['page', 'score'], d.pages.map((p) => [p.title, p.score])) : null,
+      table(['turn', 'score', 'content'], d.turns.map((t) => [turnChip(t.id), t.score, `${t.role}: ${short(t.content, 220)}`]))];
+    case 'context': {
+      const total = d.blocks.reduce((a, b) => a + b.tokens, 0) || 1;
+      const injected = d.blocks.find((b) => b.name === 'injected');
+      return [h('div', { class: 'label' }, 'Prompt layout, stable prefix first (prompt caching reuses everything up to the first change):'),
+        h('div', { class: 'stack' }, d.blocks.map((b) => h('div', { title: `${b.name}: ${b.tokens} tokens`, style: { width: `${(b.tokens / total) * 100}%`, background: BLOCK_COLORS[b.name] } }))),
+        h('div', { class: 'legend' }, d.blocks.map((b) => h('span', { style: { '--c': BLOCK_COLORS[b.name] } }, `${b.name} ${b.tokens}t`))),
+        table(['block', 'tokens', 'cache lifetime'], d.blocks.map((b) => [b.name, b.tokens, b.cache])),
+        kv([['tools offered', d.tools.join(', ') || 'none'], ['skills offered', d.skills_offered.map((k) => k.name + (k.global ? '' : ' (learned)')).join(', ') || 'none'], ['citable turns', d.citable_turns]]),
+        injected?.text ? [h('div', { class: 'label' }, `Injected context (version ${injected.core_version ?? '—'}):`), pre(injected.text)] : h('div', { class: 'muted' }, 'No injected context yet (the deep pass compiles it).')];
+    }
+    case 'tool': return [kv([['tool', d.tool], ['arguments', JSON.stringify(d.args)]]),
+      d.log?.new_turn_ids ? [h('div', { class: 'label' }, 'New turns now citable:'), h('div', null, d.log.new_turn_ids.map((t) => turnChip(t)))] : null,
+      h('div', { class: 'label' }, 'Result returned to the model:'), pre(d.result)];
+    case 'model': return [kv([['model', d.model], ['stop reason', d.stop_reason], ['usage', usageText(d.usage)], ['tool calls', d.tool_calls], ['abstain', String(d.abstain)]]),
+      h('div', { class: 'label' }, 'Raw segments, before any check:'),
+      table(['#', 'source', 'text', 'cites'], (d.segments || []).map((s, i) => [i, h('span', { class: `tag ${s.source === 'memory' ? 'mem' : ''}` }, s.source), s.text, h('div', null, (s.turn_ids || []).map((t) => turnChip(t)))]))];
+    case 'check': return [h('div', { class: 'label' }, 'Code check: a memory segment must cite turns the model was actually shown.'),
+      table(['#', 'source', 'text', 'result'], d.segments.map((s) => [s.index, s.source, s.text,
+        s.kept ? h('span', { class: 'tag good' }, s.source === 'memory' ? `ok · support ${s.support}` : 'ok') : h('span', { class: 'tag bad' }, s.reason)]))];
+    case 'ground': return d.status === 'off' ? h('div', { class: 'muted' }, 'Grounding check disabled.') : [
+      h('div', { class: 'label' }, 'Model check: does each cited turn actually say it? Is any "general" text really an uncited fact about the past?'),
+      kv([['status', d.status], ['usage', usageText(d.usage)], ['error', d.error]]),
+      table(['#', 'verdict', 'reason'], (d.verdicts || []).map((v) => [v.index, h('span', { class: `tag ${v.supported === false || v.about_past ? 'bad' : 'good'}` }, v.supported === false ? 'unsupported' : v.about_past ? 'past fact, uncited' : 'ok'), v.reason || ''])),
+      (d.removed || []).length ? [h('div', { class: 'label' }, 'Removed:'), h('ul', null, d.removed.map((r) => h('li', null, r.text, h('div', { class: 'muted' }, r.reason))))] : null];
+    case 'answer': return [pre(d.answer),
+      d.claims.length ? table(['claim', 'cites'], d.claims.map((c) => [c.text, h('div', null, c.turn_ids.map((t) => turnChip(t)))])) : null,
+      d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null];
+    case 'logged': return kv([['turn', d.turn_id], ['answer record', d.answer_id], ['layer', d.layer]]);
+    case 'schedule': return [kv([['policy', d.policy], ['threshold', d.threshold], ['decision', d.reason]]),
+      d.signals ? table(['signal', 'value'], Object.entries(d.signals).filter(([k]) => k !== 'user_id').map(([k, v]) => [k.replaceAll('_', ' '), v])) : null];
+    case 'light': return h('div', null, d.pending_sessions.map((s) => h('span', { class: 'chip' }, s)));
+    case 'extract': return [kv([['session', d.session_id], ['turns', d.turns], ['error', d.error]]),
+      (d.proposed || []).length ? table(['op', 'entity', 'text', 'sources'], d.proposed.map((o) => [h('span', { class: 'tag acc' }, o.op), o.entity || '', [o.text || '', o.note_id ? [' ', noteChip(o.note_id)] : null], h('div', null, (o.source_turn_ids || []).map((t) => turnChip(t)))])) : null,
+      d.rejected.length ? [h('div', { class: 'label' }, 'Rejected by staging (plain code):'), table(['reason', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || '']))] : null];
+    case 'verify_notes': return table(['note', 'text', 'verdict'], d.notes.map((n) => [noteChip(n.note_id), n.text,
+      n.error ? h('span', { class: 'tag bad' }, n.error) : [h('span', { class: `tag ${n.verdict === 'supported' ? 'good' : 'bad'}` }, n.verdict), n.corrected_text ? ` → ${n.corrected_text}` : '']]));
+    case 'verify': case 'pages': case 'skills': case 'core': return [kv([['changes', JSON.stringify(d.changes)], ['errors', (d.errors || []).join('; ')]]),
+      (d.rejected || []).length ? table(['rejected', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || ''])) : null,
+      d.body ? [h('div', { class: 'label' }, `Injected context v${d.version}:`), pre(d.body)] : null];
+    case 'light_done': case 'deep_done': return pre(JSON.stringify(d.stats, null, 2));
+    default: return pre(JSON.stringify(d, null, 2));
+  }
+}
+
+/* ================================================================== shell: views, sidebar, drawer, notice */
+
+const drawerTimeline = new Timeline($('#steps'), $('#waterfall'), $('#pipeline-status'));
+const VIEW_TITLES = { demo: 'Guided demo', memory: 'Memory', dreaming: 'Dreaming', data: 'Data', eval: 'Evaluation' };
+
+function setView(view) {
+  state.view = view;
+  for (const v of ['chat', 'demo', 'memory', 'dreaming', 'data', 'eval']) $(`#view-${v}`).hidden = v !== view;
+  $$('.side-link').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  $('#chat-actions').hidden = view !== 'chat';
+  $('#app').classList.remove('side-open');
+  if (view === 'chat') updateChatTitle();
+  else $('#view-title').textContent = VIEW_TITLES[view];
+  if (view === 'demo') renderDemo();
+  else if (view === 'memory') renderMemory();
+  else if (view === 'dreaming') renderDreaming();
+  else if (view === 'data') renderData();
+  else if (view === 'eval') renderEval();
+  renderChatList();
+}
+
+function setDrawer(open) {
+  state.drawer = open;
+  store.set('am.drawer', open ? '1' : '0');
+  $('#drawer').hidden = !open;
+  $('#app').classList.toggle('with-drawer', open);
+  $('#toggle-pipeline').classList.toggle('on', open);
+}
+
+function showNotice() {
+  const r = state.ready;
+  const box = $('#notice');
+  if (!r) { box.className = 'notice'; box.replaceChildren('Cannot reach the server.'); box.hidden = false; return; }
+  if (r.missing_credentials?.length) {
+    box.className = 'notice';
+    box.replaceChildren(...nodes(h('b', null, `${r.missing_credentials.join(', ')} is not set on the server, so model calls will fail. `),
+      'Add it to ', h('code', null, '.env'), ' and restart ', h('code', null, 'uv run agent-memory serve'), ', or restart with ',
+      h('code', null, '--llm offline'), ' to try everything with the stub model.'));
+    box.hidden = false;
+  } else if (r.llm === 'offline') {
+    box.className = 'notice info';
+    box.replaceChildren(...nodes(h('b', null, 'Offline stub model. '), 'Every step runs for real, but answers come from simple rules, not a language model. For real answers put ',
+      h('code', null, 'OPENAI_API_KEY'), ' in ', h('code', null, '.env'), ' and run ', h('code', null, 'uv run agent-memory serve'), ' (without ', h('code', null, '--llm offline'), '). ',
+      h('button', { class: 'btn ghost small', onclick: () => { store.set('am.hideOffline', '1'); box.hidden = true; } }, 'Got it')));
+    box.hidden = store.get('am.hideOffline') === '1';
+  } else box.hidden = true;
+}
+
+async function loadUsers() {
+  let users = [];
+  try { users = await api('/users'); } catch (err) { toast(err.message, true); }
+  const ids = users.map((u) => u.user_id);
+  if (!state.user) state.user = ids.find((u) => u !== SAMPLE_USER) || ids[0] || 'me';
+  if (!ids.includes(state.user)) ids.unshift(state.user);
+  $('#user-select').replaceChildren(...ids.map((id) => h('option', { value: id, selected: id === state.user }, id === SAMPLE_USER ? 'sample (Ana, demo data)' : id)),
+    h('option', { value: '__new' }, '＋ New user…'));
+  $('#user-avatar').textContent = (state.user || '?').slice(0, 1).toUpperCase();
+}
+
+async function switchUser(id) {
+  state.user = id;
+  store.set('am.user', id);
+  state.session = null;
+  await loadUsers();
+  await refreshChats();
+  if (state.view === 'chat') renderHero(); else setView(state.view);
+}
+
+/* ================================================================== chats */
+
+async function refreshChats() {
+  try {
+    const sessions = await api(userPath('/sessions?limit=500'));
+    state.sessions = sessions.items.slice().sort((a, b) => (b.last_at || b.started_at || '').localeCompare(a.last_at || a.started_at || ''));
+  } catch (err) { state.sessions = []; toast(err.message, true); }
+  renderChatList();
+  if (state.view === 'chat') updateChatTitle();
+}
+
+function renderChatList() {
+  const list = $('#chat-list');
+  if (!state.sessions.length) { list.replaceChildren(h('li', { class: 'empty' }, 'No chats yet')); return; }
+  list.replaceChildren(...state.sessions.map((s) => h('li', { class: s.id === state.session && state.view === 'chat' ? 'active' : '' },
+    h('button', { class: 'chat-title', title: `${s.title || s.id}\n${s.id} · ${plural(s.turns, 'turn')}`, onclick: () => openChat(s.id) },
+      s.title || 'Empty chat', h('span', { class: 'chat-meta' }, `${(s.started_at || '').slice(0, 10)} · ${plural(s.turns, 'turn')}`)),
+    h('button', { class: 'icon-btn del', 'aria-label': `Delete chat ${s.title || s.id}`, title: 'Delete chat and what memory learned from it', onclick: (e) => { e.stopPropagation(); deleteChat(s); } }, icon('trash')))));
+}
+
+function updateChatTitle() {
+  const s = state.sessions.find((x) => x.id === state.session);
+  $('#view-title').textContent = state.session ? (s?.title || state.session) : 'New chat';
+  $('#end-session').disabled = state.busy || !state.session;
+}
+
+function renderHero() {
+  state.session = null;
+  const sample = state.user === SAMPLE_USER;
+  const ideas = sample
+    ? [['When is the Atlas launch now?', 'a fact that changed'], ['When does my daughter start school, and where?', 'two hops through the graph'],
+      ['Can you suggest a quick dinner recipe?', 'a standing preference'], ["What's my sister's name?", 'never said: it should decline']]
+    : [['What do you remember about me?', 'from your past chats'], ['What did we talk about last time?', 'recent sessions'],
+      ['My dog is called Biscuit and he loves the beach.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
+  $('#messages').replaceChildren(h('div', { class: 'hero' },
+    h('h2', null, sample ? 'Ask Ana\'s agent anything' : 'What can I help with?'),
+    h('p', null, `Talking as ${state.user}. Answers come from memory of past chats, with citations to the exact turns.`),
+    h('div', { class: 'suggestions' }, ideas.map(([q, hint]) => h('button', { class: 'suggestion', onclick: () => { $('#message-input').value = q; send(); } }, h('b', null, q), h('span', null, hint)))),
+    h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
+      h('span', null, h('b', null, 'New here? Run the guided demo. '), 'It loads six sample conversations, builds memory, and walks through ten steps you can watch.'))));
+  setView('chat');
+}
+
+async function openChat(id) {
+  state.session = id;
+  setView('chat');
+  const box = $('#messages');
+  box.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
+  try {
+    const [s, answers] = await Promise.all([api(userPath(`/sessions/${enc(id)}`)), api(userPath('/answers?limit=500'))]);
+    const answerFor = Object.fromEntries(answers.items.filter((a) => a.turn_id).map((a) => [a.turn_id, a.id]));
+    box.replaceChildren();
+    if (s.compaction) box.append(h('p', { class: 'muted small', style: { textAlign: 'center' } }, `Compacted: summary v${s.compaction.version} stands in for ${plural(s.compaction.summarised_turn_ids.length, 'earlier turn')} in the prompt; they stay in the transcript and stay citable.`));
+    const hydrate = [];
+    let lastUser = null;
+    for (const t of s.transcript) {
+      if (t.role === 'user') { box.append(userTurn(t.content)); lastUser = t.id; continue; }
+      const answerId = lastUser && answerFor[lastUser];
+      const bot = botTurn({ text: t.content });
+      box.append(bot.el);
+      if (answerId) hydrate.push([bot, answerId]);
+      lastUser = null;
+    }
+    if (!s.transcript.length) box.append(h('p', { class: 'muted', style: { textAlign: 'center', marginTop: '20vh' } }, 'Empty chat. Say something.'));
+    box.scrollTop = box.scrollHeight;
+    for (const [bot, answerId] of hydrate) {  // citations and pipelines of past answers, loaded after the text
+      try { bot.fill(fromTrace(await api(userPath(`/answers/${enc(answerId)}`)))); } catch { /* the plain text stays */ }
+    }
+  } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+function fromTrace(t) {
+  return { id: t.id, answer: t.answer, abstained: !!t.record?.abstained, claims: t.claims.map((c) => ({ text: c.text, turn_ids: c.turn_ids })),
+    removed: t.removed, sources: Object.fromEntries(t.claims.flatMap((c) => c.sources.map((s) => [s.id, s]))), pipeline: t.pipeline };
+}
+
+function userTurn(text) {
+  return h('div', { class: 'turn user' }, h('div', { class: 'bubble' }, text));
+}
+
+/** An assistant turn; returns {el, status(text), fill(answer)}. */
+function botTurn({ text, pending, user = state.user } = {}) {
+  const body = h('div', { class: 'bot' });
+  const el = h('div', { class: 'turn bot-turn' }, h('div', { class: 'bot-avatar' }, icon('bot')), body);
+  const status = (label) => body.replaceChildren(h('div', { class: 'status-line', title: 'Show the pipeline', onclick: () => setDrawer(true) }, h('span', { class: 'spinner' }), label + '…'));
+  if (pending) status(pending); else body.replaceChildren(h('div', { class: 'text' }, text));
+  const fill = (a) => body.replaceChildren(...nodes(answerView(a, user)));
+  return { el, status, fill };
+}
+
+function answerView(a, user = state.user) {
+  const refs = [];
+  const num = (id) => { let i = refs.indexOf(id); if (i < 0) { refs.push(id); i = refs.length - 1; } return i + 1; };
+  const parts = [];
+  let rest = a.answer;
+  for (const c of a.claims || []) {
+    const at = rest.indexOf(c.text);
+    if (at < 0) continue;
+    if (at) parts.push(rest.slice(0, at));
+    parts.push(h('span', { class: 'claim', title: 'A claim about past conversations' }, c.text));
+    for (const id of c.turn_ids) parts.push(h('sup', { class: 'ref', title: id, onclick: (e) => showTurns([id], e, user) }, num(id)));
+    rest = rest.slice(at + c.text.length);
+  }
+  parts.push(rest);
+  for (const c of a.claims || []) c.turn_ids.forEach(num);
+  const sources = h('div', { class: 'sources', hidden: true });
+  const removed = h('div', { class: 'removed-list', hidden: true }, (a.removed || []).map((c) => h('div', { class: 'removed-item' }, h('s', null, c.text), h('span', { class: 'why' }, c.reason || 'no supporting turn'))));
+  const loadSources = async () => {
+    if (sources.dataset.loaded) return;
+    sources.dataset.loaded = '1';
+    let byId = a.sources || {};
+    if (refs.some((id) => !byId[id])) {
+      try { byId = { ...byId, ...Object.fromEntries((await api(userPath(`/turns?ids=${enc(refs.join(','))}`, user))).map((t) => [t.id, t])) }; } catch { /* show ids only */ }
+    }
+    sources.replaceChildren(...nodes(refs.map((id, i) => {
+      const t = byId[id];
+      return h('div', { class: 'source' }, h('span', { class: 'num' }, i + 1), h('div', null,
+        h('div', { class: 'meta' }, `${id}${t ? ` · ${t.role} · ${fmtTime(t.ts)}` : ''}`), h('div', null, t ? t.content : '(not found: forgotten?)')));
+    })));
+  };
+  const showPipeline = async () => {
+    setDrawer(true);
+    let events = a.pipeline;
+    if (!events && a.id) { try { events = (await api(userPath(`/answers/${enc(a.id)}`, user))).pipeline; } catch { events = []; } }
+    $('#pipeline-title').textContent = a.id ? `Answer ${a.id}` : 'Answer';
+    if (events?.length) drawerTimeline.showAll(events, 'stored'); else drawerTimeline.reset('no pipeline recorded');
+  };
+  return [
+    h('div', { class: 'text' }, parts),
+    h('div', { class: 'bot-tools' },
+      a.abstained ? h('span', { class: 'pill warn' }, icon('alert'), 'No supporting memory: declined') : null,
+      refs.length ? h('button', { class: 'pill', onclick: () => { sources.hidden = !sources.hidden; loadSources(); } }, icon('book'), plural(refs.length, 'source')) : null,
+      (a.removed || []).length ? h('button', { class: 'pill bad', onclick: () => { removed.hidden = !removed.hidden; } }, `${a.removed.length} removed by provenance check`) : null,
+      h('button', { class: 'pill', onclick: showPipeline, title: 'Every step this answer went through' }, icon('flow'), 'Pipeline'),
+      h('button', { class: 'pill', title: 'Copy', 'aria-label': 'Copy answer', onclick: () => { navigator.clipboard?.writeText(a.answer); toast('Copied'); } }, icon('copy'))),
+    sources, removed];
+}
+
+function newChat() {
+  renderHero();
+  $('#message-input').focus();
+}
+
+async function createSession(user = state.user, sessionId = null, startedAt = null) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15);
+  return api(userPath('/sessions', user), { method: 'POST', body: { session_id: sessionId || `chat-${stamp}-${Math.random().toString(36).slice(2, 6)}`, started_at: startedAt } });
+}
+
+async function send(event) {
+  event?.preventDefault();
+  const input = $('#message-input');
+  const content = input.value.trim();
+  if (!content || state.busy) return;
+  setBusy(true);
+  const box = $('#messages');
+  try {
+    if (!state.session) {
+      const s = await createSession();
+      state.session = s.id;
+      box.replaceChildren();
+      await refreshChats();
+      updateChatTitle();
+    }
+    box.append(userTurn(content));
+    const bot = botTurn({ pending: 'Starting' });
+    box.append(bot.el);
+    input.value = '';
+    autoGrow();
+    box.scrollTop = box.scrollHeight;
+    $('#pipeline-title').textContent = 'Pipeline (live)';
+    drawerTimeline.reset('running');
+    const now = $('#now-input').value;
+    const result = await streamPost(userPath(`/sessions/${enc(state.session)}/messages/stream`), { content, now: now || null }, (step) => {
+      drawerTimeline.add(step);
+      bot.status(NEXT_HINT[step.step] || step.title);
+      box.scrollTop = box.scrollHeight;
+    });
+    drawerTimeline.finish('done');
+    bot.fill({ ...result.answer, pipeline: drawerTimeline.events.slice() });
+    if (result.compaction?.compacted_now) toast('This message compacted the session: see "Session context" in the pipeline.');
+    box.scrollTop = box.scrollHeight;
+  } catch (err) {
+    drawerTimeline.fail(err.message);
+    box.querySelector('.status-line')?.closest('.bot-turn')?.remove();
+    box.append(h('div', { class: 'notice' }, `Error: ${err.message}`));
+  } finally {
+    setBusy(false);
+    refreshChats();
+  }
+}
+
+async function endSession() {
+  if (!state.session || state.busy) return;
+  const mode = $('#end-mode').value;
+  const session = state.session;
+  setBusy(true);
+  setDrawer(true);
+  $('#pipeline-title').textContent = 'Dreaming after this session';
+  drawerTimeline.reset('running');
+  try {
+    const result = await streamPost(userPath(`/sessions/${enc(session)}/end/stream`), { dream: mode }, (step) => drawerTimeline.add(step));
+    const ran = result.runs.map((r) => r.kind).join(' + ');
+    drawerTimeline.finish(ran ? `${ran} pass` : 'no dreaming needed');
+    $('#messages').append(h('p', { class: 'muted small', style: { textAlign: 'center' } },
+      `Session ended. ${ran ? `Dreaming ran (${ran}): ${result.runs.map((r) => statsLine(r)).join('; ')}.` : 'No dreaming was needed.'} Start a new chat to see memory used.`));
+    state.session = null;
+    updateChatTitle();
+  } catch (err) { drawerTimeline.fail(err.message); } finally { setBusy(false); refreshChats(); }
+}
+
+async function deleteChat(s) {
+  let preview = null;
+  try { preview = await api(`${userPath(`/sessions/${enc(s.id)}`)}?dry_run=true`, { method: 'DELETE' }); } catch (err) { toast(err.message, true); return; }
+  const counts = Object.entries(preview).filter(([k, v]) => k !== 'dry_run' && v).map(([k, v]) => `${v} ${k.replaceAll('_', ' ')}`).join(', ');
+  const ok = await confirmDialog('Delete this chat?', [h('p', null, h('b', null, s.title || s.id)),
+    h('p', { class: 'muted' }, 'Memory forgets it too: the transcript and everything derived from it are deleted. This cannot be undone.'),
+    h('p', { class: 'small' }, `Will delete: ${counts || 'nothing else'}.`)], { confirm: 'Delete', danger: true });
+  if (!ok) return;
+  try {
+    await api(`${userPath(`/sessions/${enc(s.id)}`)}?dry_run=false`, { method: 'DELETE' });
+    toast('Chat deleted and forgotten');
+    if (state.session === s.id) renderHero();
+    await refreshChats();
+  } catch (err) { toast(err.message, true); }
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  $('#send').disabled = busy;
+  $('#end-session').disabled = busy || !state.session;
+  $$('[data-busy]').forEach((b) => { b.disabled = busy; });
+}
+
+function autoGrow() {
+  const t = $('#message-input');
+  t.style.height = 'auto';
+  t.style.height = `${Math.min(220, t.scrollHeight)}px`;
+}
+
+/* ================================================================== guided demo */
+
+const demo = { session: null, session2: null, status: {}, outputs: {} };
+
+async function demoAsk(out, sessionId, question) {
+  const r = await demoStream(out, `/sessions/${enc(sessionId)}/messages/stream`, { content: question }, question);
+  out.insertBefore(h('div', { class: 'turn bot-turn' }, h('div', { class: 'bot-avatar' }, icon('bot')), h('div', { class: 'bot' }, answerView({ ...r.answer }, SAMPLE_USER))),
+    out.querySelector('.demo-trace:last-of-type'));
+  return r;
+}
+
+/** Stream one call into a demo step's output: a live mini pipeline, collapsed afterwards for questions. */
+async function demoStream(out, path, body, question) {
+  if (question) out.append(h('div', { class: 'q' }, question));
+  const list = h('ol', { class: 'steps' });
+  const wf = h('div', { class: 'waterfall' });
+  const status = h('span', { class: 'muted small' });
+  const details = h('details', { class: 'demo-trace', open: true }, h('summary', null, 'Pipeline ', status), wf, list);
+  out.append(details);
+  const t = new Timeline(list, wf, status);
+  t.reset('running');
+  try {
+    const result = await streamPost(userPath(path, SAMPLE_USER), body, (e) => t.add(e));
+    t.finish('done');
+    if (question) details.open = false;
+    return result;
+  } catch (err) { t.fail(err.message); throw err; }
+}
+
+const askSession = async (key, startedAt) => demo[key] || (demo[key] = (await createSession(SAMPLE_USER, `sample-chat-${Date.now().toString(36)}`, startedAt)).id);
+
+const DEMO_STEPS = [
+  {
+    title: 'Load six past conversations',
+    text: 'Ana talked to the agent six times between January and April: a new puppy, a work launch that moved, her daughter\'s school, a rule about units, a vet visit, a trip.',
+    watch: 'Ingestion only appends transcripts. Nothing is understood yet: there are no notes until dreaming runs.',
+    async run(out) {
+      const sessions = await (await fetch('sample-data.json')).json();
+      const r = await api('/ingest', { method: 'POST', body: { sessions } });
+      out.append(h('p', null, `${r.sessions_added} new sessions, ${r.turns_added} new turns (running it again adds nothing: ingestion is idempotent).`),
+        table(['session', 'date', 'first message'], sessions.map((s) => [s.session_id, s.started_at.slice(0, 10), s.turns[0].content])));
+    },
+  },
+  {
+    title: 'Let the Dreaming agent build memory',
+    text: 'The light pass reads each session, oldest first, and proposes notes and graph relations; plain code checks every proposal. The deep pass verifies notes against the transcript, writes wiki pages, learns skills and compiles the injected context.',
+    watch: 'Open "Extract: sample-4": the Atlas launch note is superseded (February 28 becomes March 15). Open "Recompile injected context" to read the briefing every future prompt starts with.',
+    async run(out) {
+      const r = await demoStream(out, '/dream/stream', { mode: 'deep' });
+      out.append(h('p', null, r.runs.map((run) => `${run.kind}: ${statsLine(run)}`).join(' · ')));
+    },
+  },
+  {
+    title: 'Look at what memory holds',
+    text: 'Notes are atomic facts that cite their source turns. Old values are kept as history, not deleted.',
+    watch: 'Struck-through notes were superseded or retracted. Click a note id to see its sources and version history.',
+    async run(out) {
+      const [notes, core] = await Promise.all([api(userPath('/notes?status=all&limit=200', SAMPLE_USER)), api(userPath('/core', SAMPLE_USER)).catch(() => null)]);
+      out.append(table(['note', 'entity', 'text', 'state', 'sources'], notes.items.map((n) => [noteChip(n.id, SAMPLE_USER), n.entity, n.text, statusTags(n), h('div', null, n.source_turn_ids.map((t) => turnChip(t, SAMPLE_USER)))]),
+        (i) => ({ class: notes.items[i].status === 'active' ? '' : 'inactive' })));
+      if (core) out.append(h('div', { class: 'label' }, `Injected context, version ${core.version}:`), pre(core.body));
+    },
+  },
+  {
+    title: 'Ask about a fact that changed',
+    text: 'A new chat, dated 10 April 2026. The launch date changed in the fourth conversation.',
+    watch: 'The answer should give March 15 and cite sample-4, not the old February 28. In the pipeline, open "Fused evidence" to see both notes, the old one marked superseded.',
+    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'When is the Atlas launch now?'); },
+  },
+  {
+    title: 'A question that needs two hops',
+    text: 'The question says "my daughter", but the turn with the answer only says "Priya".',
+    watch: 'In "Search signals", the graph links user → daughter → Priya → kindergarten. That is how the right turn is found without shared words.',
+    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'When does my daughter start school, and where?'); },
+  },
+  {
+    title: 'A preference it should apply unasked',
+    text: 'Ana said in January that she is vegetarian. She doesn\'t mention it now.',
+    watch: 'The suggestion should be vegetarian, citing the January turn. "Prompt assembly" shows the injected context that carries standing preferences into every prompt.',
+    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), 'Can you suggest a quick dinner recipe for tonight?'); },
+  },
+  {
+    title: 'Something she never said',
+    text: 'Ana never mentioned a sister.',
+    watch: 'The agent should decline instead of guessing: every fact about the past must cite a turn, and there is none to cite.',
+    async run(out) { await demoAsk(out, await askSession('session', '2026-04-10T09:00:00'), "What's my sister's name?"); },
+  },
+  {
+    title: 'Tell it something new, then end the session',
+    text: 'A new fact arrives in the live chat. When the session ends, the scheduler decides what dreaming runs.',
+    watch: '"Scheduler decision" shows memory debt against the learned threshold. The light pass extracts the new date and supersedes the September note.',
+    async run(out) {
+      const session = await askSession('session', '2026-04-10T09:00:00');
+      await demoAsk(out, session, "Update: Priya's first day of kindergarten moved to August 28.");
+      out.append(h('p', { class: 'label' }, 'Ending the session (dreaming: the scheduler decides):'));
+      const r = await demoStream(out, `/sessions/${enc(session)}/end/stream`, { dream: 'auto' });
+      out.append(h('p', null, r.runs.length ? r.runs.map((run) => `${run.kind}: ${statsLine(run)}`).join(' · ') : 'No dreaming needed.'));
+    },
+  },
+  {
+    title: 'A new session remembers it',
+    text: 'Two days later, a fresh chat.',
+    watch: 'The answer should say August 28 and cite the turn from the previous step: memory carried across sessions.',
+    async run(out) { await demoAsk(out, await askSession('session2', '2026-04-12T09:00:00'), 'When does Priya start kindergarten?'); },
+  },
+  {
+    title: 'Forget a conversation',
+    text: 'Ana asks to delete the March 20 chat about the vet visit. Forgetting cascades: notes, graph relations, pages, injected context and answers built on it go too.',
+    watch: 'A dry run first lists what would be deleted. Afterwards the agent no longer knows Biscuit\'s weight.',
+    async run(out) {
+      const path = userPath('/sessions/sample-5', SAMPLE_USER);
+      const dry = await api(`${path}?dry_run=true`, { method: 'DELETE' });
+      out.append(h('p', { class: 'label' }, 'Dry run:'), table(['layer', 'would delete'], Object.entries(dry).filter(([k]) => k !== 'dry_run').map(([k, v]) => [k.replaceAll('_', ' '), v])));
+      await api(`${path}?dry_run=false`, { method: 'DELETE' });
+      out.append(h('p', null, 'Deleted.'));
+      await demoAsk(out, await askSession('session2', '2026-04-12T09:00:00'), 'How much does Biscuit weigh?');
+    },
+  },
+];
+
+function renderDemo() {
+  const page = $('#view-demo');
+  const runAll = async () => {
+    for (let i = 0; i < DEMO_STEPS.length; i++) {
+      if (demo.status[i] === 'done') continue;
+      if (!(await runDemoStep(i))) break;
+      await sleep(250);
+    }
+  };
+  const reset = async () => {
+    const ok = await confirmDialog('Reset the demo?', h('p', null, 'This forgets everything about the sample user (Ana): transcripts, notes, graph, pages, skills and answers.'), { confirm: 'Reset', danger: true });
+    if (!ok) return;
+    try { await api(`${userPath('', SAMPLE_USER)}?dry_run=false`, { method: 'DELETE' }); } catch (err) { toast(err.message, true); return; }
+    Object.assign(demo, { session: null, session2: null, status: {}, outputs: {} });
+    toast('Demo reset');
+    await loadUsers();
+    if (state.user === SAMPLE_USER) await refreshChats();
+    renderDemo();
+  };
+  page.replaceChildren(h('div', { class: 'page-inner' },
+    h('p', { class: 'page-intro' }, 'Ten steps on sample data, each a real call to this server. Run them one by one, or all at once, and open any pipeline step to see what happened inside. ',
+      state.ready?.llm === 'offline' ? h('b', null, 'With the offline stub model the flow is real but the answers are crude; with your OpenAI key they are real answers.') : null),
+    h('div', { class: 'demo-head' },
+      h('button', { class: 'btn', 'data-busy': true, onclick: runAll }, icon('play'), 'Run all steps'),
+      h('button', { class: 'btn ghost', onclick: () => switchUser(SAMPLE_USER).then(() => setView('chat')) }, 'Open Ana\'s chats'),
+      h('button', { class: 'btn ghost', 'data-busy': true, onclick: reset }, 'Reset demo')),
+    DEMO_STEPS.map((step, i) => {
+      const out = demo.outputs[i] || (demo.outputs[i] = h('div', { class: 'demo-out' }));
+      return h('div', { class: `demo-step ${demo.status[i] || ''}`, id: `demo-step-${i}` },
+        h('div', { class: 'n' }, demo.status[i] === 'done' ? icon('check') : i + 1),
+        h('div', { style: { minWidth: '0' } }, h('h3', null, step.title), h('p', null, step.text), h('div', { class: 'watch' }, h('b', null, 'Watch for: '), step.watch),
+          h('button', { class: 'btn ghost small', 'data-busy': true, onclick: () => runDemoStep(i) }, icon('play'), demo.status[i] === 'done' ? 'Run again' : 'Run this step'), out));
+    })));
+  setBusy(state.busy);
+}
+
+async function runDemoStep(i) {
+  if (state.busy) return false;
+  const out = demo.outputs[i];
+  out.replaceChildren();
+  demo.status[i] = 'running';
+  const card = $(`#demo-step-${i}`);
+  card?.classList.remove('done', 'failed');
+  card?.classList.add('running');
+  card?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  setBusy(true);
+  let ok = true;
+  try {
+    await DEMO_STEPS[i].run(out);
+    demo.status[i] = 'done';
+  } catch (err) {
+    demo.status[i] = 'failed';
+    out.append(h('div', { class: 'notice' }, `Failed: ${err.message}`));
+    ok = false;
+  } finally {
+    setBusy(false);
+    const c = $(`#demo-step-${i}`);
+    if (c) { c.classList.remove('running'); c.classList.add(demo.status[i]); $('.n', c).replaceChildren(...nodes(demo.status[i] === 'done' ? icon('check') : String(i + 1))); }
+    if (i === 0) await loadUsers();
+    if (state.user === SAMPLE_USER) refreshChats();
+  }
+  return ok;
+}
+
+/* ================================================================== memory page */
+
+async function renderMemory() {
+  const page = $('#view-memory');
+  const tabs = [['core', 'Injected context'], ['notes', 'Notes'], ['graph', 'Graph'], ['pages', 'Pages'], ['skills', 'Skills']];
+  const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  const stats = h('span', { class: 'muted small' });
+  page.replaceChildren(h('div', { class: 'page-inner' },
+    h('p', { class: 'page-intro' }, `What the agent knows about ${state.user}, layer by layer. Everything here is written by dreaming and cites the transcript.`),
+    h('div', { class: 'row' }, h('div', { class: 'tabs' }, tabs.map(([k, label]) => h('button', { class: state.memTab === k ? 'active' : '', onclick: () => { state.memTab = k; renderMemory(); } }, label))), stats),
+    body));
+  try {
+    const s = await api(userPath('/stats'));
+    stats.textContent = `${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${plural(s.notes, 'note')} · ${plural(s.pages, 'page')} · ${plural(s.answers, 'answer')}`;
+    const view = { core: memCore, notes: memNotes, graph: memGraph, pages: memPages, skills: memSkills }[state.memTab];
+    body.replaceChildren(...nodes(await view()));
+  } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+async function memCore() {
+  let core = null;
+  try { core = await api(userPath('/core')); } catch { /* 404 before the first deep pass */ }
+  if (!core) return h('div', { class: 'card' }, h('h3', null, 'Not compiled yet'), h('p', { class: 'muted' }, 'The deep pass of dreaming compiles it. Run dreaming from the Dreaming page, or end a chat with "Dream: light + deep".'));
+  return h('div', { class: 'card' }, h('h3', null, `Injected context · version ${core.version}`),
+    h('p', { class: 'muted' }, 'The only memory the agent sees without searching: the second block of every prompt, kept within its token budget and cached until dreaming changes it.'),
+    pre(core.body), h('div', null, h('span', { class: 'muted' }, 'Built from notes: '), core.source_note_ids.map((id) => noteChip(id))),
+    h('div', { class: 'muted small' }, `run ${core.run_id || '—'} · ${fmtTime(core.updated_at)}`));
+}
+
+async function memNotes() {
+  const notes = await api(userPath(`/notes?status=${state.notesAll ? 'all' : 'active'}&limit=1000`));
+  const filter = h('input', { type: 'text', placeholder: 'Filter notes…', oninput: () => draw() });
+  const holder = h('div');
+  const draw = () => {
+    const q = filter.value.toLowerCase();
+    const items = notes.items.filter((n) => !q || `${n.entity} ${n.text}`.toLowerCase().includes(q));
+    holder.replaceChildren(table(['id', 'entity', 'kind', 'text', 'state', 'event date', 'sources', 'reads'],
+      items.map((n) => [h('span', { class: 'mono' }, n.id), n.entity, n.kind, n.text, statusTags(n), n.event_date || '', h('div', null, n.source_turn_ids.map((t) => turnChip(t))), n.access_count]),
+      (i) => ({ class: `click ${items[i].status === 'active' ? '' : 'inactive'}`, onclick: (e) => { if (!e.target.closest('.chip')) showNote(items[i].id, e); } })));
+  };
+  draw();
+  return h('div', { class: 'card' }, h('div', { class: 'row' }, filter,
+    h('label', null, h('input', { type: 'checkbox', checked: state.notesAll, onchange: (e) => { state.notesAll = e.target.checked; renderMemory(); } }), ' include superseded and retracted'),
+    h('span', { class: 'muted small' }, plural(notes.total, 'note'))), holder);
+}
+
+async function memGraph() {
+  const g = await api(userPath('/graph?status=all'));
+  if (!g.relations.length) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No graph yet. The light pass of dreaming extracts entities and relations.'));
+  const byId = new Map();
+  for (const e of g.entities) byId.set(e.id, { id: e.id, label: e.name, literal: false });
+  for (const r of g.relations) {
+    if (!byId.has(r.subject_id)) byId.set(r.subject_id, { id: r.subject_id, label: r.subject, literal: false });
+    const oid = r.object_id || `lit:${r.object}`;
+    if (!byId.has(oid)) byId.set(oid, { id: oid, label: r.object, literal: !r.object_id });
+  }
+  const list = [...byId.values()];
+  const edges = g.relations.map((r) => ({ r, s: byId.get(r.subject_id), t: byId.get(r.object_id || `lit:${r.object}`) }));
+  layout(list, edges, 900, 540);
+  const side = h('div', { class: 'card' }, h('h3', null, 'Relations'), h('p', { class: 'muted' }, 'Click an entity. Dashed edges are retired (superseded or retracted) but kept as history.'));
+  const NS = 'http://www.w3.org/2000/svg';
+  const s = (tag, attrs, ...kids) => { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
+  const svg = s('svg', { viewBox: '0 0 900 540', role: 'img', 'aria-label': 'Memory graph of entities and relations' });
+  const showEntity = (node) => {
+    svg.querySelectorAll('.node').forEach((el) => el.classList.toggle('selected', el.dataset.id === node.id));
+    side.replaceChildren(...nodes(h('h3', null, node.label), node.literal ? h('p', { class: 'muted' }, 'A value, not an entity') : null,
+      h('ul', null, edges.filter((e) => e.s === node || e.t === node).map(({ r }) => h('li', { class: r.status === 'active' ? '' : 'muted' }, `${r.subject} ${r.predicate.replaceAll('_', ' ')} ${r.object}`,
+        r.status !== 'active' ? ` (${r.status})` : '', ' ', r.note_id ? noteChip(r.note_id) : null, (r.source_turn_ids || []).map((t) => turnChip(t)))))));
+  };
+  for (const { r, s: a, t: b } of edges) {
+    svg.append(s('line', { class: `edge${r.status === 'active' ? '' : ' retired'}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y }));
+    svg.append(s('text', { class: 'edge-label', x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - 4, 'text-anchor': 'middle' }, r.predicate.replaceAll('_', ' ')));
+  }
+  for (const n of list) {
+    const g2 = s('g', { class: `node${n.literal ? ' literal' : ''}`, transform: `translate(${n.x},${n.y})` }, s('circle', { r: n.literal ? 5 : 8 }), s('text', { x: 11, y: 4 }, short(n.label, 28)));
+    g2.dataset.id = n.id;
+    g2.addEventListener('click', () => showEntity(n));
+    svg.append(g2);
+  }
+  return h('div', { class: 'graph-wrap' }, svg, side);
+}
+
+/** Force-directed layout: repulsion between all nodes, springs on edges, gravity to the centre. */
+function layout(list, edges, w, ht) {
+  list.forEach((n, i) => { const a = (i / list.length) * Math.PI * 2; n.x = w / 2 + Math.cos(a) * 220; n.y = ht / 2 + Math.sin(a) * 170; n.vx = 0; n.vy = 0; });
+  for (let step = 0; step < 300; step++) {
+    const cool = 1 - step / 300;
+    for (const a of list) for (const b of list) {
+      if (a === b) continue;
+      const dx = a.x - b.x; const dy = a.y - b.y; const d2 = dx * dx + dy * dy + 0.01; const d = Math.sqrt(d2);
+      a.vx += (dx / d) * (2400 / d2); a.vy += (dy / d) * (2400 / d2);
+    }
+    for (const { s: a, t: b } of edges) {
+      const dx = b.x - a.x; const dy = b.y - a.y; const d = Math.sqrt(dx * dx + dy * dy) + 0.01; const f = (d - 150) * 0.02;
+      a.vx += (dx / d) * f; a.vy += (dy / d) * f; b.vx -= (dx / d) * f; b.vy -= (dy / d) * f;
+    }
+    for (const n of list) {
+      n.vx += (w / 2 - n.x) * 0.004; n.vy += (ht / 2 - n.y) * 0.004;
+      n.x += Math.max(-20, Math.min(20, n.vx)) * cool; n.y += Math.max(-20, Math.min(20, n.vy)) * cool;
+      n.vx *= 0.6; n.vy *= 0.6;
+      n.x = Math.max(30, Math.min(w - 150, n.x)); n.y = Math.max(20, Math.min(ht - 20, n.y));
+    }
+  }
+}
+
+async function memPages() {
+  const pages = await api(userPath('/pages'));
+  if (!pages.length) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No pages yet. The deep pass writes one page per entity with two or more notes.'));
+  return pages.map((p) => h('div', { class: 'card' }, h('h3', null, p.title), h('div', { class: 'muted small' }, `version ${p.version} · ${fmtTime(p.updated_at)} · from `, p.source_note_ids.map((id) => noteChip(id))),
+    h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '8px' } }, linkNotes(p.body))));
+}
+
+function linkNotes(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(/\[(N\d+(?:,\s*N\d+)*)\]/g)) {
+    out.push(text.slice(last, m.index));
+    m[1].split(/,\s*/).forEach((id) => out.push(noteChip(id)));
+    last = m.index + m[0].length;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+async function memSkills() {
+  const [mine, builtin] = await Promise.all([api(userPath('/skills?all=true')), api('/skills')]);
+  const learned = mine.filter((k) => k.user_id !== '*' && k.origin !== 'seed');
+  const decide = async (k, verb) => {
+    try { await api(userPath(`/skills/${enc(k.id)}/${verb}`), { method: 'POST', body: {} }); toast(`Skill ${verb}d`); renderMemory(); } catch (err) { toast(err.message, true); }
+  };
+  const card = (k) => h('div', { class: 'card' },
+    h('h3', null, k.name, ' ', h('span', { class: `tag ${k.status === 'active' ? 'good' : k.status === 'proposed' ? 'warn' : 'bad'}` }, k.status), ' ', h('span', { class: 'tag' }, `${k.origin} · v${k.version}`)),
+    h('p', null, k.description), pre(k.body),
+    k.source_note_ids.length ? h('div', null, h('span', { class: 'muted' }, 'Learned from: '), k.source_note_ids.map((id) => noteChip(id))) : null,
+    Object.keys(k.gate_report || {}).length ? h('details', null, h('summary', null, 'Gate report'), pre(JSON.stringify(k.gate_report, null, 2))) : null,
+    k.status === 'proposed' ? h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => decide(k, 'approve') }, 'Approve'), h('button', { class: 'btn small danger', onclick: () => decide(k, 'reject') }, 'Reject')) : null);
+  return [h('h3', null, 'Learned for this user'),
+    learned.length ? learned.map(card) : h('p', { class: 'muted' }, 'None yet. The deep pass proposes skills from rule and preference notes; a gate (replay A/B by default) decides whether they go live.'),
+    h('h3', null, 'Built-in'), builtin.map(card)];
+}
+
+/* ================================================================== dreaming page */
+
+async function renderDreaming() {
+  const page = $('#view-dreaming');
+  const list = h('ol', { class: 'steps' }, h('li', { class: 'empty' }, 'Run dreaming to watch each step.'));
+  const wf = h('div', { class: 'waterfall' });
+  const timeline = new Timeline(list, wf, null);
+  const mode = h('select', null, h('option', { value: 'deep' }, 'light + deep pass'), h('option', { value: 'light' }, 'light pass only'), h('option', { value: 'auto' }, 'auto: scheduler decides'));
+  const schedCard = h('div', { class: 'card' }, h('p', { class: 'muted' }, 'Loading…'));
+  const history = h('div');
+  const loadSched = async () => {
+    try {
+      const d = await api(userPath('/dream/runs'));
+      const debt = d.signals.debt;
+      schedCard.replaceChildren(...nodes(h('h3', null, 'Scheduler'),
+        kv([['policy', d.policy], ['deep pass at debt', d.threshold.toFixed(2) + (d.state ? ' (learned)' : ' (default)')], ['memory debt now', debt]]),
+        h('div', { class: 'meter' }, h('div', { style: { width: `${Math.min(100, (debt / d.threshold) * 100)}%`, background: debt >= d.threshold ? 'var(--warn)' : 'var(--accent)' } })),
+        table(['signal', 'value'], [['sessions waiting for the light pass', d.signals.pending_sessions], ['sessions since the last deep pass', d.signals.sessions_since_deep],
+          ['unconfirmed notes (×0.5)', d.signals.unconfirmed_notes], ['notes changed since the deep pass (×0.1)', d.signals.notes_changed_since_deep]]),
+        h('p', { class: 'muted small' }, `If a session ended now: light ${d.next_decision.light ? 'yes' : 'no'}, deep ${d.next_decision.deep ? 'yes' : 'no'} (${d.next_decision.reason}).`)));
+      history.replaceChildren(d.runs.length ? table(['run', 'finished', 'result'], d.runs.map((r) => [h('span', { class: 'mono' }, r.id), r.finished_at ? fmtTime(r.finished_at) : h('span', { class: 'tag warn' }, 'interrupted'), statsLine(r.stats)]))
+        : h('p', { class: 'muted' }, 'No runs yet.'));
+    } catch (err) { schedCard.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+  };
+  const run = async () => {
+    setBusy(true);
+    timeline.reset();
+    try {
+      const r = await streamPost(userPath('/dream/stream'), { mode: mode.value }, (e) => timeline.add(e));
+      timeline.finish();
+      toast(r.runs.length ? `Dreaming finished: ${r.runs.map((x) => x.kind).join(' + ')}` : 'Nothing to do');
+    } catch (err) { timeline.fail(err.message); } finally { setBusy(false); loadSched(); }
+  };
+  page.replaceChildren(h('div', { class: 'page-inner' },
+    h('p', { class: 'page-intro' }, `Dreaming turns ${state.user}'s transcripts into memory between sessions. The light pass runs after every session; the deep pass runs when memory debt reaches a threshold the scheduler learns.`),
+    h('div', { class: 'cols' },
+      h('div', null, schedCard,
+        h('div', { class: 'card' }, h('h3', null, 'Run dreaming now'), h('div', { class: 'row' }, mode, h('button', { class: 'btn', 'data-busy': true, onclick: run }, icon('play'), 'Run')),
+          h('p', { class: 'muted small' }, 'Light: extract notes from sessions not yet processed. Deep: verify unconfirmed notes against transcripts, rebuild pages, learn skills (gated), recompile the injected context.')),
+        h('div', { class: 'card' }, h('h3', null, 'Run history'), history)),
+      h('div', { class: 'card' }, h('h3', null, 'Live run'), wf, list))));
+  setBusy(state.busy);
+  loadSched();
+}
+
+/* ================================================================== data page */
+
+async function renderData() {
+  const page = $('#view-data');
+  const text = h('textarea', { class: 'input', rows: 9, placeholder: 'Paste sessions JSON here…' });
+  const result = h('span', { class: 'muted small' });
+  const target = h('select');
+  const forgetOut = h('div');
+  const realBtn = h('button', { class: 'btn small danger', disabled: true }, 'Forget');
+  const ingest = async () => {
+    let sessions;
+    try { sessions = JSON.parse(text.value); } catch (err) { toast(`Not valid JSON: ${err.message}`, true); return; }
+    if (!Array.isArray(sessions)) sessions = sessions.sessions || [sessions];
+    try {
+      const r = await api('/ingest', { method: 'POST', body: { sessions } });
+      result.textContent = `${r.sessions_added} new sessions, ${r.turns_added} new turns (${r.sessions_seen} seen).`;
+      await loadUsers();
+      await refreshChats();
+      toast('Ingested. Run dreaming to turn the transcripts into memory.');
+    } catch (err) { toast(err.message, true); }
+  };
+  const forget = async (dryRun) => {
+    const path = target.value ? userPath(`/sessions/${enc(target.value)}`) : userPath();
+    if (!dryRun && !(await confirmDialog('Forget permanently?', h('p', null, target.value ? `Session ${target.value} and everything derived from it.` : `Everything about ${state.user}.`), { confirm: 'Forget', danger: true }))) return;
+    try {
+      const r = await api(`${path}?dry_run=${dryRun}`, { method: 'DELETE' });
+      forgetOut.replaceChildren(h('p', null, dryRun ? 'Dry run: nothing deleted yet. This would remove:' : 'Deleted:'),
+        table(['layer', 'count'], Object.entries(r).filter(([k]) => k !== 'dry_run').map(([k, v]) => [k.replaceAll('_', ' '), v])));
+      realBtn.disabled = !dryRun;
+      if (!dryRun) { toast('Forgotten'); await loadUsers(); await refreshChats(); renderData(); }
+    } catch (err) { toast(err.message, true); }
+  };
+  realBtn.addEventListener('click', () => forget(false));
+  target.addEventListener('change', () => { realBtn.disabled = true; forgetOut.replaceChildren(); });
+  const r = state.ready || {};
+  page.replaceChildren(h('div', { class: 'page-inner' }, h('div', { class: 'cols-2' },
+    h('div', { class: 'card' }, h('h3', null, 'Load past conversations'),
+      h('p', { class: 'muted small' }, 'A JSON list of sessions: ', h('code', null, '[{"session_id", "user_id", "started_at", "turns": [{"role", "content"}]}]'), '. Loading is idempotent.'),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost small', onclick: async () => { text.value = await (await fetch('sample-data.json')).text(); } }, 'Sample: Ana (6 sessions)'),
+        h('button', { class: 'btn ghost small', onclick: async () => { text.value = await (await fetch('demo-sessions.json')).text(); } }, 'Sample: alice (3 sessions)'),
+        h('input', { type: 'file', accept: '.json,application/json', onchange: async (e) => { const f = e.target.files[0]; if (f) text.value = await f.text(); } })),
+      text, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: ingest }, 'Ingest'), result)),
+    h('div', { class: 'card' }, h('h3', null, 'Forget'),
+      h('p', { class: 'muted small' }, 'Deletes transcripts and everything derived from them: notes, graph relations, pages, injected-context versions, skills, answer records, compaction summaries and vectors. A dry run shows the effect first.'),
+      h('div', { class: 'row' }, target, h('button', { class: 'btn ghost small', onclick: () => forget(true) }, 'Dry run'), realBtn), forgetOut),
+    h('div', { class: 'card' }, h('h3', null, 'Server'),
+      kv([['status', r.status], ['model backend', r.llm], ['model', r.model], ['embedder', r.embedder], ['missing keys', (r.missing_credentials || []).join(', ') || 'none']]),
+      h('p', null, h('a', { href: '/docs', target: '_blank' }, 'API docs (Swagger)'), ' · ', h('a', { href: '/redoc', target: '_blank' }, 'ReDoc'))))));
+  try {
+    const sessions = await api(userPath('/sessions?limit=500'));
+    target.replaceChildren(h('option', { value: '' }, `the whole user "${state.user}"`), ...sessions.items.map((s) => h('option', { value: s.id }, `${s.id}${s.title ? ' · ' + short(s.title, 40) : ''}`)));
+  } catch (err) { toast(err.message, true); }
+}
+
+/* ================================================================== evaluation page */
+
+const EVAL_HELP = [
+  'uv run agent-memory eval plan            # sizes and a token estimate, no model calls',
+  'uv run agent-memory eval run             # LongMemEval with gpt-5.5 (asks before spending)',
+  'uv run agent-memory --llm offline eval run --config evals/smoke.toml   # free pipeline check',
+].join('\n');
+
+async function renderEval() {
+  const page = $('#view-eval');
+  const sel = h('select');
+  const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
+  page.replaceChildren(h('div', { class: 'page-inner' },
+    h('p', { class: 'page-intro' }, 'LongMemEval results written by agent-memory eval run (see EVAL.md).'), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Run'), sel), body));
+  try {
+    const runs = await api('/eval/runs');
+    if (!runs.length) { body.replaceChildren(h('div', { class: 'card' }, h('p', null, 'No evaluation runs yet.'), pre(EVAL_HELP))); return; }
+    const current = store.get('am.evalRun');
+    const name = runs.some((x) => x.name === current) ? current : runs.at(-1).name;
+    sel.replaceChildren(...runs.map((x) => h('option', { value: x.name, selected: x.name === name }, `${x.name} · ${x.dataset} · ${x.questions} questions${x.llm === 'offline' ? ' · offline stub' : ''}`)));
+    sel.onchange = () => { store.set('am.evalRun', sel.value); renderEval(); };
+    const r = await api(`/eval/runs/${enc(name)}`);
+    const systems = Object.values(r.systems);
+    const strata = [...new Set(systems.flatMap((s) => Object.keys(s.by_type)))].sort();
+    const bar = (x) => h('div', { class: 'bar-cell' }, h('div', { class: 'meter' }, h('div', { style: { width: `${(x || 0) * 100}%` } })), pct(x));
+    const cfg = r.manifest.config;
+    const offline = cfg.llm === 'offline';
+    body.replaceChildren(...nodes(
+      offline ? h('div', { class: 'notice' }, 'Offline smoke run: the model and the judge are the deterministic stub. These numbers test the pipeline, not memory quality.') : null,
+      h('div', { class: 'card' }, h('h3', null, 'Accuracy'),
+        h('p', { class: 'muted small' }, `${r.questions} questions from ${r.manifest.dataset.file} (revision ${r.manifest.dataset.revision.slice(0, 10)}), answer model ${offline ? 'offline stub' : cfg.model}, judge ${offline ? 'offline stub' : cfg.grader_model}, official LongMemEval judge prompts.`),
+        table(['system', 'accuracy', 'answerable', ...strata, 'errors'], systems.map((s) => [h('b', null, s.system), bar(s.accuracy), pct(s.accuracy_answerable),
+          ...strata.map((k) => (s.by_type[k] ? `${pct(s.by_type[k].accuracy)} (${s.by_type[k].n})` : '—')), s.errors]))),
+      Object.keys(r.comparisons).length ? h('div', { class: 'card' }, h('h3', null, `Compared with ${r.reference} (paired, same questions)`),
+        table(['system', `Δ accuracy (${r.reference} − system)`, '95% bootstrap CI', 'McNemar p', `only ${r.reference} right / only system right`],
+          Object.entries(r.comparisons).map(([k, c]) => [k, pct(c.bootstrap.diff), `[${pct(c.bootstrap.low)}, ${pct(c.bootstrap.high)}]`, c.mcnemar.p, `${c.mcnemar.only_a} / ${c.mcnemar.only_b}`]))) : null,
+      systems.some((s) => s.citations) ? h('div', { class: 'card' }, h('h3', null, 'Citations (answerable questions)'),
+        table(['system', 'answers citing', 'session precision', 'session recall', 'turn precision', 'turn recall'],
+          systems.filter((s) => s.citations).map((s) => [s.system, `${s.citations.answers_with_citations}/${s.citations.n}`, pct(s.citations.session_precision), pct(s.citations.session_recall), pct(s.citations.turn_precision), pct(s.citations.turn_recall)]))) : null,
+      h('div', { class: 'card' }, h('h3', null, 'Retrieval, latency and tokens per question'),
+        table(['system', 'evidence sessions reaching the model', 'latency p50 / p95', 'input tokens (uncached + cached)', 'output tokens', 'cost'],
+          systems.map((s) => [s.system, pct(s.retrieval_session_recall), `${fmtMs(s.latency_ms.p50)} / ${fmtMs(s.latency_ms.p95)}`,
+            `${s.answer_tokens_per_question.input_tokens || 0} + ${s.answer_tokens_per_question.cache_read_input_tokens || 0}`, s.answer_tokens_per_question.output_tokens || 0,
+            s.answer_cost_per_question == null ? '—' : `$${s.answer_cost_per_question.toFixed(4)}`]))),
+      Object.keys(r.memory_builds).length ? h('div', { class: 'card' }, h('h3', null, 'Memory builds (once per user, before any question)'),
+        table(['build', 'questions', 'time', 'model calls', 'notes', 'cost'], Object.entries(r.memory_builds).map(([k, b]) => [k, b.questions, `${b.seconds_mean} s`, b.llm_calls_mean, b.notes_mean, b.cost_per_question == null ? '—' : `$${b.cost_per_question.toFixed(3)}`]))) : null,
+      h('div', { class: 'card' }, h('h3', null, 'Deviations from the official protocol'), h('ul', null, r.manifest.deviations.map((d) => h('li', null, d))))));
+  } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+/* ================================================================== wiring */
+
+function decorateIcons() {
+  $$('[data-icon]').forEach((el) => el.prepend(icon(el.dataset.icon)));
+  $$('[data-icon-left]').forEach((el) => el.prepend(icon(el.dataset.iconLeft)));
+}
+
+function bind() {
+  $('#new-chat').addEventListener('click', newChat);
+  $$('.side-link').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+  $('#user-select').addEventListener('change', async (e) => {
+    if (e.target.value === '__new') {
+      const id = (prompt('New user id (letters, digits, - or _):') || '').trim();
+      if (!id) { e.target.value = state.user; return; }
+      await switchUser(id);
+    } else await switchUser(e.target.value);
+  });
+  $('#composer').addEventListener('submit', send);
+  $('#message-input').addEventListener('input', autoGrow);
+  $('#message-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  $('#end-session').addEventListener('click', endSession);
+  $('#toggle-pipeline').addEventListener('click', () => setDrawer(!state.drawer));
+  $('#close-drawer').addEventListener('click', () => setDrawer(false));
+  $('#open-sidebar').addEventListener('click', () => $('#app').classList.add('side-open'));
+  $('#close-sidebar').addEventListener('click', () => $('#app').classList.remove('side-open'));
+  $('#scrim').addEventListener('click', () => $('#app').classList.remove('side-open'));
+}
+
+async function init() {
+  decorateIcons();
+  bind();
+  try { state.ready = await fetch('/readyz').then((r) => r.json()); } catch { state.ready = null; }
+  const r = state.ready;
+  const dot = !r || r.missing_credentials?.length ? 'bad' : r.llm === 'offline' ? 'warn' : 'ok';
+  $('#backend').replaceChildren(h('span', { class: `dot ${dot}` }), !r ? 'server unreachable' : r.llm === 'offline' ? 'offline stub model' : `${r.model} · ${r.embedder}`);
+  showNotice();
+  setDrawer(state.drawer);
+  drawerTimeline.reset();
+  $('#steps').append(h('li', { class: 'empty' }, 'Send a message to watch it go through compaction, retrieval, prompt assembly, the model and both provenance checks.'));
+  await loadUsers();
+  await refreshChats();
+  renderHero();
+  setBusy(false);
+}
+
+init();

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Memory Console</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='%234f6bed'/><circle cx='8' cy='8' r='3' fill='white'/></svg>">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Sidebar: chats and navigation -->
+    <aside id="sidebar" class="sidebar">
+      <div class="side-top">
+        <div class="brand"><span class="logo"></span><span>Agent Memory</span></div>
+        <button id="close-sidebar" class="icon-btn only-mobile" aria-label="Close sidebar" data-icon="close"></button>
+      </div>
+      <button id="new-chat" class="side-action" data-icon-left="edit">New chat</button>
+      <button class="side-link" data-view="demo" data-icon-left="spark">Guided demo</button>
+      <div class="side-label">Chats</div>
+      <ul id="chat-list" class="chat-list"></ul>
+      <div class="side-bottom">
+        <button class="side-link" data-view="memory" data-icon-left="brain">Memory</button>
+        <button class="side-link" data-view="dreaming" data-icon-left="moon">Dreaming</button>
+        <button class="side-link" data-view="data" data-icon-left="database">Data</button>
+        <button class="side-link" data-view="eval" data-icon-left="chart">Evaluation</button>
+        <div class="user-box">
+          <span id="user-avatar" class="avatar"></span>
+          <select id="user-select" aria-label="User"></select>
+        </div>
+        <div id="backend" class="backend"></div>
+      </div>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <!-- Main area: one view at a time -->
+    <main class="main">
+      <header class="topbar">
+        <button id="open-sidebar" class="icon-btn only-mobile" aria-label="Open sidebar" data-icon="menu"></button>
+        <h1 id="view-title">New chat</h1>
+        <div class="top-actions" id="chat-actions">
+          <select id="end-mode" title="What dreaming does when the session ends" aria-label="Dreaming mode">
+            <option value="auto">Dream: scheduler decides</option>
+            <option value="light">Dream: light pass</option>
+            <option value="deep">Dream: light + deep</option>
+            <option value="none">No dreaming</option>
+          </select>
+          <button id="end-session" class="btn ghost">End session</button>
+          <button id="toggle-pipeline" class="btn ghost" data-icon-left="flow">Pipeline</button>
+        </div>
+      </header>
+      <div id="notice" class="notice" hidden></div>
+
+      <section id="view-chat" class="view chat-view">
+        <div id="messages" class="messages"></div>
+        <form id="composer" class="composer">
+          <div class="composer-box">
+            <textarea id="message-input" rows="1" placeholder="Message your agent…" aria-label="Message"></textarea>
+            <div class="composer-row">
+              <label class="date-chip" title="The date the agent reasons with (empty: the session's start date)">
+                <span data-icon-left="calendar"></span><input id="now-input" type="date" aria-label="Current date">
+              </label>
+              <button id="send" class="send" type="submit" aria-label="Send" data-icon="up"></button>
+            </div>
+          </div>
+          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is remembered when the session ends.</p>
+        </form>
+      </section>
+
+      <section id="view-demo" class="view page" hidden></section>
+      <section id="view-memory" class="view page" hidden></section>
+      <section id="view-dreaming" class="view page" hidden></section>
+      <section id="view-data" class="view page" hidden></section>
+      <section id="view-eval" class="view page" hidden></section>
+    </main>
+
+    <!-- Pipeline drawer -->
+    <aside id="drawer" class="drawer" hidden>
+      <div class="drawer-head">
+        <div><h2 id="pipeline-title">Pipeline</h2><div id="pipeline-status" class="muted small"></div></div>
+        <button id="close-drawer" class="icon-btn" aria-label="Close pipeline" data-icon="close"></button>
+      </div>
+      <div id="waterfall" class="waterfall"></div>
+      <ol id="steps" class="steps"></ol>
+    </aside>
+  </div>
+
+  <div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"></div></div>
+  <div id="popover" class="popover" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

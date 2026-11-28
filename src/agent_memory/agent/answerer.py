@@ -7,17 +7,24 @@ For each user message:
      memory_search for more evidence (and memory_write in a live chat)
   4. enforce provenance (provenance.py) and store an answer record that
      `agent-memory trace` can show later
+
+Every step emits trace events (tracing.py): the session/compaction decision,
+each retrieval signal and the fused evidence, the prompt blocks, tool calls,
+the model's raw segments, the structural and grounding verdicts and the
+final answer. They are stored with the answer as its "pipeline" and can be
+streamed live (the web UI does).
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from ..config import Settings
+from ..config import Settings, estimate_tokens
 from ..domain import Answer, Skill, Turn
 from ..llm import LLM, LLMError
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
+from ..tracing import Trace
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
 from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
 from .compaction import Compactor, SessionContext
@@ -51,20 +58,26 @@ class MemoryAgent:
         return self.store.skills.active_for(user_id) if self.settings.skills else []
 
     def answer(self, user_id: str, question: str, *, now: str | None = None, history: list[Turn] | None = None,
-               current_turn: Turn | None = None, save: bool = True, skills: list[Skill] | None = None) -> Answer:
+               current_turn: Turn | None = None, save: bool = True, skills: list[Skill] | None = None,
+               trace: Trace | None = None) -> Answer:
         """Answer one message. In a live chat, `history` holds the session's
         earlier turns and `current_turn` the logged turn of this message;
-        both are citable, and memory_write is offered."""
+        both are citable, and memory_write is offered. Pass a Trace with a
+        sink to watch the pipeline as it runs; without one, the events are
+        still recorded and stored with the answer."""
+        trace = trace if trace is not None else Trace()
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         full_history = history or []
+        trace.emit("message", "Message received", user_id=user_id, question=question, now=now,
+                   turn_id=current_turn.id if current_turn else None)
         # In-session compaction: older turns of a long session become a cited running summary.
-        context = (self.compactor.prepare(full_history[0].session_id, full_history) if full_history
+        context = (self.compactor.prepare(full_history[0].session_id, full_history, trace) if full_history
                    else SessionContext(window=[]))
         history = context.window
         live = [*history, current_turn] if current_turn else list(history)
         live_ids = {t.id for t in live}
         session_ids = {t.id for t in full_history} | ({current_turn.id} if current_turn else set())
-        evidence = self.retriever.search(user_id, question, exclude_turn_ids=live_ids)
+        evidence = self.retriever.search(user_id, question, exclude_turn_ids=live_ids, trace=trace)
         shown = Evidence(turns=list(evidence.turns), notes=list(evidence.notes), pages=list(evidence.pages))
 
         core = self.store.core.get(user_id)
@@ -82,23 +95,53 @@ class MemoryAgent:
         if global_skills:  # global skills change only on deploy: they belong to the frozen first block
             instructions += "\n\nSkills index:\n" + skills_index(global_skills)
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            session_ids if current_turn else set(), skills)
+                            session_ids if current_turn else set(), skills, trace=trace)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
-        result = self.llm.structured(
-            route="answer", instructions=instructions, injected=injected_block(self.store, user_id, learned),
-            user_content=f"Current date: {now}\n\nEvidence retrieved for this message:\n"
-                         f"{format_evidence(self.store, shown)}\n\n{label}: {question}",
-            history=_with_summary(context), schema=ANSWER_SCHEMA, effort=self.settings.answer_effort,
-            tools=definitions or None, tool_handler=tools.handle if definitions else None,
-            max_tool_rounds=self.settings.max_tool_rounds,
-            payload={"question": question, "evidence_turns": [t.model_dump() for t in evidence.turns],
-                     "notes": [n.model_dump() for n in evidence.notes]},
+        injected = injected_block(self.store, user_id, learned)
+        user_content = (f"Current date: {now}\n\nEvidence retrieved for this message:\n"
+                        f"{format_evidence(self.store, shown)}\n\n{label}: {question}")
+        messages = _with_summary(context)
+        trace.emit(
+            "context", "Prompt assembly",
+            blocks=[  # in prompt order: stable prefix first, so prompt caching can reuse it
+                {"name": "instructions", "tokens": estimate_tokens(instructions), "cache": "shared by every user (frozen)"},
+                {"name": "injected", "tokens": estimate_tokens(injected or ""), "cache": "per user, until dreaming changes it",
+                 "core_version": core.version if core else None, "text": injected},
+                {"name": "session", "tokens": sum(estimate_tokens(m["content"]) for m in messages),
+                 "cache": "grows within the session", "messages": len(messages), "summary": bool(context.summary)},
+                {"name": "message", "tokens": estimate_tokens(user_content), "cache": "volatile (never cached)"},
+            ],
+            skills_offered=[{"id": k.id, "name": k.name, "global": k.is_global} for k in skills],
+            tools=[d["name"] for d in definitions], citable_turns=len(evidence.turn_ids),
         )
+        with trace.span("model", "Answer model") as out:
+            result = self.llm.structured(
+                route="answer", instructions=instructions, injected=injected,
+                user_content=user_content, history=messages, schema=ANSWER_SCHEMA, effort=self.settings.answer_effort,
+                tools=definitions or None, tool_handler=tools.handle if definitions else None,
+                max_tool_rounds=self.settings.max_tool_rounds,
+                payload={"question": question, "evidence_turns": [t.model_dump() for t in evidence.turns],
+                         "notes": [n.model_dump() for n in evidence.notes]},
+            )
+            out.update(model=result.model, usage=result.usage, stop_reason=result.stop_reason,
+                       segments=result.data.get("segments", []), abstain=bool(result.data.get("abstain")),
+                       tool_calls=len(tools.log))
         data = result.data
         turn_text = {t.id: t.content for t in evidence.turns}
         segments = check_segments(data.get("segments", []), evidence.turn_ids, turn_text)
-        grounding = self._ground(segments, turn_text) if self.settings.verify_claims else {"status": "off"}
+        trace.emit("check", "Structural check", segments=[r.as_dict() for r in segments],
+                   removed=sum(not r.kept for r in segments))
+        if self.settings.verify_claims:
+            with trace.span("ground", "Grounding check") as out:
+                grounding = self._ground(segments, turn_text)
+                out.update(status=grounding.get("status"), verdicts=grounding.get("verdicts", []),
+                           error=grounding.get("error"), usage=grounding.get("usage", {}),
+                           removed=[{"index": r.index, "text": r.text, "reason": r.reason} for r in segments
+                                    if not r.kept and r.reason and r.reason.startswith(("cited turns", "uncited"))])
+        else:
+            grounding = {"status": "off"}
+            trace.emit("ground", "Grounding check", status="off")
         text, abstained, supported, rejected = assemble(segments, bool(data.get("abstain")))
         usage = dict(result.usage)
         for k, v in grounding.pop("usage", {}).items():
@@ -106,6 +149,8 @@ class MemoryAgent:
         answer = Answer(user_id=user_id, question=question, answer=text, claims=supported, abstained=abstained,
                         rejected_claims=rejected, evidence_turn_ids=sorted(evidence.turn_ids), asked_at=now,
                         usage=usage)
+        trace.emit("answer", "Answer", answer=text, abstained=abstained,
+                   claims=[c.model_dump() for c in supported], removed=[c.model_dump() for c in rejected], usage=usage)
         if save:
             record = answer.model_dump()
             record.update({
@@ -122,6 +167,7 @@ class MemoryAgent:
                 "compaction": context.as_record(),
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
+                "pipeline": trace.events,
             })
             answer.id = self.store.answers.save(record)
         return answer

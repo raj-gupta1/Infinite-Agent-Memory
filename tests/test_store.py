@@ -128,3 +128,17 @@ def test_cli_ingest_and_stats(tmp_path, capsys):
     assert '"turns_added": 12' in capsys.readouterr().out
     assert main(["--db", db, "stats", "--user", "alice"]) == 0
     assert '"sessions": 3' in capsys.readouterr().out
+
+
+def test_a_connection_can_be_handed_to_another_thread(tmp_path):
+    """The API opens a request's connection in one pool thread and may run the
+    endpoint in another (one after the other, never at once)."""
+    import threading
+
+    store = MemoryStore(tmp_path / "m.db")
+    seen = []
+    worker = threading.Thread(target=lambda: seen.append(store.transcripts.list_users()))
+    worker.start()
+    worker.join()
+    assert seen == [[]]
+    store.close()

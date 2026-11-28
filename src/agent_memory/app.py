@@ -39,6 +39,7 @@ from .llm import LLM, make_llm
 from .retrieval import Retriever
 from .storage import MemoryStore
 from .domain import Answer, Skill
+from .tracing import Trace
 
 T = TypeVar("T")
 _UNSET = object()
@@ -110,24 +111,30 @@ class MemorySystem:
         sessions = load_sessions(source) if isinstance(source, (str, Path)) else source
         return ingest_sessions(self.store, sessions)
 
-    def dream(self, user_id: str, *, deep: bool = True) -> list[DreamStats]:
+    def dream(self, user_id: str, *, deep: bool = True, trace: Trace | None = None) -> list[DreamStats]:
         """Run the passes now (light, then deep unless deep=False), then index."""
-        runs = self.dreamer.run(user_id, deep=deep)
-        self.sync_index(user_id)
+        runs = self.dreamer.run(user_id, deep=deep, trace=trace)
+        self.sync_index(user_id, trace)
         return runs
 
-    def end_session(self, user_id: str) -> ScheduleOutcome:
+    def end_session(self, user_id: str, trace: Trace | None = None) -> ScheduleOutcome:
         """What to do when a session ends: the scheduler decides which passes run."""
-        outcome = self.scheduler.run(user_id)
+        outcome = self.scheduler.run(user_id, trace) if trace is not None else self.scheduler.run(user_id)
         if outcome.runs:
-            self.sync_index(user_id)
+            self.sync_index(user_id, trace)
         return outcome
 
-    def sync_index(self, user_id: str) -> dict[str, int]:
-        return self.index.sync(user_id) if self.index is not None else {}
+    def sync_index(self, user_id: str, trace: Trace | None = None) -> dict[str, int]:
+        if self.index is None:
+            return {}
+        if trace is None:
+            return self.index.sync(user_id)
+        with trace.span("index", "Update vector index", embedder=self.settings.resolved_embedder()) as out:
+            out["embedded"] = self.index.sync(user_id)
+        return out["embedded"]
 
-    def ask(self, user_id: str, question: str, *, now: str | None = None) -> Answer:
-        return self.agent.answer(user_id, question, now=now)
+    def ask(self, user_id: str, question: str, *, now: str | None = None, trace: Trace | None = None) -> Answer:
+        return self.agent.answer(user_id, question, now=now, trace=trace)
 
     def forget(self, user_id: str, session_id: str | None = None, *, dry_run: bool = False):
         """Delete a session (or the whole user) and everything derived from it."""

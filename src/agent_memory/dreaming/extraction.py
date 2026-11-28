@@ -30,16 +30,22 @@ class LightPass:
         if session_ids is not None:
             wanted = set(session_ids)
             pending = [s for s in pending if s.id in wanted]
+        self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending])
         for session in pending:
             turns = self.store.transcripts.session_turns(session.id)
             if not turns:
                 self.store.runs.mark_processed(session.id, PASS, stats.run_id)
                 continue
-            try:
-                self._session(session, turns, stats)
-                stats.sessions += 1
-            except LLMError as exc:
-                stats.errors.append(f"{session.id}: {exc}")  # left unprocessed: the next run retries it
+            before, rejected_before = stats.counts(), len(stats.rejected)
+            with self.ctx.trace.span("extract", f"Extract: {session.id}", session_id=session.id, turns=len(turns)) as out:
+                try:
+                    out["proposed"] = self._session(session, turns, stats)
+                    stats.sessions += 1
+                except LLMError as exc:
+                    stats.errors.append(f"{session.id}: {exc}")  # left unprocessed: the next run retries it
+                    out["error"] = str(exc)
+                out["applied"] = stats.delta(before)
+                out["rejected"] = stats.rejected[rejected_before:]
         self.ctx.finish(stats)
         return stats
 
@@ -52,7 +58,7 @@ class LightPass:
                 break
         return list(found.values())[:limit]
 
-    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> None:
+    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict]:
         related = self._related_notes(session.user_id, turns)
         known = {n.entity.lower(): n.entity for n in self.store.notes.for_user(session.user_id)}
         user_content = (
@@ -71,6 +77,8 @@ class LightPass:
             for op in result.data.get("operations", []):
                 self._apply(op, session, turns, known, stats)
             self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+        return [{k: op.get(k) for k in ("op", "entity", "kind", "text", "note_id", "source_turn_ids", "relations")}
+                for op in result.data.get("operations", [])]
 
     def _apply(self, op: dict, session: Session, turns: list[Turn], known: dict[str, str], stats: DreamStats) -> None:
         """Staging + commit for one proposed operation."""

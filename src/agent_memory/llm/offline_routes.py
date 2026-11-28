@@ -75,11 +75,12 @@ def _answer(payload: dict) -> dict:
     """Cite the best-matching user turns as memory segments; abstain when nothing overlaps."""
     from ..text import content_words
 
-    wanted = content_words(payload.get("question", ""))
+    question = payload.get("question", "")
+    wanted = content_words(question)
     scored = []
     for rank, turn in enumerate(payload.get("evidence_turns", [])):
         overlap = len(wanted & content_words(turn["content"]))
-        if overlap and turn["role"] == "user":
+        if overlap and turn["role"] == "user" and turn["content"].strip() != question.strip():  # not the question itself
             scored.append((-overlap, rank, turn))
     scored.sort(key=lambda item: (item[0], item[1]))
     segments = [{"text": t["content"][:200], "source": "memory", "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
@@ -136,3 +137,26 @@ def _compact(payload: dict) -> dict:
     lines = [payload["previous"]] if payload.get("previous") else []
     lines += [f"- {t['content'][:160]} [{t['id']}]" for t in payload.get("turns", []) if t["role"] == "user"]
     return {"summary": "\n".join(lines)}
+
+
+@offline_route("baseline")
+def _baseline(payload: dict) -> dict:
+    """Evaluation baselines: echo the history line that shares most words with the question."""
+    from ..text import content_words
+
+    wanted = content_words(payload.get("question", ""))
+    best, score = None, 0
+    for line in (payload.get("history") or "").splitlines():
+        overlap = len(wanted & content_words(line))
+        if overlap > score:
+            best, score = line, overlap
+    return {"answer": best.split(": ", 1)[-1][:300] if best else "I don't know."}
+
+
+@offline_route("judge")
+def _judge(payload: dict) -> dict:
+    """Evaluation judge stand-in: substring match (abstention: the reply admits not knowing)."""
+    response = (payload.get("response") or "").lower()
+    if payload.get("abstention"):
+        return {"reply": "yes" if any(p in response for p in ("don't know", "don't remember", "don't have a record", "no record", "not mentioned")) else "no"}
+    return {"reply": "yes" if (payload.get("answer") or "").lower().strip(" .") in response else "no"}

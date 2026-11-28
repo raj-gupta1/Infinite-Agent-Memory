@@ -87,3 +87,23 @@ def test_cli_forget_is_a_dry_run_unless_confirmed(tmp_path, capsys):
     capsys.readouterr()
     assert main([*common, "stats", "--user", "alice"]) == 0 and '"sessions": 2' in capsys.readouterr().out
     assert main([*common, "forget", "--user", "bob", "--session", "demo-s1", "--yes"]) == 1  # not bob's session
+
+
+def test_answers_that_only_saw_a_forgotten_turn_are_kept_and_scrubbed(demo_store):
+    """An answer is deleted when it stated something from the forgotten session. One that only
+    had it among its evidence, or in its trace's candidate lists, is kept with those ids removed."""
+    used = demo_store.answers.save({"user_id": "alice", "question": "q1", "answer": "a", "evidence_turn_ids": ["demo-s2:t0"],
+                                    "claims": [{"text": "a", "turn_ids": ["demo-s2:t0"]}]})
+    mentioned = demo_store.answers.save({
+        "user_id": "alice", "question": "q2", "answer": "b", "evidence_turn_ids": ["demo-s2:t1", "demo-s3:t0"], "claims": [],
+        "pipeline": [{"step": "signals", "title": "Search signals", "at_ms": 1.0, "data": {"rankings": {"turn": [{"signal": "bm25", "ids": ["demo-s2:t0"]}]}}},
+                     {"step": "context", "title": "Prompt assembly", "at_ms": 2.0, "data": {"text": "[N1] -> demo-s2:t01, demo-s3:t0"}},
+                     {"step": "answer", "title": "Answer", "at_ms": 3.0, "data": {"answer": "b"}}]})
+    report = demo_store.forgetting.forget_session("demo-s2")
+    assert demo_store.answers.get(used) is None and report.answers == 1
+    kept = demo_store.answers.get(mentioned)
+    assert kept is not None and report.answer_traces_redacted == 1
+    assert kept["evidence_turn_ids"] == ["demo-s3:t0"]
+    assert kept["pipeline"][0]["data"] == {"redacted": "mentioned forgotten content"}
+    assert kept["pipeline"][1]["data"]["text"].startswith("[N1]")  # demo-s2:t01 is a different turn id
+    assert kept["pipeline"][2]["data"] == {"answer": "b"}

@@ -39,6 +39,8 @@ class Ready(BaseModel):
     llm: str
     model: str
     embedder: str
+    missing_credentials: list[str] = Field(default_factory=list,
+                                           description="API key variables the backend needs but the server lacks (names only)")
 
 
 # ---------------------------------------------------------------------- ingestion / sessions
@@ -65,6 +67,8 @@ class SessionSummary(BaseModel):
     user_id: str
     started_at: str | None
     turns: int
+    title: str | None = Field(None, description="the session's first user message, shortened")
+    last_at: str | None = Field(None, description="time of the latest turn")
 
 
 class CompactionState(BaseModel):
@@ -137,7 +141,34 @@ class Trace(BaseModel):
     compaction: dict | None = None
     tool_calls: list[dict]
     skills_loaded: list[str]
+    pipeline: list[dict] = Field(default_factory=list, description="the answer's pipeline trace: one event per step")
     record: dict = Field(description="the full stored answer record")
+
+
+class AnswerSummary(BaseModel):
+    id: str
+    question: str
+    answer: str
+    abstained: bool
+    asked_at: str | None
+    claims: int
+    removed: int
+    has_pipeline: bool
+    turn_id: str | None = Field(None, description="the user turn this answered, in a live session")
+
+
+class AnswerList(BaseModel):
+    items: list[AnswerSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class UserSummary(BaseModel):
+    user_id: str
+    sessions: int
+    turns: int
+    notes: int
 
 
 # ---------------------------------------------------------------------- memory inspection
@@ -186,6 +217,15 @@ class DreamResult(BaseModel):
     runs: list[dict]
 
 
+class DreamRuns(BaseModel):
+    runs: list[dict] = Field(description="dreaming runs, newest first, with their stats")
+    policy: str
+    threshold: float = Field(description="memory debt at which the next deep pass runs (learned per user when adaptive)")
+    state: dict | None = None
+    signals: dict = Field(description="the scheduler's inputs right now")
+    next_decision: dict = Field(description="what the scheduler would run if the session ended now")
+
+
 class Job(BaseModel):
     id: str
     kind: str
@@ -207,6 +247,7 @@ class ForgetResult(BaseModel):
     core_versions: int
     skills: int
     answers: int
+    answer_traces_redacted: int = 0
     vectors: int
     sessions_requeued: int
     dry_run: bool

@@ -26,6 +26,7 @@ from ..config import Settings, estimate_tokens
 from ..domain import Turn
 from ..llm import LLM, LLMError
 from ..storage import MemoryStore
+from ..tracing import NULL, Trace
 from .prompts import COMPACT_INSTRUCTIONS, COMPACT_SCHEMA
 from .tools import recent_window
 
@@ -67,7 +68,16 @@ class Compactor:
         self.llm = llm
         self.settings = settings
 
-    def prepare(self, session_id: str, history: list[Turn]) -> SessionContext:
+    def prepare(self, session_id: str, history: list[Turn], trace: Trace = NULL) -> SessionContext:
+        with trace.span("session", "Session context", session_id=session_id, history_turns=len(history),
+                        history_tokens=_tokens(history), budget_tokens=self.settings.history_budget_tokens) as out:
+            context = self._prepare(session_id, history)
+            out.update(context.as_record())
+            out["summary"] = context.summary
+            out["window_turn_ids"] = [t.id for t in context.window]
+        return context
+
+    def _prepare(self, session_id: str, history: list[Turn]) -> SessionContext:
         s = self.settings
         if not s.compaction:
             return SessionContext(window=recent_window(history, s.history_budget_tokens), note="compaction off")

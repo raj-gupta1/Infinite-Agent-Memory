@@ -159,3 +159,25 @@ def test_openapi_docs_are_in_sync(client):
     `uv run agent-memory --llm offline openapi > docs/openapi.json`."""
     committed = json.loads((ROOT / "docs" / "openapi.json").read_text())
     assert committed == client.get("/openapi.json").json()
+
+
+def test_readiness_names_missing_keys_without_revealing_any(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with TestClient(create_app(runtime=Runtime(Settings(llm="openai", db_path=tmp_path / "k.db", skills_dir=ROOT / "skills")))) as c:
+        assert c.get("/readyz").json()["missing_credentials"] == ["OPENAI_API_KEY"]
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    with TestClient(create_app(runtime=Runtime(Settings(llm="openai", db_path=tmp_path / "k.db", skills_dir=ROOT / "skills")))) as c:
+        body = c.get("/readyz").text
+        assert '"missing_credentials":[]' in body and "sk-test" not in body
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        assert c.get("/readyz").json()["missing_credentials"] == []  # offline needs no key
+
+
+def test_chats_are_titled_by_their_first_message(client):
+    client.post("/v1/users/sam/sessions", json={"session_id": "s1"})
+    assert client.get("/v1/users/sam/sessions").json()["items"][0]["title"] is None
+    client.post("/v1/users/sam/sessions/s1/messages", json={"content": "Plan   my trip to Lisbon in June, please"})
+    item = client.get("/v1/users/sam/sessions").json()["items"][0]
+    assert item["title"] == "Plan my trip to Lisbon in June, please" and item["turns"] == 2 and item["last_at"]
+    answers = client.get("/v1/users/sam/answers").json()["items"]
+    assert answers[0]["turn_id"] == "s1:t0"
