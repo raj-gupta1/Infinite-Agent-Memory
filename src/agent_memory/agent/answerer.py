@@ -20,7 +20,8 @@ from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
 from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
-from .tools import MemoryTools, history_messages, recent_window
+from .compaction import Compactor, SessionContext
+from .tools import MemoryTools, history_messages
 
 
 def injected_block(store: MemoryStore, user_id: str, learned_skills: list[Skill] | None = None) -> str | None:
@@ -44,6 +45,7 @@ class MemoryAgent:
         self.llm = llm
         self.settings = settings
         self.retriever = retriever
+        self.compactor = Compactor(store, llm, settings)
 
     def skills_for(self, user_id: str) -> list[Skill]:
         return self.store.skills.active_for(user_id) if self.settings.skills else []
@@ -55,7 +57,10 @@ class MemoryAgent:
         both are citable, and memory_write is offered."""
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         full_history = history or []
-        history = recent_window(full_history, self.settings.history_budget_tokens)  # older turns: retrievable, not resent
+        # In-session compaction: older turns of a long session become a cited running summary.
+        context = (self.compactor.prepare(full_history[0].session_id, full_history) if full_history
+                   else SessionContext(window=[]))
+        history = context.window
         live = [*history, current_turn] if current_turn else list(history)
         live_ids = {t.id for t in live}
         session_ids = {t.id for t in full_history} | ({current_turn.id} if current_turn else set())
@@ -67,6 +72,8 @@ class MemoryAgent:
             core_notes = self.store.notes.get_many(core.source_note_ids)
             evidence.merge(Evidence(turns=self.store.transcripts.get_turns(t for n in core_notes for t in n.source_turn_ids)))
         evidence.merge(Evidence(turns=live))  # the session's own turns are visible in the conversation
+        if context.summary_turn_ids:  # turns the summary stands in for are citable (their text backs the grounding check)
+            evidence.merge(Evidence(turns=self.store.transcripts.get_turns(context.summary_turn_ids)))
 
         skills = self.skills_for(user_id) if skills is None else skills  # an override lets the gate compare
         global_skills = [k for k in skills if k.is_global]
@@ -82,7 +89,7 @@ class MemoryAgent:
             route="answer", instructions=instructions, injected=injected_block(self.store, user_id, learned),
             user_content=f"Current date: {now}\n\nEvidence retrieved for this message:\n"
                          f"{format_evidence(self.store, shown)}\n\n{label}: {question}",
-            history=history_messages(history), schema=ANSWER_SCHEMA, effort=self.settings.answer_effort,
+            history=_with_summary(context), schema=ANSWER_SCHEMA, effort=self.settings.answer_effort,
             tools=definitions or None, tool_handler=tools.handle if definitions else None,
             max_tool_rounds=self.settings.max_tool_rounds,
             payload={"question": question, "evidence_turns": [t.model_dump() for t in evidence.turns],
@@ -112,6 +119,7 @@ class MemoryAgent:
                 "notes_written": tools.written,
                 "skills_offered": [k.id for k in skills],
                 "history_window": {"sent": len(history), "dropped": len(full_history) - len(history)},
+                "compaction": context.as_record(),
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
             })
@@ -133,3 +141,16 @@ class MemoryAgent:
         verdicts = result.data.get("segments", [])
         apply_grounding(segments, verdicts)
         return {"status": "checked", "verdicts": verdicts, "usage": result.usage}
+
+
+def _with_summary(context: SessionContext) -> list[dict]:
+    """The session as the model sees it: the compacted summary first, then recent turns verbatim."""
+    messages = history_messages(context.window)
+    if context.summary:
+        head = [{"role": "user", "content": "[Earlier in this session, compacted. Each line cites its turns.]\n"
+                                            + context.summary},
+                {"role": "assistant", "content": "(noted)"}]
+        if messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
+            messages = messages[1:]
+        messages = head + messages
+    return messages

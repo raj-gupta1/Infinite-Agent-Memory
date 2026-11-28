@@ -139,3 +139,18 @@ LOAD_SKILL_TOOL = {
 def skills_index(skills: list) -> str:
     """One line per skill: the only part the model sees until it loads one."""
     return "\n".join(f"- {s.name}: {s.description}" for s in skills)
+
+COMPACT_INSTRUCTIONS = """You compact the earlier part of a live conversation so it can continue within the
+context limit. The assistant will read your briefing instead of those turns, so keep everything needed to
+continue naturally: what the user is trying to do, decisions made, facts and preferences the user stated,
+what the assistant explained, promised or produced, and questions still open. Merge the previous briefing
+(if there is one) with the new turns into one briefing; drop small talk and anything superseded later.
+Write one point per line. End each line with the ids of the turns it comes from in square brackets, for
+example [s1:t4] or [s1:t4, s1:t6]. Stay within the word limit given."""
+
+COMPACT_SCHEMA = {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}},
+    "required": ["summary"],
+    "additionalProperties": False,
+}
