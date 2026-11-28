@@ -65,6 +65,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--query", help="show only the neighbourhood of what this text mentions")
     p.add_argument("--all", action="store_true", help="include superseded and retracted relations")
 
+    p = sub.add_parser("skills", help="procedural memory: list, show, approve, reject or sync skills")
+    p.add_argument("action", choices=["list", "show", "approve", "reject", "sync"])
+    p.add_argument("target", nargs="?", help="skill name (show) or skill id like K4 (approve, reject)")
+    p.add_argument("--user", default="*", help="user (default: '*', the built-in skills)")
+    p.add_argument("--all", action="store_true", help="list: include proposed, rejected and superseded versions")
+
     p = sub.add_parser("ask", help="answer one question from memory, with citations")
     p.add_argument("--user", required=True)
     p.add_argument("question")
@@ -201,6 +207,43 @@ def cmd_graph(system: MemorySystem, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_skills(system: MemorySystem, args: argparse.Namespace) -> int:
+    repo = system.store.skills
+    if args.action == "sync":
+        added = system.seed_skills()
+        print(f"{len(added)} built-in skill(s) added or updated from {system.settings.skills_dir}")
+        return 0
+    if args.action == "list":
+        skills = repo.list(args.user) if args.all else (repo.active_for(args.user) if args.user != "*" else repo.list("*", statuses=("active",)))
+        for k in skills:
+            where = "built-in" if k.is_global else k.origin
+            print(f"{k.id:>5}  {k.name} v{k.version} [{k.status}, {where}]  {k.description}")
+        return 0
+    if not args.target:
+        print("give a skill name (show) or id (approve, reject)", file=sys.stderr)
+        return 1
+    if args.action == "show":
+        skill = repo.get(args.target) or repo.find_active(args.user, args.target)
+        if skill is None:
+            print(f"no skill {args.target}", file=sys.stderr)
+            return 1
+        print(f"{skill.name} ({skill.id}, v{skill.version}, {skill.status}, {skill.origin})\nWhen: {skill.description}\n\n{skill.body}")
+        if skill.source_note_ids:
+            print("\nLearned from: " + "; ".join(f"{n.id} {n.text} <- {', '.join(n.source_turn_ids)}"
+                                               for n in system.store.notes.get_many(skill.source_note_ids)))
+        if skill.gate_report:
+            print("\nGate report: " + json.dumps(skill.gate_report, indent=2))
+        return 0
+    skill = repo.get(args.target)
+    if skill is None or skill.status != "proposed":
+        print(f"{args.target} is not a pending proposal", file=sys.stderr)
+        return 1
+    report = {**skill.gate_report, "decision": f"manual {args.action}"}
+    done = repo.activate(skill.id, report) if args.action == "approve" else repo.reject(skill.id, report)
+    print(f"{done.id} {done.name} v{done.version} is now {done.status}")
+    return 0
+
+
 def cmd_ask(system: MemorySystem, args: argparse.Namespace) -> int:
     answer = system.ask(args.user, args.question, now=args.now)
     print(answer.model_dump_json(indent=2) if args.json else render_answer(answer))
@@ -260,7 +303,7 @@ def cmd_chat(system: MemorySystem, args: argparse.Namespace) -> int:
 
 COMMANDS = {
     "ingest": cmd_ingest, "stats": cmd_stats, "dream": cmd_dream, "index": cmd_index, "notes": cmd_notes,
-    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "graph": cmd_graph, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
+    "note": cmd_note, "core": cmd_core, "pages": cmd_pages, "graph": cmd_graph, "skills": cmd_skills, "ask": cmd_ask, "trace": cmd_trace, "chat": cmd_chat,
 }
 
 
