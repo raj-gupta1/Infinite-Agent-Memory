@@ -20,7 +20,7 @@ from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
 from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
-from .tools import MemoryTools, history_messages
+from .tools import MemoryTools, history_messages, recent_window
 
 
 def injected_block(store: MemoryStore, user_id: str, learned_skills: list[Skill] | None = None) -> str | None:
@@ -54,9 +54,11 @@ class MemoryAgent:
         earlier turns and `current_turn` the logged turn of this message;
         both are citable, and memory_write is offered."""
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        history = history or []
+        full_history = history or []
+        history = recent_window(full_history, self.settings.history_budget_tokens)  # older turns: retrievable, not resent
         live = [*history, current_turn] if current_turn else list(history)
         live_ids = {t.id for t in live}
+        session_ids = {t.id for t in full_history} | ({current_turn.id} if current_turn else set())
         evidence = self.retriever.search(user_id, question, exclude_turn_ids=live_ids)
         shown = Evidence(turns=list(evidence.turns), notes=list(evidence.notes), pages=list(evidence.pages))
 
@@ -73,7 +75,7 @@ class MemoryAgent:
         if global_skills:  # global skills change only on deploy: they belong to the frozen first block
             instructions += "\n\nSkills index:\n" + skills_index(global_skills)
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            live_ids if current_turn else set(), skills)
+                            session_ids if current_turn else set(), skills)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
         result = self.llm.structured(
@@ -109,6 +111,7 @@ class MemoryAgent:
                 "tool_calls": tools.log,
                 "notes_written": tools.written,
                 "skills_offered": [k.id for k in skills],
+                "history_window": {"sent": len(history), "dropped": len(full_history) - len(history)},
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
             })

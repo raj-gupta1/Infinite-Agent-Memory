@@ -104,3 +104,23 @@ def history_messages(history: list[Turn]) -> list[dict]:
     if messages and messages[-1]["role"] == "user":
         messages.append({"role": "assistant", "content": "(noted)"})
     return messages
+
+
+def recent_window(history: list[Turn], budget_tokens: int) -> list[Turn]:
+    """The most recent session turns that fit the budget (always at least the last one).
+
+    This is the in-session compaction: older turns leave the prompt but stay in
+    the transcript layer, where retrieval can bring them back, with their ids,
+    when they matter. Nothing is summarised away.
+    """
+    from ..config import estimate_tokens
+
+    kept: list[Turn] = []
+    used = 0
+    for turn in reversed(history):
+        cost = estimate_tokens(turn.content) + 8
+        if kept and used + cost > budget_tokens:
+            break
+        kept.append(turn)
+        used += cost
+    return list(reversed(kept))
