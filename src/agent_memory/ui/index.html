@@ -13,17 +13,18 @@
     <aside id="sidebar" class="sidebar">
       <div class="side-top">
         <div class="brand"><span class="logo"></span><span>Agent Memory</span></div>
-        <button id="close-sidebar" class="icon-btn only-mobile" aria-label="Close sidebar" data-icon="close"></button>
+        <button id="close-sidebar" class="icon-btn" aria-label="Hide sidebar" title="Hide sidebar" data-icon="sidebar"></button>
       </div>
       <button id="new-chat" class="side-action" data-icon-left="edit">New chat</button>
-      <button class="side-link" data-view="demo" data-profile="demo" data-icon-left="spark">Guided demo</button>
+      <a class="side-link" href="#/demo" data-view="demo" data-profile="demo" data-icon-left="spark">Guided demo</a>
       <div id="chats-label" class="side-label">Chats</div>
       <ul id="chat-list" class="chat-list"></ul>
       <div class="side-bottom">
-        <button class="side-link" data-view="memory" data-icon-left="brain">Memory</button>
-        <button class="side-link" data-view="dreaming" data-icon-left="moon">Dreaming</button>
-        <button class="side-link" data-view="data" data-icon-left="database">Data</button>
-        <button class="side-link" data-view="eval" data-profile="demo" data-icon-left="chart">Evaluation</button>
+        <a class="side-link" href="#/memory" data-view="memory" data-icon-left="brain">Memory</a>
+        <a class="side-link" href="#/dreaming" data-view="dreaming" data-icon-left="moon">Dreaming</a>
+        <a class="side-link" href="#/data" data-view="data" data-icon-left="database">Data</a>
+        <a class="side-link" href="#/eval" data-view="eval" data-icon-left="chart">Evaluation</a>
+        <a class="side-link" href="#/how" data-view="how" data-icon-left="info">How it works</a>
         <div class="profile-wrap">
           <div id="profile-menu" class="profile-menu" role="menu" hidden></div>
           <button id="profile-button" class="profile-button" aria-haspopup="menu" title="Switch profile"></button>
@@ -36,7 +37,7 @@
     <!-- Main area: one view at a time -->
     <main class="main">
       <header class="topbar">
-        <button id="open-sidebar" class="icon-btn only-mobile" aria-label="Open sidebar" data-icon="menu"></button>
+        <button id="open-sidebar" class="icon-btn open-side" aria-label="Show sidebar" title="Show sidebar" data-icon="sidebar"></button>
         <h1 id="view-title">New chat</h1>
         <span id="profile-tag" class="profile-tag" hidden>Demo profile · Kalki</span>
         <div class="top-actions" id="chat-actions">
@@ -67,6 +68,7 @@
       <section id="view-dreaming" class="view page" hidden></section>
       <section id="view-data" class="view page" hidden></section>
       <section id="view-eval" class="view page" hidden></section>
+      <section id="view-how" class="view page" hidden></section>
     </main>
 
     <!-- Pipeline drawer -->
