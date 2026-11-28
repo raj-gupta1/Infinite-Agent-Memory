@@ -1,0 +1,259 @@
+"""Browser tests of the web console: a real server (offline model) and headless Chromium.
+
+They pin down what each profile shows and the main flows, so a change to the
+console cannot quietly break them again.
+
+    uv run --group ui playwright install chromium     # once
+    uv run --group ui pytest tests/test_console_ui.py
+
+Skipped when Playwright or its browser is not installed. PLAYWRIGHT_CHROMIUM_EXECUTABLE
+can point at a Chromium binary to use instead of Playwright's own.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+sync_api = pytest.importorskip("playwright.sync_api")
+
+import uvicorn  # noqa: E402
+
+from agent_memory.api import create_app  # noqa: E402
+from agent_memory.api.runtime import Runtime  # noqa: E402
+from agent_memory.config import Settings  # noqa: E402
+from agent_memory.eval import dataset as ds  # noqa: E402
+
+from test_eval import tiny_dataset  # noqa: E402
+
+ROOT = Path(__file__).parent.parent
+
+# What each profile must show: the single source of truth is PROFILE_PAGES in ui/app.js.
+YOU_NAV = ["Memory", "Dreaming", "Data", "Evaluation"]
+DEMO_NAV = ["Guided demo", "How it works", "Memory", "Dreaming", "Data", "Evaluation"]
+YOU_VIEWS = {"chat", "memory", "dreaming", "data", "eval"}
+DEMO_VIEWS = {"demo", "how", "eval", "memory", "dreaming", "data"}
+
+
+# ---------------------------------------------------------------------------- fixtures
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    """A server on a free port: offline model, its own database, a tiny benchmark, two eval configs."""
+    tmp = tmp_path_factory.mktemp("console")
+    data = tmp / "data"
+    data.mkdir()
+    (data / "tiny.json").write_text(json.dumps(tiny_dataset()))
+    evals = tmp / "evals"
+    evals.mkdir()
+    (evals / "practice.toml").write_text(f'# A free practice run\nname = "practice"\ndataset = "tiny"\ndata_dir = "{data}"\n'
+                                         'n = 0\nllm = "offline"\nsystems = ["no-memory", "ours"]\n')
+    (evals / "real.toml").write_text(f'# A real run\nname = "real"\ndataset = "tiny"\ndata_dir = "{data}"\nllm = "openai"\nsystems = ["ours"]\n')
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    settings = Settings(llm="offline", db_path=tmp / "console.db", skills_dir=ROOT / "skills")
+    server = uvicorn.Server(uvicorn.Config(create_app(runtime=Runtime(settings)), host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield {"base": f"http://127.0.0.1:{port}/ui/", "evals": evals, "runs": tmp / "runs", "data": data}
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+@pytest.fixture(autouse=True)
+def eval_dirs(isolated_env, monkeypatch, site):
+    """The server reads these per request; the tiny benchmark is registered like a real one."""
+    monkeypatch.setenv("AGENT_MEMORY_EVALS_DIR", str(site["evals"]))
+    monkeypatch.setenv("AGENT_MEMORY_RUNS_DIR", str(site["runs"]))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    path = site["data"] / "tiny.json"
+    monkeypatch.setitem(ds.FILES, "tiny", ("tiny.json", ds.sha256(path), path.stat().st_size))
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_api.sync_playwright() as p:
+        exe = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE")
+        try:
+            b = p.chromium.launch(executable_path=exe) if exe else p.chromium.launch()
+        except Exception as exc:  # no browser installed
+            pytest.skip(f"no Chromium for Playwright: {exc}")
+        yield b
+        b.close()
+
+
+def open_page(browser, site, profile="me", path=""):
+    """A fresh browser context with the profile preselected; collects page errors."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script(f"localStorage.setItem('am.user', '{profile}'); localStorage.setItem('am.hideOffline', '1');")
+    page = context.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.on("console", lambda m: page.errors.append(m.text) if m.type == "error" and "404" not in m.text else None)
+    page.goto(site["base"] + path)
+    page.wait_for_selector("#profile-button .who")
+    page.wait_for_timeout(400)
+    return page
+
+
+def nav(page) -> list[str]:
+    return page.eval_on_selector_all(".side-link:not([hidden])", "e => e.map(x => x.textContent.trim())")
+
+
+def current_view(page) -> str:
+    return page.evaluate("[...document.querySelectorAll('.view')].find(v => !v.hidden).id.replace('view-', '')")
+
+
+def switch_profile(page, label):
+    page.click("#profile-button")
+    page.locator(".pm-item", has_text=label).click()
+    page.wait_for_timeout(500)
+
+
+def done(page):
+    assert page.errors == []
+    page.context.close()
+
+
+# ---------------------------------------------------------------------------- what each profile shows
+
+@pytest.mark.parametrize("path", ["", "#/chat", "#/memory", "#/dreaming", "#/data", "#/eval", "#/how", "#/demo", "#/nope"])
+def test_your_profile_shows_only_your_pages(browser, site, path):
+    page = open_page(browser, site, "me", path)
+    for _ in range(2):  # as opened, and after a reload
+        assert nav(page) == YOU_NAV
+        assert page.is_visible("#new-chat") and page.is_visible("#chat-list")
+        assert current_view(page) in YOU_VIEWS
+        assert not page.is_visible("#profile-tag")
+        page.reload()
+        page.wait_for_selector("#profile-button .who")
+        page.wait_for_timeout(400)
+    if path in ("#/demo", "#/how", "#/nope", "", "#/chat"):
+        assert current_view(page) == "chat" and page.is_visible(".hero")
+    done(page)
+
+
+@pytest.mark.parametrize("path", ["", "#/chat", "#/chat/some-chat", "#/doc/x", "#/memory", "#/eval", "#/how", "#/demo", "#/nope"])
+def test_demo_profile_shows_only_demo_pages_and_no_chats(browser, site, path):
+    page = open_page(browser, site, "demo", path)
+    for _ in range(2):
+        assert nav(page) == DEMO_NAV
+        assert not page.is_visible("#new-chat") and not page.is_visible("#chat-list")
+        assert current_view(page) in DEMO_VIEWS
+        assert page.is_visible("#profile-tag")
+        page.reload()
+        page.wait_for_selector("#profile-button .who")
+        page.wait_for_timeout(400)
+    if path in ("", "#/chat", "#/chat/some-chat", "#/doc/x", "#/demo", "#/nope"):
+        assert current_view(page) == "demo"
+    done(page)
+
+
+def test_switching_profiles_back_and_forth(browser, site):
+    page = open_page(browser, site, "me", "#/memory")
+    for _ in range(3):
+        switch_profile(page, "Demo")
+        assert nav(page) == DEMO_NAV and current_view(page) == "demo" and not page.is_visible("#new-chat")
+        switch_profile(page, "You")
+        assert nav(page) == YOU_NAV and current_view(page) == "chat" and page.is_visible(".hero")
+        assert not page.is_visible("#view-demo")
+    done(page)
+
+
+# ---------------------------------------------------------------------------- your profile
+
+def test_chat_answers_remembers_and_reopens(browser, site):
+    page = open_page(browser, site, "me")
+    page.fill("#message-input", "My dentist appointment is on 3 December at 10am.")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
+    assert page.is_visible("#messages .turn.user") and "Remembered" in page.inner_text("#messages .pill.mem")
+    if not page.is_visible("#drawer"):
+        page.click("#toggle-pipeline")
+    states = page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.className.split(' ')[1])")
+    assert len(states) == 9 and "idle" not in states and "active" not in states
+    chat_url = page.url
+    assert "#/chat/chat-" in chat_url
+    page.goto(chat_url)
+    page.reload()
+    page.wait_for_selector("#messages .turn.user", timeout=10000)
+    assert page.inner_text("#chat-list").count("dentist") >= 1
+    done(page)
+
+
+def test_add_to_memory_in_your_profile_has_no_samples(browser, site):
+    page = open_page(browser, site, "me")
+    page.click("#add-memory")
+    page.wait_for_selector("#modal:not([hidden])")
+    assert page.eval_on_selector_all("#modal .btn.ghost.small", "e => e.length") == 0
+    page.fill("#modal textarea", "My manager is Rohan Mehta.\n\nWe ship every second Thursday.")
+    page.click("#modal .btn:not(.ghost)")
+    page.wait_for_selector("#messages .memory-card", timeout=20000)
+    page.fill("#message-input", "Who is my manager?")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#messages .bot-tools", timeout=20000)
+    assert "Rohan" in page.inner_text("#messages .bot-turn .text")
+    done(page)
+
+
+def test_your_evaluation_page_is_results_first_with_real_runs_only(browser, site):
+    page = open_page(browser, site, "me", "#/eval")
+    page.wait_for_function("document.querySelectorAll('.eval-run select option').length > 0")
+    order = page.eval_on_selector_all("#view-eval .page-inner > *", "e => e.map(x => x.className || x.tagName)")
+    assert order[0] == "row" and order[-1].startswith("card eval-run")
+    assert page.query_selector(".eval-method") is None and page.query_selector("#view-eval .page-intro") is None
+    assert page.eval_on_selector_all(".eval-run select option", "e => e.map(x => x.value)") == ["real"]
+    assert "OPENAI_API_KEY is not set" in page.inner_text(".eval-run")
+    done(page)
+
+
+def test_sidebar_hides_and_stays_hidden(browser, site):
+    page = open_page(browser, site, "me")
+    page.click("#close-sidebar")
+    assert not page.is_visible("#sidebar") and page.is_visible("#open-sidebar")
+    page.reload()
+    page.wait_for_timeout(500)
+    assert not page.is_visible("#sidebar")
+    page.click("#open-sidebar")
+    assert page.is_visible("#sidebar")
+    done(page)
+
+
+# ---------------------------------------------------------------------------- demo profile
+
+def test_guided_demo_runs_and_the_ask_box_answers(browser, site):
+    page = open_page(browser, site, "demo")
+    page.click("text=Run all steps")
+    page.wait_for_function("document.querySelectorAll('.demo-step.done').length === 10 || document.querySelector('.demo-step.failed')", timeout=90000)
+    assert page.eval_on_selector_all(".demo-step.failed", "e => e.length") == 0
+    page.fill(".try-input", "When is the Atlas launch now?")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(".ask-card .result", timeout=30000)
+    assert page.is_visible(".ask-card .bot-tools")
+    page.click(".side-link[data-view=how]")
+    page.wait_for_selector(".timeline .tl-item", timeout=10000)
+    assert page.query_selector(".timeline a[href^='#/chat/']") is None  # no links into chats the demo does not have
+    done(page)
+
+
+def test_demo_evaluation_is_a_free_practice_run(browser, site):
+    page = open_page(browser, site, "demo", "#/eval")
+    page.wait_for_function("document.querySelectorAll('.eval-run select option').length > 0")
+    assert page.eval_on_selector_all(".eval-run select option", "e => e.map(x => x.value)") == ["practice"]
+    assert page.query_selector(".eval-method") is not None
+    page.click(".eval-run button.btn:not(.ghost)")
+    page.wait_for_function("document.querySelector('.eval-run').textContent.includes('Done:')", timeout=60000)
+    page.wait_for_timeout(1800)
+    assert "Accuracy" in page.inner_text("#view-eval")
+    done(page)

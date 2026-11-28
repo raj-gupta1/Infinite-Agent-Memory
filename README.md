@@ -55,7 +55,7 @@ bottom left of the sidebar:
 | Profile | For | What it has |
 |---|---|---|
 | **You** | your own memory | Chats, Memory, Dreaming, Data, and **Evaluation** with real runs (your model and judge; they cost money). No sample data, no demo pages |
-| **Demo · Kalki** | showing the system | The **Guided demo**, **How it works** (a live view of what memory does), and **Evaluation** with free practice runs on the offline stub model; Kalki's sample conversations; plus Chats, Memory, Dreaming, Data |
+| **Demo · Kalki** | showing the system on sample data | The **Guided demo** (ask box and ten steps), **How it works** (a live view of what memory does), **Evaluation** with free practice runs on the offline stub model, and Memory, Dreaming, Data for Kalki's sample conversations. No chats of its own: questions go through the guided demo |
 
 
 Nothing crosses between them: each has its own chats, notes, graph and dreaming history.
@@ -112,6 +112,8 @@ development.
 ```bash
 uv sync
 uv run pytest          # 135 tests, offline, about 2 seconds
+uv run --group ui playwright install chromium   # once, for the browser tests
+uv run --group ui pytest tests/test_console_ui.py   # 25 browser tests of the console (both profiles, every page)
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
