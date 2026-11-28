@@ -20,7 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="agent-memory", description=__doc__)
     parser.add_argument("--version", action="version", version=f"agent-memory {__version__}")
     parser.add_argument("--db", help="path to the memory database (default: $AGENT_MEMORY_DB or .memory/memory.db)")
-    parser.add_argument("--llm", choices=["anthropic", "offline"], help="model backend (default: anthropic)")
+    parser.add_argument("--llm", choices=["openai", "anthropic", "offline"], help="model backend (default: openai)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("config", help="print the resolved configuration")

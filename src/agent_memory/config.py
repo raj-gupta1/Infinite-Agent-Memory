@@ -10,7 +10,8 @@ import os
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-DEFAULT_MODEL = "claude-opus-5-5"
+# Default model per backend; override with AGENT_MEMORY_MODEL.
+DEFAULT_MODELS = {"openai": "gpt-5.5", "anthropic": "claude-opus-5-5", "offline": "offline-stub"}
 DEFAULT_DB = Path(".memory") / "memory.db"
 
 
@@ -24,12 +25,15 @@ class Settings:
     """Configuration for one memory instance."""
 
     db_path: Path = DEFAULT_DB
-    # "anthropic" calls the Claude API; "offline" uses the deterministic stub
-    # model in fake_llm.py (tests, demos without an API key).
-    llm: str = "anthropic"
-    model: str = DEFAULT_MODEL
+    # "openai" (default) or "anthropic" call a hosted model; "offline" uses the
+    # deterministic stub in fake_llm.py (tests, demos without an API key).
+    llm: str = "openai"
+    model: str = ""  # empty = the backend's default in DEFAULT_MODELS
     answer_effort: str = "medium"
     dream_effort: str = "medium"
+    # Send the effort as reasoning_effort (OpenAI reasoning models). Turn off
+    # for models that do not take it.
+    reasoning: bool = True
     use_fallbacks: bool = True
     max_tokens: int = 16000
 
@@ -48,8 +52,9 @@ class Settings:
     def from_env(cls, **overrides: object) -> "Settings":
         base = cls(
             db_path=Path(os.environ.get("AGENT_MEMORY_DB", str(DEFAULT_DB))),
-            llm=os.environ.get("AGENT_MEMORY_LLM", "anthropic"),
-            model=os.environ.get("AGENT_MEMORY_MODEL", DEFAULT_MODEL),
+            llm=os.environ.get("AGENT_MEMORY_LLM", "openai"),
+            model=os.environ.get("AGENT_MEMORY_MODEL", ""),
+            reasoning=os.environ.get("AGENT_MEMORY_REASONING", "1") not in ("0", "false", "no"),
             answer_effort=os.environ.get("AGENT_MEMORY_ANSWER_EFFORT", "medium"),
             dream_effort=os.environ.get("AGENT_MEMORY_DREAM_EFFORT", "medium"),
             core_budget_tokens=_env_int("AGENT_MEMORY_CORE_BUDGET", 2000),
@@ -61,9 +66,13 @@ class Settings:
             clean["db_path"] = Path(str(clean["db_path"]))
         return replace(base, **clean)
 
+    def resolved_model(self) -> str:
+        return self.model or DEFAULT_MODELS.get(self.llm, "")
+
     def to_dict(self) -> dict:
         data = asdict(self)
         data["db_path"] = str(self.db_path)
+        data["model"] = self.resolved_model()
         return data
 
 
