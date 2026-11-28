@@ -15,12 +15,12 @@ from datetime import datetime, timezone
 
 from ..config import Settings
 from ..domain import Answer, Skill, Turn
-from ..llm import LLM
+from ..llm import LLM, LLMError
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
-from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, skills_index
-from .provenance import check_claims, claim_support, final_answer_text
-from .tools import MemoryTools, history_messages
+from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
+from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
+from .tools import MemoryTools, history_messages, recent_window
 
 
 def injected_block(store: MemoryStore, user_id: str, learned_skills: list[Skill] | None = None) -> str | None:
@@ -54,9 +54,11 @@ class MemoryAgent:
         earlier turns and `current_turn` the logged turn of this message;
         both are citable, and memory_write is offered."""
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        history = history or []
+        full_history = history or []
+        history = recent_window(full_history, self.settings.history_budget_tokens)  # older turns: retrievable, not resent
         live = [*history, current_turn] if current_turn else list(history)
         live_ids = {t.id for t in live}
+        session_ids = {t.id for t in full_history} | ({current_turn.id} if current_turn else set())
         evidence = self.retriever.search(user_id, question, exclude_turn_ids=live_ids)
         shown = Evidence(turns=list(evidence.turns), notes=list(evidence.notes), pages=list(evidence.pages))
 
@@ -73,7 +75,7 @@ class MemoryAgent:
         if global_skills:  # global skills change only on deploy: they belong to the frozen first block
             instructions += "\n\nSkills index:\n" + skills_index(global_skills)
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            live_ids if current_turn else set(), skills)
+                            session_ids if current_turn else set(), skills)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
         result = self.llm.structured(
@@ -87,23 +89,47 @@ class MemoryAgent:
                      "notes": [n.model_dump() for n in evidence.notes]},
         )
         data = result.data
-        supported, rejected = check_claims(data.get("claims", []), evidence.turn_ids)
-        text, abstained = final_answer_text(data.get("answer", ""), bool(data.get("abstain")), supported, rejected)
+        turn_text = {t.id: t.content for t in evidence.turns}
+        segments = check_segments(data.get("segments", []), evidence.turn_ids, turn_text)
+        grounding = self._ground(segments, turn_text) if self.settings.verify_claims else {"status": "off"}
+        text, abstained, supported, rejected = assemble(segments, bool(data.get("abstain")))
+        usage = dict(result.usage)
+        for k, v in grounding.pop("usage", {}).items():
+            usage[k] = usage.get(k, 0) + v
         answer = Answer(user_id=user_id, question=question, answer=text, claims=supported, abstained=abstained,
                         rejected_claims=rejected, evidence_turn_ids=sorted(evidence.turn_ids), asked_at=now,
-                        usage=result.usage)
+                        usage=usage)
         if save:
             record = answer.model_dump()
             record.update({
-                "model_answer": data.get("answer", ""),
-                "claim_support": claim_support(supported, {t.id: t.content for t in evidence.turns}),
+                "model_answer": " ".join((seg.get("text") or "").strip() for seg in data.get("segments", [])).strip(),
+                "segments": [r.as_dict() for r in segments],
+                "grounding": grounding,
+                "claim_support": [r.support for r in segments if r.kept and r.source == "memory"],
                 "evidence_note_ids": [n.id for n in evidence.notes],
                 "core_version": core.version if core else None,
                 "tool_calls": tools.log,
                 "notes_written": tools.written,
                 "skills_offered": [k.id for k in skills],
+                "history_window": {"sent": len(history), "dropped": len(full_history) - len(history)},
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
             })
             answer.id = self.store.answers.save(record)
         return answer
+
+    def _ground(self, segments, turn_text: dict[str, str]) -> dict:
+        """Grounding check (one call): remove memory segments their turns do not
+        support and past facts posing as general text."""
+        if not any(r.kept for r in segments):
+            return {"status": "skipped"}
+        try:
+            result = self.llm.structured(
+                route="ground", instructions=GROUND_INSTRUCTIONS, user_content=grounding_request(segments, turn_text),
+                schema=GROUND_SCHEMA, effort="low", payload=segments_payload(segments, turn_text),
+            )
+        except LLMError as exc:
+            return {"status": "error", "error": str(exc)}
+        verdicts = result.data.get("segments", [])
+        apply_grounding(segments, verdicts)
+        return {"status": "checked", "verdicts": verdicts, "usage": result.usage}

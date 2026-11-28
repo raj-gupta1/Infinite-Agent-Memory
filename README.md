@@ -19,7 +19,7 @@ Requires [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and the depen
 
 ```bash
 uv sync
-uv run pytest          # 78 tests, offline, about 1 second
+uv run pytest          # 87 tests, offline, about 1 second
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -107,6 +107,57 @@ Skills are procedures for kinds of requests: a name, a one-line "when to use it"
     is `AGENT_MEMORY_DREAM_EVERY_N`. The full rules are in
     [dreaming/scheduler.py](src/agent_memory/dreaming/scheduler.py).
 
+## Walkthrough
+
+```bash
+uv run python scripts/demo.py --offline   # no API key: deterministic stub model (crude answers, full flow)
+uv run python scripts/demo.py             # with the model configured in .env
+```
+
+Every step runs `agent-memory` as a separate process on one fresh database, so persistence across restarts
+is shown rather than assumed. The steps:
+1. Two sessions, then a restart: facts come back with turn-level citations.
+2. A two-hop question through the memory graph ("my daughter" leads to Priya, then to her school).
+3. A changed fact: the newer value wins, and the old one stays as history.
+4. An abstention: a question about something never said.
+5. Forgetting a session, with the dry-run report first.
+6. A deep dreaming pass: injected context and learned skills.
+
+## Python API
+
+The CLI is a thin layer over `MemorySystem`, which you can use directly:
+
+```python
+from agent_memory.app import MemorySystem
+from agent_memory.config import Settings, load_dotenv
+
+load_dotenv()  # read .env (OPENAI_API_KEY, model, ...)
+with MemorySystem(Settings.from_env()) as memory:
+    memory.ingest("examples/sessions.json")           # or a list of SessionInput
+    memory.dream("alice")                             # light + deep pass, then index vectors
+    answer = memory.ask("alice", "When is the Atlas launch now?")
+    print(answer.answer)
+    for claim in answer.claims:                       # every fact about the past, with its source turns
+        print(claim.text, claim.turn_ids)
+    print(memory.store.answers.get(answer.id)["segments"])  # what the provenance check kept and removed
+    memory.end_session("alice")                       # after a live session: the scheduler decides what dreams
+    memory.forget("alice", "demo-s1", dry_run=True)   # what deleting a session would remove
+```
+
+`tests/test_readme.py` runs this example offline, so it stays correct.
+
+## How the brief maps to the code
+
+| Requirement | Where |
+|---|---|
+| Ingest interactions across sessions | `ingestion/`, `agent-memory ingest`, `chat` (live turns) |
+| Memory architecture: what to retain and how | `DESIGN.md`, `docs/ARCHITECTURE.md`; transcripts, notes, graph, pages, injected context, skills |
+| Persist across runs; use in future responses | `storage/` (one SQLite file); `agent/`; `tests/test_store.py::test_memory_survives_restart`, `scripts/demo.py` |
+| Context budget as histories grow | Retrieval evidence budget, budgeted session window, small injected context, prompt caching |
+| Claim-level provenance | `agent/provenance.py` (segments, structural + grounding checks), `agent-memory trace` |
+| What to forget | `storage/forgetting.py`, `agent-memory forget` |
+| Evaluation pipeline | Not built yet |
+
 ## Commands
 
 | Command | What it does |
@@ -119,6 +170,7 @@ Skills are procedures for kinds of requests: a name, a one-line "when to use it"
 | `trace [ANSWER_ID]` | Each claim with its source turns, session dates and derived notes |
 | `skills list\|show\|approve\|reject\|sync [NAME\|ID] [--user U] [--all]` | Procedural memory: built-in and learned skills, their source notes and gate reports; approve or reject pending proposals |
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
+| `forget --user U [--session S] [--yes]` | Delete a session or a user and everything derived from it (a dry run unless `--yes`) |
 | `notes`, `note ID`, `pages`, `core`, `stats` | Inspect what memory holds |
 | `config` | Print the resolved configuration |
 
@@ -132,7 +184,8 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_ANSWER_EFFORT` and `AGENT_MEMORY_DREAM_EFFORT`;
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
-- `AGENT_MEMORY_MAX_TOOL_ROUNDS`;
+- `AGENT_MEMORY_MAX_TOOL_ROUNDS`, `AGENT_MEMORY_VERIFY_CLAIMS` (the grounding check, 1 or 0) and
+  `AGENT_MEMORY_HISTORY_BUDGET` (live-session turns sent verbatim; default 6000 tokens);
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
 - `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
@@ -172,6 +225,7 @@ src/agent_memory/
     vectors.py           embedding cache + per-user vector index
     runs.py              dreaming runs, processed sessions, scheduler state
     answers.py           answer records for provenance tracing
+    forgetting.py        delete a session or user with a full cascade (dry-run capable)
   ingestion/           sessions in (idempotent), live turn logging
   llm/                 LLM interface (base.py) + OpenAI, Claude and offline backends
   embeddings/          Embedder interface + OpenAI (text-embedding-3-small) and offline embedders; VectorIndex
@@ -190,6 +244,7 @@ src/agent_memory/
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
 skills/                built-in skills (one SKILL.md per skill)
+scripts/demo.py        scripted walkthrough (separate processes, one database)
 docs/                  architecture notes and diagrams
 examples/              sample sessions
 tests/                 offline test suite
@@ -213,7 +268,8 @@ tests/                 offline test suite
 
 - Ingestion and dreaming make one model call per session (light pass), plus calls for verification, pages and
   the injected context (deep pass).
-- An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra search rounds.
+- An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra tool rounds, plus one grounding call
+  (low effort) unless `AGENT_MEMORY_VERIFY_CLAIMS=0`.
 - `dream` prints token usage per route, including cache reads, so real costs show up as you run.
 - Measured figures for a benchmark run will be in `EVAL.md`.
 

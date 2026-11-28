@@ -9,7 +9,7 @@ from agent_memory.dreaming import Dreamer
 from agent_memory.llm import OfflineLLM
 from agent_memory.ingestion import ingest_sessions, load_sessions
 from agent_memory.llm import AnthropicLLM
-from agent_memory.agent import NO_RECORD, check_claims, final_answer_text
+from agent_memory.agent import NO_RECORD, apply_grounding, assemble, check_segments
 from agent_memory.retrieval import Retriever
 from agent_memory.storage import MemoryStore
 
@@ -37,30 +37,61 @@ def test_retrieval_respects_budget(demo_store):
     assert 1 <= len(evidence.turns) < 5
 
 
-def test_check_claims_and_final_text():
-    supported, rejected = check_claims(
-        [{"text": "Launch is Mar 15", "turn_ids": ["a"]}, {"text": "Made up", "turn_ids": ["zzz"]}, {"text": "Bare", "turn_ids": []}],
-        {"a", "b"},
-    )
-    assert [c.text for c in supported] == ["Launch is Mar 15"]
-    assert [c.text for c in rejected] == ["Made up", "Bare"]
-    assert final_answer_text("Launch is Mar 15, and also made up.", False, supported, rejected) == ("Launch is Mar 15", False)
-    assert final_answer_text("x", False, [], rejected) == (NO_RECORD, True)
-    assert final_answer_text("I don't know.", True, [], []) == ("I don't know.", True)
+def seg(text, source="memory", turn_ids=()):
+    return {"text": text, "source": source, "turn_ids": list(turn_ids)}
+
+
+def test_structural_check_and_assembly():
+    results = check_segments([seg("Launch is Mar 15", turn_ids=["a"]), seg("Made up", turn_ids=["zzz"]),
+                              seg("Bare"), seg("Hope that helps!", "general")], {"a", "b"}, {"a": "launch moved to Mar 15"})
+    assert [(r.text, r.kept) for r in results] == [("Launch is Mar 15", True), ("Made up", False), ("Bare", False),
+                                                     ("Hope that helps!", True)]
+    assert results[1].reason == "cites a turn the model was not shown" and results[2].reason == "memory segment cites no turn"
+    text, abstained, claims, rejected = assemble(results, abstain=False)
+    assert text == "Launch is Mar 15 Hope that helps!" and not abstained
+    assert [c.turn_ids for c in claims] == [["a"]] and [c.text for c in rejected] == ["Made up", "Bare"]
+
+
+def test_everything_about_the_past_removed_means_abstain():
+    results = check_segments([seg("Your dog is Rex", turn_ids=["x"]), seg("Dogs are great.", "general")], {"a"}, {})
+    assert assemble(results, abstain=False)[:2] == (NO_RECORD, True)
+    assert assemble(check_segments([seg("I don't know.", "general")], set(), {}), abstain=True)[:2] == ("I don't know.", True)
+
+
+def test_grounding_removes_unsupported_and_disguised_claims():
+    results = check_segments([seg("You start in May", turn_ids=["a"]), seg("You told me you hate jazz.", "general"),
+                              seg("Good luck!", "general")], {"a"}, {"a": "I start the new job in June"})
+    apply_grounding(results, [{"index": 0, "about_past": True, "supported": False, "reason": "turn says June"},
+                              {"index": 1, "about_past": True, "supported": False, "reason": "uncited"},
+                              {"index": 2, "about_past": False, "supported": True, "reason": ""}])
+    assert [r.kept for r in results] == [False, False, True]
+    assert results[0].reason.startswith("cited turns do not support it") and results[1].reason.startswith("uncited claim")
+    assert assemble(results, abstain=False)[:2] == (NO_RECORD, True)
 
 
 def test_unsupported_claims_are_removed_and_recorded(demo_store):
     dreamed(demo_store)
-    llm = ScriptedLLM({"answer": {"answer": "Atlas launches March 15 and Biscuit is a poodle.", "abstain": False, "claims": [
-        {"text": "Atlas launches March 15.", "turn_ids": ["demo-s3:t0"]},
-        {"text": "Biscuit is a poodle.", "turn_ids": ["demo-s9:t9"]},
-    ]}})
+    llm = ScriptedLLM({
+        "answer": {"abstain": False, "segments": [seg("Atlas launches March 15.", turn_ids=["demo-s3:t0"]),
+                                                  seg("Biscuit is a poodle.", turn_ids=["demo-s9:t9"]),
+                                                  seg("You mentioned you love jazz.", "general")]},
+        "ground": lambda kw: {"segments": [{"index": s["index"], "about_past": True, "supported": s["source"] == "memory",
+                                            "reason": "test"} for s in kw["payload"]["segments"]]},
+    })
     answer = MemorySystem(Settings(llm="offline", max_tool_rounds=0), store=demo_store, llm=llm).agent.answer("alice", "When does Atlas launch?")
     assert answer.answer == "Atlas launches March 15."
     assert [c.turn_ids for c in answer.claims] == [["demo-s3:t0"]]
-    assert answer.rejected_claims[0].text == "Biscuit is a poodle."
+    assert [c.text for c in answer.rejected_claims] == ["Biscuit is a poodle.", "You mentioned you love jazz."]
     record = demo_store.answers.get(answer.id)
-    assert record["model_answer"].endswith("poodle.") and record["claims"][0]["turn_ids"] == ["demo-s3:t0"]
+    assert "poodle" in record["model_answer"] and record["grounding"]["status"] == "checked"
+    assert record["rejected_claims"][1]["reason"].startswith("uncited claim about the past")
+
+
+def test_grounding_can_be_turned_off(demo_store):
+    llm = ScriptedLLM({"answer": {"abstain": False, "segments": [seg("Atlas launches March 15.", turn_ids=["demo-s3:t0"])]}})
+    settings = Settings(llm="offline", max_tool_rounds=0, verify_claims=False)
+    answer = MemorySystem(settings, store=demo_store, llm=llm).agent.answer("alice", "When does Atlas launch?")
+    assert [route for route, _ in llm.calls] == ["answer"] and answer.claims
 
 
 def test_memory_used_across_restart(tmp_path):
@@ -82,13 +113,13 @@ def test_tool_search_evidence_becomes_citable(demo_store):
     tool_use = NS(content=[NS(type="tool_use", id="tu1", name="memory_search", input={"query": "half marathon training"})],
                   stop_reason="tool_use", usage=NS(input_tokens=1, output_tokens=1, cache_creation_input_tokens=0, cache_read_input_tokens=0),
                   model="claude-opus-5-5")
-    final = NS(content=[NS(type="text", text=json.dumps({"answer": "You are training for a half marathon in May.", "abstain": False,
-                                                          "claims": [{"text": "Training for a half marathon in May.", "turn_ids": ["demo-s2:t2"]}]}))],
+    final = NS(content=[NS(type="text", text=json.dumps({"abstain": False, "segments": [
+        {"text": "You are training for a half marathon in May.", "source": "memory", "turn_ids": ["demo-s2:t2"]}]}))],
                stop_reason="end_turn", usage=tool_use.usage, model="claude-opus-5-5")
     calls = []
     client = NS(beta=NS(messages=NS(create=lambda **kw: calls.append(kw) or [tool_use, final][len(calls) - 1])))
     # BM25 only: the question shares no words with the marathon turn, so only the tool finds it
-    settings = Settings(max_tool_rounds=1, retrieval="bm25")
+    settings = Settings(max_tool_rounds=1, retrieval="bm25", verify_claims=False)
     agent = MemorySystem(settings, store=demo_store, llm=AnthropicLLM(settings, client=client)).agent
     answer = agent.answer("alice", "What sport am I preparing for?")
     assert [c.turn_ids for c in answer.claims] == [["demo-s2:t2"]]
@@ -132,3 +163,29 @@ def test_chat_sessions_use_memory_across_processes(tmp_path, capsys):
 def test_ask_abstains_without_memory(tmp_path, capsys):
     assert main(["--db", str(tmp_path / "e.db"), "--llm", "offline", "ask", "--user", "nobody", "What is my dog's name?"]) == 0
     assert "don't remember" in capsys.readouterr().out
+
+
+def test_long_sessions_send_a_recent_window_and_retrieve_the_rest(store):
+    """In-session compaction: old turns leave the prompt but stay citable through retrieval."""
+    from agent_memory.agent.tools import recent_window
+    from agent_memory.domain import Session
+    from agent_memory.ingestion import log_turn
+
+    session = Session(id="long", user_id="kim", started_at="2026-06-01T09:00:00")
+    history = [log_turn(store, session, "user", "My locker combination hint is the blue heron.")]
+    for i in range(40):
+        history.append(log_turn(store, session, "user" if i % 2 else "assistant", f"filler message number {i} " + "x " * 60))
+    window = recent_window(history, 500)
+    assert window[-1] == history[-1] and history[0] not in window and len(window) < len(history)
+
+    current = log_turn(store, session, "user", "What was my locker combination hint?")
+    llm = ScriptedLLM({"answer": lambda kw: {"abstain": False, "segments": [
+        {"text": "Your hint is the blue heron.", "source": "memory", "turn_ids": ["long:t0"]}]}})
+    settings = Settings(llm="offline", retrieval="bm25", history_budget_tokens=500, max_tool_rounds=0, verify_claims=False)
+    answer = MemorySystem(settings, store=store, llm=llm).agent.answer("kim", current.content, history=history, current_turn=current)
+    sent = llm.calls[0][1]["history"]
+    assert all("blue heron" not in m["content"] for m in sent)  # not resent verbatim...
+    assert "long:t0" in llm.calls[0][1]["user_content"]  # ...but retrieved as evidence
+    assert [c.turn_ids for c in answer.claims] == [["long:t0"]]
+    record = store.answers.get(answer.id)
+    assert record["history_window"]["dropped"] > 0

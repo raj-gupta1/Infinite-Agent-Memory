@@ -11,6 +11,7 @@
     store.vectors       embedding cache + per-user vector index
     store.runs          dreaming runs, processed sessions, scheduler state
     store.answers       answer records for provenance tracing
+    store.forgetting    delete a session or user and everything derived from it
 
 Everything is scoped by user_id. One store per thread; the file can be shared.
 """
@@ -22,6 +23,7 @@ from pathlib import Path
 from . import answers, graph, notes, representations, runs, skills, transcripts, vectors
 from .answers import AnswerRepository
 from .database import SCHEMA_VERSION, ConflictError, Database, now_iso
+from .forgetting import ForgetReport, Forgetter
 from .graph import GraphRepository, normalise_name
 from .skills import GLOBAL, SkillRepository, parse_skill_file
 from .notes import NoteRepository, is_note_id, note_id, note_seq
@@ -49,6 +51,7 @@ class MemoryStore:
         self.vectors = VectorRepository(self.db)
         self.runs = DreamRunRepository(self.db, self.transcripts)
         self.answers = AnswerRepository(self.db)
+        self.forgetting = Forgetter(self.db)
 
     @property
     def path(self) -> Path:
@@ -77,5 +80,5 @@ class MemoryStore:
 __all__ = [
     "MemoryStore", "Database", "ConflictError", "now_iso", "note_id", "note_seq", "is_note_id",
     "TranscriptRepository", "NoteRepository", "PageRepository", "CoreMemoryRepository",
-    "VectorRepository", "DreamRunRepository", "AnswerRepository", "GraphRepository", "normalise_name", "SkillRepository", "GLOBAL", "parse_skill_file",
+    "VectorRepository", "DreamRunRepository", "AnswerRepository", "GraphRepository", "normalise_name", "SkillRepository", "GLOBAL", "parse_skill_file", "Forgetter", "ForgetReport",
 ]
