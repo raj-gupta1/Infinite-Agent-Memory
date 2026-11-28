@@ -135,3 +135,12 @@ def test_users_and_turn_lookup(tmp_path):
         turns = c.get("/v1/users/alice/turns", params={"ids": "demo-s1:t0,demo-s2:t1"}).json()
         assert [t["id"] for t in turns] == ["demo-s1:t0", "demo-s2:t1"]
         assert c.get("/v1/users/bob/turns", params={"ids": "demo-s1:t0"}).json() == []
+
+
+def test_web_console_is_served(tmp_path):
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        home = c.get("/", follow_redirects=False)
+        assert home.status_code == 307 and home.headers["location"] == "/ui/"
+        page = c.get("/ui/")
+        assert page.status_code == 200 and "Agent Memory Console" in page.text
+        assert c.get("/ui/app.js").status_code == 200 and c.get("/ui/demo-sessions.json").json()[0]["user_id"] == "alice"

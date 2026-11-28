@@ -114,7 +114,6 @@ class MemoryAgent:
             ],
             skills_offered=[{"id": k.id, "name": k.name, "global": k.is_global} for k in skills],
             tools=[d["name"] for d in definitions], citable_turns=len(evidence.turn_ids),
-            model=self.settings.resolved_model(),
         )
         with trace.span("model", "Answer model") as out:
             result = self.llm.structured(

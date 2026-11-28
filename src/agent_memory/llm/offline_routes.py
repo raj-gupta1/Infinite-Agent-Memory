@@ -75,11 +75,12 @@ def _answer(payload: dict) -> dict:
     """Cite the best-matching user turns as memory segments; abstain when nothing overlaps."""
     from ..text import content_words
 
-    wanted = content_words(payload.get("question", ""))
+    question = payload.get("question", "")
+    wanted = content_words(question)
     scored = []
     for rank, turn in enumerate(payload.get("evidence_turns", [])):
         overlap = len(wanted & content_words(turn["content"]))
-        if overlap and turn["role"] == "user":
+        if overlap and turn["role"] == "user" and turn["content"].strip() != question.strip():  # not the question itself
             scored.append((-overlap, rank, turn))
     scored.sort(key=lambda item: (item[0], item[1]))
     segments = [{"text": t["content"][:200], "source": "memory", "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
