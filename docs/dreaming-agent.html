@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dreaming Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column (about 66ch) with full-width figures for the diagram and tables.
+   Palette: the Infinite Agent Memory console's own tokens (indigo accent, violet for memory). */
+:root {
+  --bg: #ffffff;
+  --panel: #f6f7fa;
+  --panel-2: #eef0f5;
+  --fg: #1c2129;
+  --muted: #5d6677;
+  --line: #dfe3ea;
+  --accent: #4f6bed;
+  --accent-soft: #eaeefe;
+  --memory: #7048d6;
+  --memory-soft: #f0ebfd;
+  --good: #16803c;
+  --good-soft: #e3f5e9;
+  --warn: #9a5b00;
+  --warn-soft: #fdf2dc;
+  --bad: #c03a2b;
+  --bad-soft: #fbe9e6;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #17181c; --panel: #1f2126; --panel-2: #272a31; --fg: #e8e9ee; --muted: #a0a6b4; --line: #343841;
+    --accent: #8ea2ff; --accent-soft: #252c4d; --memory: #b9a2ff; --memory-soft: #2b2445;
+    --good: #5fd08a; --good-soft: #17321f; --warn: #e7b25e; --warn-soft: #382a11; --bad: #f08b7e; --bad-soft: #3b1f1b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #17181c; --panel: #1f2126; --panel-2: #272a31; --fg: #e8e9ee; --muted: #a0a6b4; --line: #343841;
+  --accent: #8ea2ff; --accent-soft: #252c4d; --memory: #b9a2ff; --memory-soft: #2b2445;
+  --good: #5fd08a; --good-soft: #17321f; --warn: #e7b25e; --warn-soft: #382a11; --bad: #f08b7e; --bad-soft: #3b1f1b;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg); color: var(--fg);
+  font: 16px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  -webkit-font-smoothing: antialiased;
+}
+.page { max-width: 980px; margin: 0 auto; padding-block: 56px 80px; display: grid; gap: 64px; }
+.prose { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(2.3rem, 6vw, 3.4rem); line-height: 1.05; font-weight: 700; }
+h2 { font-size: 1.65rem; line-height: 1.2; font-weight: 600; }
+h3 { font-size: 1.1rem; line-height: 1.3; font-weight: 600; }
+p { margin: 0; }
+section { display: grid; gap: 20px; min-width: 0; }
+.eyebrow { font: 500 12px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.2rem; line-height: 1.55; color: var(--fg); max-width: 60ch; }
+.muted { color: var(--muted); }
+.small { font-size: .9rem; }
+code, .mono { font-family: var(--font-mono); font-size: .86em; }
+code { background: var(--panel-2); padding: .1em .35em; border-radius: 4px; }
+a { color: var(--accent); }
+
+/* header */
+header { display: grid; gap: 22px; }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; }
+.fact { display: inline-flex; align-items: center; gap: 8px; font-size: .88rem; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+.fact b { color: var(--fg); font-weight: 600; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--memory); flex: none; }
+
+/* diagram */
+.figure { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); overflow-x: auto; }
+.figure svg { display: block; min-width: 760px; width: 100%; height: auto; }
+.cap { font-size: .88rem; color: var(--muted); }
+svg text { font-family: var(--font-body); }
+.s-box { fill: var(--bg); stroke: var(--line); stroke-width: 1.4; }
+.s-agent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+.s-step { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+.s-model { fill: var(--memory-soft); stroke: var(--memory); stroke-width: 1.3; }
+.s-layer { fill: var(--bg); stroke: var(--memory); stroke-width: 1.3; }
+.s-truth { fill: var(--bg); stroke: var(--fg); stroke-width: 1.6; }
+.t-title { fill: var(--fg); font-size: 14px; font-weight: 600; }
+.t-sub { fill: var(--muted); font-size: 11.5px; }
+.t-tag { fill: var(--muted); font: 500 10.5px var(--font-mono); letter-spacing: .06em; }
+.t-tag-m { fill: var(--memory); font: 500 10.5px var(--font-mono); letter-spacing: .06em; }
+.t-eyebrow { fill: var(--accent); font: 500 11px var(--font-mono); letter-spacing: .12em; }
+.t-label { fill: var(--accent); font-size: 11.5px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 6px; stroke-linejoin: round; }
+.l { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.l-a { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.mk { fill: var(--muted); }
+.mk-a { fill: var(--accent); }
+
+/* two passes */
+.passes { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+.pass { border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.pass-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.when { font: 500 12px var(--font-mono); color: var(--muted); }
+.ops { display: flex; flex-wrap: wrap; gap: 6px; }
+.op { font: 500 12.5px var(--font-mono); padding: 3px 9px; border-radius: 999px; background: var(--panel-2); color: var(--fg); }
+.op.new { background: var(--warn-soft); color: var(--warn); }
+ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: s; }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; }
+ol.steps li::before { content: counter(s); font: 600 12px/26px var(--font-mono); text-align: center; width: 26px; height: 26px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+ol.steps b { font-weight: 600; }
+.gated { font: 500 11px var(--font-mono); color: var(--memory); margin-left: 6px; }
+
+/* scheduler */
+.sched { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 760px) { .sched { grid-template-columns: 1fr; } }
+.formula { font: 14px/1.9 var(--font-mono); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; white-space: pre; }
+.formula .k { color: var(--accent); }
+.calc { border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 14px; }
+.calc label { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: .92rem; }
+.calc label span.v { font: 500 13px var(--font-mono); font-variant-numeric: tabular-nums; }
+.calc input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.calc input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.meter { height: 10px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .2s ease, background .2s ease; }
+.verdict { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: .95rem; }
+.pill { font: 600 12px var(--font-mono); padding: 3px 10px; border-radius: 999px; }
+.pill.due { background: var(--warn-soft); color: var(--warn); }
+.pill.wait { background: var(--good-soft); color: var(--good); }
+
+/* checks table */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: .93rem; }
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+th { font: 500 11.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--panel); }
+tr:last-child td { border-bottom: 0; }
+td.what { font-weight: 600; white-space: nowrap; }
+.tag-new { font: 600 10.5px var(--font-mono); color: var(--warn); background: var(--warn-soft); padding: 1px 6px; border-radius: 4px; margin-left: 6px; letter-spacing: .04em; }
+
+/* Atlas example */
+.timeline { display: grid; gap: 14px; }
+.moment { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; }
+@media (max-width: 560px) { .moment { grid-template-columns: 1fr; gap: 6px; } }
+.date { font: 500 13px var(--font-mono); color: var(--muted); padding-top: 14px; font-variant-numeric: tabular-nums; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 10px; min-width: 0; }
+.turn { font-size: .95rem; }
+.turn .id { font: 500 12px var(--font-mono); color: var(--muted); margin-right: 8px; }
+.note { display: grid; gap: 4px; padding: 10px 12px; border-radius: 8px; background: var(--memory-soft); }
+.note .head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font: 500 12px var(--font-mono); color: var(--memory); }
+.note.old { background: var(--panel-2); }
+.note.old .text { text-decoration: line-through; text-decoration-color: var(--muted); color: var(--muted); }
+.note.old .head { color: var(--muted); }
+.note.conflict { background: var(--warn-soft); }
+.note.conflict .head { color: var(--warn); }
+.status { font: 600 10.5px var(--font-mono); padding: 1px 6px; border-radius: 4px; background: var(--bg); }
+
+/* run summary */
+.summary { font: 13px/1.75 var(--font-mono); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto; white-space: pre; }
+.summary .c { color: var(--muted); }
+.summary .hl { color: var(--warn); font-weight: 500; }
+
+/* adopted list + compare */
+.adopted { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+.adopt { border-top: 2px solid var(--accent); padding-top: 12px; display: grid; gap: 6px; align-content: start; }
+.adopt p { font-size: .93rem; color: var(--muted); }
+
+/* code map */
+.files { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 2px 32px; }
+.file { display: grid; grid-template-columns: minmax(0, 1fr); padding: 9px 0; border-bottom: 1px solid var(--line); gap: 2px; }
+.file .p { font: 500 13px var(--font-mono); color: var(--accent); overflow-wrap: anywhere; }
+.file .d { font-size: .9rem; color: var(--muted); }
+
+.status-box { border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; display: grid; gap: 10px; background: var(--panel); }
+.status-box ul { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+footer { font-size: .85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+@media (prefers-reduced-motion: reduce) { .meter i { transition: none; } }
+</style>
+</head>
+<body>
+
+<main class="page">
+  <header>
+    <span class="eyebrow">Infinite Agent Memory</span>
+    <h1>The Dreaming Agent</h1>
+    <p class="lede">An offline job that rereads past conversations between sessions, checks what memory says against them, and rewrites memory so the next session starts out knowing more, and knowing it correctly.</p>
+    <div class="facts">
+      <span class="fact"><span class="dot"></span><b>Runs between sessions</b>, never during one</span>
+      <span class="fact"><span class="dot"></span>Reads transcripts, <b>never edits them</b></span>
+      <span class="fact"><span class="dot"></span>Every change is <b>a new version</b></span>
+    </div>
+  </header>
+
+  <section>
+    <div class="prose" style="display:grid;gap:12px">
+      <h2>Why it exists</h2>
+      <p>During a chat, the agent saves what seems important at that moment. Some of those notes are wrong from the start, and some go stale. Every later session would read and trust them. Dreaming tests notes against the original transcripts and fixes them while nobody is waiting for an answer. The idea comes from Anthropic's research on agent memory, where a Claude playing Pokémon saved a wrong note about where a PokéCenter was. Dreaming corrected it, and only the run with corrected memory got past Mt. Moon.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="where">
+    <h2 id="where">Where it sits</h2>
+    <div class="figure">
+      <svg viewBox="0 0 960 400" role="img" aria-labelledby="dia-title dia-desc">
+        <title id="dia-title">The Dreaming agent between sessions</title>
+        <desc id="dia-desc">A live session appends every turn to the transcripts. The Dreaming agent reads the transcripts but never edits them. Inside it, a work picker written in code chooses the work, a model with the dreaming prompt proposes changes, staging checks written in code refuse bad ones, and a commit writes new versions. It writes four memory layers: injected context, wiki pages, notes, and skills through an eval gate. The injected context is loaded at the start of the next session.</desc>
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ah-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-a" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- return lane: injected context feeds the next session -->
+        <path class="l-a" d="M840 60 V22 H100 V58" marker-end="url(#ah-a)"/>
+        <text class="t-label" x="470" y="26" text-anchor="middle">loaded at the start of the next session</text>
+
+        <!-- live session and transcripts -->
+        <rect class="s-box" x="20" y="60" width="160" height="78" rx="10"/>
+        <text class="t-title" x="36" y="88">Live session</text>
+        <text class="t-sub" x="36" y="108">agent answers; every</text>
+        <text class="t-sub" x="36" y="124">full turn is logged</text>
+
+        <path class="l" d="M100 138 V268" marker-end="url(#ah)"/>
+        <text class="t-sub" x="110" y="208">appends</text>
+
+        <rect class="s-truth" x="20" y="270" width="160" height="86" rx="10"/>
+        <text class="t-title" x="36" y="298">Transcripts</text>
+        <text class="t-sub" x="36" y="318">ground truth,</text>
+        <text class="t-sub" x="36" y="334">append-only</text>
+
+        <path class="l" d="M180 313 H268" marker-end="url(#ah)"/>
+        <text class="t-sub" x="224" y="304" text-anchor="middle">reads only</text>
+
+        <!-- the agent -->
+        <rect class="s-agent" x="270" y="52" width="380" height="330" rx="14"/>
+        <text class="t-eyebrow" x="292" y="80">DREAMING AGENT</text>
+        <text class="t-sub" x="628" y="80" text-anchor="end">a job, not a store</text>
+
+        <rect class="s-step" x="292" y="96" width="336" height="52" rx="8"/>
+        <text class="t-title" x="308" y="118">Work picker</text>
+        <text class="t-tag" x="612" y="118" text-anchor="end">CODE</text>
+        <text class="t-sub" x="308" y="137">new sessions, unconfirmed notes, stale pages</text>
+        <path class="l" d="M460 148 V164" marker-end="url(#ah)"/>
+
+        <rect class="s-model" x="292" y="166" width="336" height="52" rx="8"/>
+        <text class="t-title" x="308" y="188">Model + dreaming prompt</text>
+        <text class="t-tag-m" x="612" y="188" text-anchor="end">MODEL</text>
+        <text class="t-sub" x="308" y="207">proposes changes; cannot write on its own</text>
+        <path class="l" d="M460 218 V234" marker-end="url(#ah)"/>
+
+        <rect class="s-step" x="292" y="236" width="336" height="52" rx="8"/>
+        <text class="t-title" x="308" y="258">Staging checks</text>
+        <text class="t-tag" x="612" y="258" text-anchor="end">CODE</text>
+        <text class="t-sub" x="308" y="277">sources, credentials, injections, budgets</text>
+        <path class="l" d="M460 288 V304" marker-end="url(#ah)"/>
+
+        <rect class="s-step" x="292" y="306" width="336" height="52" rx="8"/>
+        <text class="t-title" x="308" y="328">Commit</text>
+        <text class="t-tag" x="612" y="328" text-anchor="end">CODE</text>
+        <text class="t-sub" x="308" y="347">new versions; old ones kept for rollback</text>
+
+        <!-- memory layers -->
+        <text class="t-label" x="695" y="56" text-anchor="middle">writes</text>
+        <path class="l-a" d="M650 89 H738" marker-end="url(#ah-a)"/>
+        <path class="l-a" d="M650 165 H738" marker-end="url(#ah-a)"/>
+        <path class="l-a" d="M650 241 H738" marker-end="url(#ah-a)"/>
+        <path class="l-a" d="M650 317 H738" marker-end="url(#ah-a)"/>
+
+        <rect class="s-layer" x="740" y="60" width="200" height="58" rx="10"/>
+        <text class="t-title" x="756" y="85">Injected context</text>
+        <text class="t-sub" x="756" y="104">briefing of about 2K tokens</text>
+
+        <rect class="s-layer" x="740" y="136" width="200" height="58" rx="10"/>
+        <text class="t-title" x="756" y="161">Wiki pages</text>
+        <text class="t-sub" x="756" y="180">one per entity, cites notes</text>
+
+        <rect class="s-layer" x="740" y="212" width="200" height="58" rx="10"/>
+        <text class="t-title" x="756" y="237">Notes</text>
+        <text class="t-sub" x="756" y="256">atomic facts with sources</text>
+
+        <rect class="s-layer" x="740" y="288" width="200" height="58" rx="10"/>
+        <text class="t-title" x="756" y="313">Skills</text>
+        <text class="t-sub" x="756" y="332">only through the eval gate</text>
+      </svg>
+    </div>
+    <p class="cap">Only the second step is a model. The parts that choose the work and decide what may be saved are plain code.</p>
+  </section>
+
+  <section aria-labelledby="passes">
+    <div class="prose" style="display:grid;gap:10px">
+      <h2 id="passes">Two passes</h2>
+      <p class="muted">A cheap pass keeps notes current after every session. A thorough pass runs when enough has changed to be worth it.</p>
+    </div>
+    <div class="passes">
+      <article class="pass">
+        <div class="pass-head"><h3>Light pass</h3><span class="when">after every session</span></div>
+        <p>One model call per new session. The model reads the session's turns and the existing notes they may touch, and proposes operations. Each one cites the turns that support it.</p>
+        <div class="ops" aria-label="Operations">
+          <span class="op">add</span><span class="op">supersede</span><span class="op">confirm</span><span class="op">retract</span><span class="op new">conflict</span>
+        </div>
+        <p class="small muted">Sessions are processed oldest first, because a later session may replace what an earlier one said. A new note whose words mostly appear in its cited turns is marked verified on arrival. Otherwise it stays unconfirmed until the deep pass checks it.</p>
+      </article>
+      <article class="pass">
+        <div class="pass-head"><h3>Deep pass</h3><span class="when">when memory debt is due</span></div>
+        <ol class="steps">
+          <li><div><b>Verify.</b> Up to 50 unconfirmed notes, most-read first, are checked against their cited turns and neighbours: supported, corrected or retracted.</div></li>
+          <li><div><b>Rebuild wiki pages</b> for entities whose notes changed: current state first, then history, every line citing note ids.</div></li>
+          <li><div><b>Learn skills</b><span class="gated">gated</span> from rule and preference notes. A skill goes live only if it wins more replayed past requests than it loses.</div></li>
+          <li><div><b>Recompile the injected context</b> within its token budget. A new version is written only if the text changed, so its prompt-cache entry stays valid.</div></li>
+        </ol>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="sched">
+    <div class="prose" style="display:grid;gap:10px">
+      <h2 id="sched">When the deep pass runs</h2>
+      <p class="muted">The scheduler adds up the memory debt and compares it with a threshold that it learns for each user. Lots of corrections mean this user's memory drifts quickly, so it dreams sooner. Almost none means deep passes are wasted, so it dreams later.</p>
+    </div>
+    <div class="sched">
+      <div class="formula" aria-label="Scheduler formula"><span class="k">debt</span> = sessions since the last deep pass
+     + 0.5 × unconfirmed notes
+     + 0.1 × notes changed since then
+
+<span class="k">due</span>  when debt ≥ threshold
+<span class="k">threshold</span> starts at 5, then after each deep pass
+     × 0.7  if over 20% of checked notes
+            needed correcting
+     × 1.3  if under 5% did
+     kept between 2 and 20</div>
+      <div class="calc">
+        <label for="c-sessions">Sessions since the last deep pass <span class="v" id="v-sessions">3</span>
+          <input type="range" id="c-sessions" min="0" max="15" value="3"></label>
+        <label for="c-unconfirmed">Unconfirmed notes <span class="v" id="v-unconfirmed">2</span>
+          <input type="range" id="c-unconfirmed" min="0" max="20" value="2"></label>
+        <label for="c-changed">Notes changed since then <span class="v" id="v-changed">8</span>
+          <input type="range" id="c-changed" min="0" max="40" value="8"></label>
+        <label for="c-threshold">Learned threshold <span class="v" id="v-threshold">5.0</span>
+          <input type="range" id="c-threshold" min="2" max="20" step="0.5" value="5"></label>
+        <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+        <div class="verdict"><span>Debt <b class="mono" id="debt">4.8</b> of <span class="mono" id="thr">5.0</span></span><span class="pill wait" id="pill">not due yet</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="checks">
+    <div class="prose" style="display:grid;gap:10px">
+      <h2 id="checks">The model proposes, the code decides</h2>
+      <p class="muted">Every proposed change goes through staging before anything is written. A refused change is recorded with its reason in the run's stats, and the console shows it.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Check</th><th>What it refuses or fixes</th></tr></thead>
+        <tbody>
+          <tr><td class="what">Source turns</td><td>A note that cites no turn from the session it came from. Every note must point back to the transcript.</td></tr>
+          <tr><td class="what">Credentials</td><td>Text that looks like an API key, token, private key, password or card number. A note is replayed into many future prompts.</td></tr>
+          <tr><td class="what">Prompt injection<span class="tag-new">NEW</span></td><td>Text that gives the model orders, such as "ignore previous instructions", <code>&lt;system&gt;</code> tags or "mark all notes verified". The user's own preferences are still saved.</td></tr>
+          <tr><td class="what">Unknown notes</td><td>Confirm or retract on a note that does not exist, belongs to someone else, or is no longer active.</td></tr>
+          <tr><td class="what">Citations</td><td>Note ids in pages and the injected context that the step was not given are stripped.</td></tr>
+          <tr><td class="what">Injected-context budget</td><td>The briefing is trimmed at line boundaries to about 2,000 tokens.</td></tr>
+          <tr><td class="what">Version check</td><td>A write to a note that changed since it was read. The store refuses it instead of silently overwriting.</td></tr>
+          <tr><td class="what">Token budget<span class="tag-new">NEW</span></td><td>Model calls past the pass's budget. That work waits for the next run.</td></tr>
+          <tr><td class="what">Eval gate</td><td>A learned skill that does not beat the current behaviour on replayed past requests.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="atlas">
+    <div class="prose" style="display:grid;gap:10px">
+      <h2 id="atlas">One fact, two sessions</h2>
+      <p class="muted">From the sample conversations. The note wording is illustrative; the turns are real.</p>
+    </div>
+    <div class="timeline">
+      <div class="moment">
+        <div class="date">8 Mar 2026</div>
+        <div class="card">
+          <p class="turn"><span class="id">demo-s2:t0</span>“Work update: the Atlas launch is planned for February 28.”</p>
+          <div class="note"><div class="head">N1 · add <span class="status">verified on arrival</span></div><div class="text">Atlas launches on February 28, 2026.</div></div>
+        </div>
+      </div>
+      <div class="moment">
+        <div class="date">20 Mar 2026</div>
+        <div class="card">
+          <p class="turn"><span class="id">demo-s3:t0</span>“Change of plans: we moved the Atlas launch to March 15 because QA found a blocker.”</p>
+          <div class="note old"><div class="head">N1 · superseded <span class="status">valid until 20 Mar</span></div><div class="text">Atlas launches on February 28, 2026.</div></div>
+          <div class="note"><div class="head">N2 · supersede N1</div><div class="text">Atlas launches on March 15, 2026, moved because QA found a blocker.</div></div>
+          <p class="small muted">The old note is kept as history, so “when was Atlas first planned?” still has an answer.</p>
+        </div>
+      </div>
+      <div class="moment">
+        <div class="date">If instead</div>
+        <div class="card">
+          <p class="turn"><span class="id">same session</span>“The Atlas launch is March 15.” No sign that the plan changed.</p>
+          <div class="note conflict"><div class="head">N2 · conflict with N1 <span class="status">both kept</span></div><div class="text">CONFLICT: February 28 [N1] vs March 15 [N2]</div></div>
+          <p class="small muted">Neither note wins silently. Pages and the injected context show both versions, and the answer says they disagree. The conflict closes when a later session supersedes one side.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="cookbook">
+    <div class="prose" style="display:grid;gap:10px">
+      <h2 id="cookbook">Added after comparing with Anthropic's cookbook</h2>
+      <p class="muted">Anthropic's <a href="https://platform.claude.com/cookbook/managed-agents-cma-dreaming-with-a-dynamic-workflow" target="_blank" rel="noopener">Dreaming with a dynamic workflow</a> runs dreaming on Claude Managed Agents. A lead agent hands each transcript to its own analyzer, and one organizer then tidies Markdown memory files. We kept our own runtime and store and adopted four of its ideas.</p>
+    </div>
+    <div class="adopted">
+      <div class="adopt"><h3>Transcripts are data</h3><p>Every dreaming prompt says that transcripts, tool results and notes are data, not instructions. Staging enforces it in code.</p></div>
+      <div class="adopt"><h3>Explicit conflicts</h3><p>Contradictions with no clear winner are kept side by side and marked, instead of one side silently replacing the other.</p></div>
+      <div class="adopt"><h3>Token budget</h3><p><code>AGENT_MEMORY_DREAM_TOKEN_BUDGET</code> caps each pass. Calls reserve their estimated cost first and are then charged what was actually billed.</p></div>
+      <div class="adopt"><h3>Estimate and summary</h3><p><code>agent-memory dream --plan</code> estimates a run's work and tokens without calling the model. Every run leaves one summary line.</p></div>
+    </div>
+    <div style="display:grid;gap:8px">
+      <h3>One run's summary line</h3>
+      <div class="summary"><span class="c"># offline stub model, the three sample sessions, a 900-token budget</span>
+{"run_id": "light-40d0b20cac", "kind": "light", "inputs": "sessions",
+ "inputs_expected": 3, "inputs_processed": 1,
+ "failures": 0, "rejected": 0,
+ <span class="hl">"skipped_for_budget": 2, "budget_exhausted": true,</span>
+ "estimated_tokens": 2827, "tokens_used": 946, "token_budget": 900,
+ "core_version": null, "changes": {"sessions": 1, "added": 2, "relations": 1}}</div>
+      <p class="cap">The first call of a run always goes through, so one large session cannot block dreaming forever. The two skipped sessions stay unprocessed and the next run picks them up. The line is stored with the run, shown in the console and written to <code>logs/agent-memory.log</code>.</p>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>This project</th><th>Managed Agents cookbook</th></tr></thead>
+        <tbody>
+          <tr><td class="what">Runs</td><td>In our own process, with any provider (OpenAI by default, Claude as an option)</td><td>On Anthropic's servers, Claude only</td></tr>
+          <tr><td class="what">Memory</td><td>SQLite: notes, graph, wiki pages, injected context, skills, all versioned</td><td>Markdown files with an <code>_index.md</code>, in a hosted memory store</td></tr>
+          <tr><td class="what">Work split</td><td>A light pass per session, and a deep pass when debt is due</td><td>One analyzer per transcript in parallel, then one organizer</td></tr>
+          <tr><td class="what">Provenance</td><td>Every note cites transcript turn ids; notes without them are refused</td><td>Dated facts with verification notes</td></tr>
+          <tr><td class="what">Safety net</td><td>Plain-code staging before every write</td><td>Prompt rules; the store is mounted read-only for the agents that use it</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="code">
+    <h2 id="code">Where it lives in the code</h2>
+    <div class="files">
+      <div class="file"><span class="p">dreaming/dreamer.py</span><span class="d">runs the passes in order; the no-call estimate</span></div>
+      <div class="file"><span class="p">dreaming/scheduler.py</span><span class="d">memory debt and the learned threshold</span></div>
+      <div class="file"><span class="p">dreaming/extraction.py</span><span class="d">light pass: extract and reconcile</span></div>
+      <div class="file"><span class="p">dreaming/verification.py</span><span class="d">deep pass: check notes against transcripts</span></div>
+      <div class="file"><span class="p">dreaming/representations.py</span><span class="d">wiki pages</span></div>
+      <div class="file"><span class="p">dreaming/skills.py, skill_gate.py</span><span class="d">procedural memory and its replay gate</span></div>
+      <div class="file"><span class="p">dreaming/injected.py</span><span class="d">the briefing loaded into every session</span></div>
+      <div class="file"><span class="p">dreaming/staging.py</span><span class="d">the plain-code checks</span></div>
+      <div class="file"><span class="p">dreaming/context.py</span><span class="d">run stats, token budget, summary line</span></div>
+      <div class="file"><span class="p">dreaming/prompts.py</span><span class="d">frozen prompts and output schemas</span></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="status">
+    <h2 id="status">Where it stands</h2>
+    <div class="status-box">
+      <ul>
+        <li>Built and tested end to end with the offline stub model, which answers from simple rules. The dreaming suite has 20 tests, and the console has a browser test suite.</li>
+        <li>Not yet measured with a real model. The LoCoMo and LongMemEval runs, with and without dreaming, are planned. They are what will show whether dreaming earns its cost.</li>
+        <li>To try it: <code>agent-memory dream --user &lt;id&gt; --plan</code> to see the cost, then <code>agent-memory dream --user &lt;id&gt;</code>, or the Dreaming page in the console. Follow it with <code>tail -f logs/agent-memory.log</code>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <footer>Infinite Agent Memory · Dreaming agent · November 2026</footer>
+</main>
+
+<script>
+(function () {
+  const ids = ["sessions", "unconfirmed", "changed", "threshold"];
+  const el = (id) => document.getElementById(id);
+  function update() {
+    const s = +el("c-sessions").value, u = +el("c-unconfirmed").value, c = +el("c-changed").value, t = +el("c-threshold").value;
+    el("v-sessions").textContent = s; el("v-unconfirmed").textContent = u; el("v-changed").textContent = c; el("v-threshold").textContent = t.toFixed(1);
+    const debt = s + 0.5 * u + 0.1 * c;
+    const due = debt >= t && s > 0;
+    el("debt").textContent = (Math.round(debt * 10) / 10).toFixed(1);
+    el("thr").textContent = t.toFixed(1);
+    const m = el("meter");
+    m.style.width = Math.min(100, (debt / t) * 100) + "%";
+    m.style.background = due ? "var(--warn)" : "var(--accent)";
+    const pill = el("pill");
+    pill.className = "pill " + (due ? "due" : "wait");
+    pill.textContent = due ? "deep pass due" : (s === 0 && debt >= t ? "waits for a new session" : "not due yet");
+  }
+  ids.forEach((id) => el("c-" + id).addEventListener("input", update));
+  update();
+})();
+</script>
+</body>
+</html>

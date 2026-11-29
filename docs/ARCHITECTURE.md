@@ -154,6 +154,10 @@ That is why logging the full turn matters: dreaming can only check a note if the
 
 ![Inside the Dreaming agent](dreaming-agent.svg)
 
+For a one-page explainer of the Dreaming agent (passes, scheduler, staging checks, a worked example and the
+safeguards adopted from Anthropic's Managed Agents cookbook), open [dreaming-agent.html](dreaming-agent.html)
+in a browser.
+
 | # | Part | Kind | Job |
 |---|---|---|---|
 | 1 | Work picker | Plain code | Chooses what this run processes: new transcripts since the bookmark, plus notes due for a re-check. Applies the token budget for each user |
