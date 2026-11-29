@@ -74,8 +74,9 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/eval/configs` | Evaluation configs in `evals/` (or `AGENT_MEMORY_EVALS_DIR`), with what blocks each from running (missing keys or packages) |
 | POST | `/v1/eval/plan` | Sizes and an input-token estimate for a config; no model calls (downloads the dataset if needed) |
 | POST | `/v1/eval/run` | Start a run as a background job (202); a real-model run needs `confirm: true`; poll `/v1/jobs/{id}` for `progress` |
-| GET | `/v1/eval/runs` | Evaluation runs found under `runs/` (or `AGENT_MEMORY_RUNS_DIR`) |
+| GET | `/v1/eval/runs` | Evaluation runs found under `runs/` (or `AGENT_MEMORY_RUNS_DIR`), finished or in progress (`running`, `has_results`) |
 | GET | `/v1/eval/runs/{name}` | One run's `results.json` |
+| GET | `/v1/eval/runs/{name}/live` | A run's progress so far (answered, failed, graded, accuracy per system) and the tails of its `run.log` and `app.log`; works for runs started from the console or the command line |
 
 ## Walkthrough with curl
 

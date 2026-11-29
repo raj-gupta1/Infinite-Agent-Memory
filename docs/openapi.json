@@ -3266,8 +3266,8 @@
         "tags": [
           "evaluation"
         ],
-        "summary": "Evaluation runs with results",
-        "description": "Every run directory that has a results.json (written by `agent-memory eval run` or `eval report`).",
+        "summary": "Evaluation runs: finished ones and ones in progress",
+        "description": "Every run directory with a manifest (written when `agent-memory eval run` starts). Runs without\nresults.json yet are listed with no scores; `running` says whether one is going right now.",
         "operationId": "list_runs_v1_eval_runs_get",
         "parameters": [
           {
@@ -3391,6 +3391,93 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Get Run V1 Eval Runs  Name  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/eval/runs/{name}/live": {
+      "get": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "A run's progress so far and its logs (for a live view; poll it)",
+        "description": "Read from the run folder, so it works for runs started from the console or the command line.\nScores so far count graded answers only: grading starts once every question is answered.",
+        "operationId": "live_run_v1_eval_runs__name__live_get",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 200,
+              "title": "Lines"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Live Run V1 Eval Runs  Name  Live Get"
                 }
               }
             }

@@ -218,6 +218,32 @@ def test_your_evaluation_page_is_results_first_with_real_runs_only(browser, site
     done(page)
 
 
+def test_a_run_in_progress_shows_live_scores_and_logs(browser, site):
+    """A run started on the command line (only its folder exists) shows live, then says when it stopped."""
+    import shutil
+
+    d = site["runs"] / "cli-live"
+    (d / "raw").mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"config": {"llm": "openai", "model": "gpt-5.5", "systems": ["no-memory", "ours"]},
+                                                 "dataset": {"file": "locomo10.json"}, "question_ids": ["q1", "q2"]}))
+    (d / "raw" / "no-memory.jsonl").write_text(json.dumps({"question_id": "q1", "system": "no-memory", "response": "x"}) + "\n")
+    (d / "raw" / "ours.jsonl").write_text(json.dumps({"question_id": "q1", "system": "ours", "error": "BadRequestError: 400"}) + "\n")
+    (d / "run.log").write_text("2026-11-29T12:00:00+00:00 INFO answering: 2 of 2 questions pending\n")
+    (d / "app.log").write_text("2026-11-29 12:00:01 INFO    agent_memory.eval: building dreamed memory for conv-26: 19 sessions\n")
+    (d / ".running").write_text(json.dumps({"pid": os.getpid(), "since": "2026-11-29T12:00:00+00:00"}))
+    try:
+        page = open_page(browser, site, "me", "#/eval")
+        page.wait_for_selector(".eval-live table")
+        live = page.inner_text(".eval-live")
+        assert "Running" in live and "1 / 2" in live and "answering: 2 of 2" in live and "building dreamed memory" in live
+        assert "cli-live" in page.inner_text("#view-eval .row select") and "running" in page.inner_text("#view-eval .row select")
+        (d / ".running").unlink()  # the process ends without results
+        page.wait_for_function("document.querySelector('.eval-live').textContent.includes('Stopped before finishing')", timeout=8000)
+        done(page)
+    finally:
+        shutil.rmtree(d)
+
+
 def test_sidebar_hides_and_stays_hidden(browser, site):
     page = open_page(browser, site, "me")
     page.click("#close-sidebar")

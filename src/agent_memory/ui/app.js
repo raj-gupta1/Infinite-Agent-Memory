@@ -1610,11 +1610,68 @@ async function renderEval() {
       return;
     }
     const current = store.get('am.evalRun');
-    const name = runs.some((x) => x.name === current) ? current : runs.at(-1).name;
-    sel.replaceChildren(...runs.map((x) => h('option', { value: x.name, selected: x.name === name }, `${x.name} · ${x.dataset} · ${x.questions} questions${x.llm === 'offline' ? ' · offline stub' : ''}`)));
+    const name = runs.some((x) => x.name === current) ? current : (runs.find((x) => x.running) || runs.at(-1)).name;
+    const stateOf = (x) => (x.running ? ' · running' : x.has_results === false ? ' · not finished' : '');
+    sel.replaceChildren(...runs.map((x) => h('option', { value: x.name, selected: x.name === name }, `${x.name} · ${x.dataset} · ${x.questions} questions${x.llm === 'offline' ? ' · offline stub' : ''}${stateOf(x)}`)));
     sel.onchange = () => { store.set('am.evalRun', sel.value); renderEval(); };
-    body.replaceChildren(...nodes(evalResults(await api(`/eval/runs/${enc(name)}`))));
+    const chosen = runs.find((x) => x.name === name);
+    if (chosen.running || chosen.has_results === false) { body.replaceChildren(liveView(name)); return; }
+    body.replaceChildren(...nodes(evalResults(await api(`/eval/runs/${enc(name)}`))), runLogs(name));
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
+}
+
+// A run in progress, read from its folder (so runs started on the command line show too): scores so far
+// and its logs, refreshed every few seconds until it finishes, then the full results.
+function liveView(name) {
+  const head = h('div', { class: 'row' }, h('span', { class: 'spinner' }), h('b', null, 'Loading…'));
+  const scores = h('div');
+  const runLog = h('pre', { class: 'block job-log' });
+  const appLog = h('pre', { class: 'block job-log' });
+  const box = h('div', { class: 'card eval-live' }, head, scores,
+    h('p', { class: 'muted small' }, 'Grading starts once every question is answered, so accuracy so far counts graded answers only. A failed answer is retried on the next run.'),
+    h('details', { open: true }, h('summary', null, h('b', null, 'Run log'), h('span', { class: 'muted small' }, ' runs/', name, '/run.log')), runLog),
+    h('details', { open: true }, h('summary', null, h('b', null, 'All logs'), h('span', { class: 'muted small' }, ' runs/', name, '/app.log: memory builds, dreaming, progress')), appLog));
+  const fill = (pre, lines) => {
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;  // keep following unless the reader scrolled up
+    pre.textContent = lines.length ? lines.join('\n') : '(nothing yet)';
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  };
+  (async () => {
+    for (let first = true; ; first = false) {
+      if (!first && !box.isConnected) return;  // left the page or picked another run
+      let l;
+      try { l = await api(`/eval/runs/${enc(name)}/live`); } catch (err) { head.replaceChildren(icon('alert'), h('b', null, err.message)); return; }
+      head.replaceChildren(...(l.running
+        ? [h('span', { class: 'spinner' }), h('b', null, 'Running'), h('span', { class: 'muted small' }, `${l.questions} questions · ${l.model} · since ${new Date(l.since).toLocaleTimeString()}`)]
+        : [icon('alert'), h('b', null, 'Stopped before finishing'), h('span', { class: 'muted small' }, 'Run the same command again: it resumes where it stopped.')]));
+      scores.replaceChildren(table(['system', 'answered', 'failed', 'graded', 'accuracy so far'],
+        Object.entries(l.systems).map(([s, v]) => [s, `${v.answered} / ${l.questions}`, v.failed ? h('span', { style: { color: 'var(--bad)' } }, String(v.failed)) : '—',
+          v.graded ? `${v.graded} / ${l.questions}` : '—', pct(v.accuracy)])));
+      fill(runLog, l.run_log);
+      fill(appLog, l.app_log);
+      if (!l.running) {
+        if (l.has_results && state.view === 'eval' && box.isConnected) renderEval();  // finished: show the full results
+        return;
+      }
+      await sleep(3000);
+    }
+  })();
+  return box;
+}
+
+// A finished run's saved logs, below its results.
+function runLogs(name) {
+  const box = h('details', { class: 'card' }, h('summary', null, h('b', null, 'Logs'), h('span', { class: 'muted small' }, ` saved in runs/${name}/ (run.log, app.log)`)));
+  box.addEventListener('toggle', async () => {
+    if (!box.open || box.dataset.loaded) return;
+    box.dataset.loaded = '1';
+    try {
+      const l = await api(`/eval/runs/${enc(name)}/live?lines=500`);
+      box.append(h('b', null, 'Run log'), h('pre', { class: 'block' }, l.run_log.join('\n') || '(empty)'),
+        h('b', null, 'All logs'), h('pre', { class: 'block' }, l.app_log.join('\n') || '(none: this run is older than app.log)'));
+    } catch (err) { box.append(h('p', { class: 'muted' }, err.message)); }
+  });
+  return box;
 }
 
 function evalMethod() {
