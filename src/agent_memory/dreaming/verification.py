@@ -11,12 +11,13 @@ most damage.
 from __future__ import annotations
 
 from ..concurrency import parallel_map
+from ..config import estimate_tokens
 from ..domain import Note, Turn
 from ..llm import LLMError
 from ..storage import ConflictError
 from .context import DreamContext, DreamStats, format_notes, format_turns
 from .prompts import VERIFY_INSTRUCTIONS, VERIFY_SCHEMA
-from .staging import clean_date, contains_secret
+from .staging import INJECTION_REASON, clean_date, contains_secret, looks_like_injection
 
 
 class VerifyStep:
@@ -25,16 +26,29 @@ class VerifyStep:
         self.store = ctx.store
         self.limit = limit
 
-    def run(self, user_id: str, stats: DreamStats) -> None:
+    def jobs(self, user_id: str) -> list[tuple[Note, list[Turn]]]:
+        """Unconfirmed notes, most-read first, with the turns to check them against (DB reads only)."""
         candidates = [n for n in self.store.notes.for_user(user_id) if n.confidence == "unconfirmed"]
         candidates.sort(key=lambda n: (-n.access_count, int(n.id[1:])))
-        jobs = [(note, self._context(note)) for note in candidates[: self.limit]]  # DB reads: main thread
-        verdicts = parallel_map(self._ask, jobs, self.ctx.settings.concurrency)  # model calls: in parallel
+        return [(note, self._context(note)) for note in candidates[: self.limit]]
+
+    def estimate(self, user_id: str) -> dict:
+        jobs = self.jobs(user_id)
+        return {"notes": len(jobs), "input_tokens": sum(
+            estimate_tokens(VERIFY_INSTRUCTIONS) + estimate_tokens(self._prompt(n, t)) for n, t in jobs)}
+
+    def run(self, user_id: str, stats: DreamStats) -> None:
+        jobs = self.jobs(user_id)  # DB reads: main thread
+        stats.inputs_expected = len(jobs)
+        verdicts = parallel_map(lambda job: self._ask(job, stats), jobs, self.ctx.settings.concurrency)  # model calls: in parallel
         self.ctx.trace.emit("verify_notes", "Verdicts", notes=[
             {"note_id": note.id, "text": note.text, "source_turn_ids": note.source_turn_ids,
-             **({"error": v} if isinstance(v, str) else {"verdict": v.get("verdict"), "corrected_text": v.get("corrected_text")})}
+             **({"skipped": "token budget reached"} if v is None else {"error": v} if isinstance(v, str)
+                else {"verdict": v.get("verdict"), "corrected_text": v.get("corrected_text")})}
             for (note, _), v in zip(jobs, verdicts)])
         for (note, _), verdict in zip(jobs, verdicts):  # writes: main thread, in order
+            if verdict is None:  # over budget: stays unconfirmed for the next deep pass
+                continue
             if isinstance(verdict, str):
                 stats.errors.append(verdict)
                 continue
@@ -53,15 +67,19 @@ class VerifyStep:
                     out[t.id] = t
         return sorted(out.values(), key=lambda t: (t.session_id, t.idx))
 
-    def _ask(self, job: tuple[Note, list[Turn]]) -> dict | str:
+    @staticmethod
+    def _prompt(note: Note, turns: list[Turn]) -> str:
+        return f"Note:\n{format_notes([note])}\n\nTranscript turns:\n{format_turns(turns)}"
+
+    def _ask(self, job: tuple[Note, list[Turn]], stats: DreamStats) -> dict | str | None:
         note, turns = job
         try:
-            return self.ctx.llm.structured(
-                route="verify", instructions=VERIFY_INSTRUCTIONS,
-                user_content=f"Note:\n{format_notes([note])}\n\nTranscript turns:\n{format_turns(turns)}",
+            result = self.ctx.ask(
+                stats, route="verify", instructions=VERIFY_INSTRUCTIONS, user_content=self._prompt(note, turns),
                 schema=VERIFY_SCHEMA, effort=self.ctx.settings.dream_effort,
                 payload={"note": note.model_dump(), "turns": [t.model_dump() for t in turns]},
-            ).data
+            )
+            return None if result is None else result.data
         except LLMError as exc:
             return f"verify {note.id}: {exc}"
 
@@ -76,6 +94,8 @@ class VerifyStep:
             if verdict.get("verdict") == "corrected" and corrected:
                 if contains_secret(corrected):
                     return stats.reject("looks like a credential", {"op": "correct", "note_id": note.id, "text": corrected})
+                if looks_like_injection(corrected):
+                    return stats.reject(INJECTION_REASON, {"op": "correct", "note_id": note.id, "text": corrected})
                 new = self.store.notes.add(
                     note.model_copy(update={"text": corrected, "confidence": "verified", "status": "active",
                                             "event_date": clean_date(verdict.get("event_date")) or note.event_date}),

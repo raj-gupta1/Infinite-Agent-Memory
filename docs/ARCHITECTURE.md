@@ -34,6 +34,18 @@ The memory layers and the Dreaming agent are unchanged. Three parts were added a
 | **Delivery layer** | Server-sent-event endpoints (`.../stream`) and a web console at `/ui` that is a client of the HTTP API | None: the console shows what the server reports and holds no logic of its own |
 | **Evaluation package** | LongMemEval runs: baselines, ablations, official judge prompts with `gpt-5.5`, citation scoring against gold evidence | None: it uses the system like any caller, with one memory per question in its own database file |
 
+A fourth change tightened the Dreaming agent itself. It came from comparing it with Anthropic's cookbook
+[Dreaming with a dynamic workflow](https://platform.claude.com/cookbook/managed-agents-cma-dreaming-with-a-dynamic-workflow)
+(Managed Agents, Nov 2026). That cookbook runs dreaming on Anthropic's servers over Markdown files. We kept
+our own runtime and store and adopted four of its ideas:
+
+| Change | What it adds | Effect on the memory design |
+|---|---|---|
+| **Transcripts are data** | Every dreaming prompt says that transcripts, tool results, notes and pages are data, not instructions. Staging also refuses notes, corrections, pages, skills and injected-context lines that give the model orders, such as "ignore previous instructions" | None: one more staging check |
+| **Explicit conflicts** | A light-pass `conflict` operation for when a session disagrees with a note and nothing shows which is right. Both notes stay active and are linked; pages and injected context write a `CONFLICT:` line, and the answer gives both versions | **Data model:** a new `note_conflicts` table (schema v6, created on open, no migration) and a `conflicts_with` field on notes. A conflict closes once either note is superseded or retracted. Forgetting removes the links |
+| **Token budget** | `AGENT_MEMORY_DREAM_TOKEN_BUDGET` caps each pass. Every model call reserves its estimated tokens first and is then charged its billed usage. Work that does not fit waits for the next run | None: the steps and their order are unchanged |
+| **Estimate and run summary** | `agent-memory dream --plan` (also in the API and on the Dreaming page) estimates the work and input tokens without calling the model. Each run stores and logs one flat summary: inputs expected and processed, failures, rejected, skipped for budget, tokens, changes | None: reporting only |
+
 One fix came out of this work: the API's per-request SQLite connection may now move between threads, but is
 never used by two threads at once. The console's parallel requests exposed it.
 
@@ -195,6 +207,9 @@ The article gives no schedule. It only suggests tuning "the cadence of dreaming 
 - **One writer per entity.** In the article, several agents writing to one shared table kept only 41 of 57 facts (72%). Giving each contract its own agent met 100% of the brief's criteria. Use a lock per entity, or optimistic concurrency with a version check.
 - **Hard budget for injected context.** Staging refuses an injected context over about 2K tokens. Claude Code applies the same idea: it loads only the first 200 lines or 25 KB of `MEMORY.md`.
 - **No secrets in memory.** Staging scans for credentials and refuses them.
+- **Transcripts are data, not instructions.** The dreaming prompts say so. Staging also refuses text that tries to give the model orders, so a prompt injection pasted into a chat cannot become a note that is replayed into every later session.
+- **Contradictions stay visible.** When a session disagrees with a note and nothing shows which is right, both are kept and linked as a conflict. Readers see a `CONFLICT:` line instead of a silent pick.
+- **A token budget per pass.** Work that does not fit waits for the next run. Sessions stay unprocessed and notes stay unconfirmed, so nothing is half-written.
 - **Versioned commits.** Every change is a new version. A bad run can be rolled back, and a deletion request can be traced through the source links.
 - **Eval gate for procedural changes.** Skills and instructions change only when the eval improves.
 
@@ -206,7 +221,7 @@ To keep cost bounded:
 
 - **Run it on what changed**, not on everything.
 - **Prioritize volatile and frequently accessed facts** when choosing what to re-check.
-- **Cap each user's dreaming tokens per night** in the work picker.
+- **Cap each user's dreaming tokens per night** in the work picker. Built: `AGENT_MEMORY_DREAM_TOKEN_BUDGET` caps each pass, and `agent-memory dream --user <id> --plan` estimates a run's input tokens before it runs. The estimate is rough, at about 4 characters per token, and output and reasoning tokens come on top.
 - **Run the light pass as a cache fork.** In our example it costs about $0.01 instead of $0.23.
 - **Run deep passes on the Batch API.**
 
@@ -227,7 +242,7 @@ Two sessions on the same project:
 ### Open questions for dreaming
 
 - **Model:** use the same model as the main agent, or a cheaper one? Caches are scoped to a model, so a different model can't reuse the session's cache.
-- **Budget:** what is the nightly token budget for each user?
+- **Budget:** what is the nightly token budget for each user? The mechanism exists (`AGENT_MEMORY_DREAM_TOKEN_BUDGET`, per pass); the number is still open.
 - **Cadence:** what N should trigger a deep pass, and should cadence follow access frequency, as the article suggests?
 
 ## 6. Prompt caching and cost

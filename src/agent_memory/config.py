@@ -126,6 +126,9 @@ class Settings:
     dream_every_n: float = 5.0  # fixed: sessions between deep passes; adaptive: starting threshold
     dream_min_n: float = 2.0  # adaptive bounds
     dream_max_n: float = 20.0
+    # Tokens one dreaming pass may spend (0 = no limit). Work that does not fit
+    # waits for the next run: sessions stay unprocessed, notes stay unconfirmed.
+    dream_token_budget: int = 0
 
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
@@ -157,6 +160,7 @@ class Settings:
             skill_gate_cases=_env_int("AGENT_MEMORY_SKILL_GATE_CASES", 3),
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
+            dream_token_budget=_env_int("AGENT_MEMORY_DREAM_TOKEN_BUDGET", 0),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         for key in ("db_path", "skills_dir"):

@@ -61,15 +61,17 @@ def dream_stream(user_id: str, body: DreamRequest, runtime: RuntimeDep) -> Strea
 
 @router.get("/users/{user_id}/dream/runs", response_model=DreamRuns, summary="Dreaming history and scheduler state")
 def dream_runs(user_id: str, system: System) -> DreamRuns:
-    """Every dreaming run with its stats (newest first), the scheduler's learned
-    threshold, and the signals it would decide on right now."""
+    """Every dreaming run with its stats and one-line summary (newest first), the
+    scheduler's learned threshold, the signals it would decide on right now, and
+    a rough input-token estimate for running both passes now (no model calls)."""
     scheduler = system.scheduler
     signals = scheduler.signals(user_id)
     decision = scheduler.decide(user_id)
     return DreamRuns(runs=list(reversed(system.store.runs.for_user(user_id))), policy=scheduler.policy.name,
                      threshold=scheduler.threshold(user_id), state=system.store.runs.scheduler_state(user_id),
                      signals={**signals.__dict__, "debt": round(signals.debt, 2)},
-                     next_decision={"light": decision.light, "deep": decision.deep, "reason": decision.reason})
+                     next_decision={"light": decision.light, "deep": decision.deep, "reason": decision.reason},
+                     estimate=system.dreamer.estimate(user_id))
 
 
 @router.get("/jobs/{job_id}", response_model=Job, summary="Background job status")

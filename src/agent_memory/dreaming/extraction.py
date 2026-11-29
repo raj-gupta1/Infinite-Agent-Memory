@@ -9,12 +9,14 @@ date order, because a later session may supersede what an earlier one said.
 
 from __future__ import annotations
 
+from ..config import estimate_tokens
 from ..domain import NOTE_KINDS, Note, Session, Turn
 from ..llm import LLMError
 from ..storage import ConflictError, is_note_id
 from .context import DreamContext, DreamStats, format_notes, format_turns
 from .prompts import EXTRACT_INSTRUCTIONS, EXTRACT_SCHEMA
-from .staging import SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret, lexical_support
+from .staging import (INJECTION_REASON, SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret,
+                      lexical_support, looks_like_injection)
 
 PASS = "light"
 
@@ -24,24 +26,49 @@ class LightPass:
         self.ctx = ctx
         self.store = ctx.store
 
-    def run(self, user_id: str, session_ids: list[str] | None = None) -> DreamStats:
-        stats = self.ctx.start(user_id, PASS)
-        pending = self.store.runs.unprocessed_sessions(user_id, PASS)  # work picker: new sessions, oldest first
+    def pending(self, user_id: str, session_ids: list[str] | None = None) -> list[Session]:
+        """Work picker: sessions not processed yet (or continued since), oldest first."""
+        pending = self.store.runs.unprocessed_sessions(user_id, PASS)
         if session_ids is not None:
             wanted = set(session_ids)
             pending = [s for s in pending if s.id in wanted]
-        self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending])
+        return pending
+
+    def new_turns(self, session: Session) -> list[Turn]:
+        """A session that continued after an earlier pass: only what was added since."""
+        return self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+
+    def estimate(self, user_id: str, session_ids: list[str] | None = None) -> dict:
+        """Input tokens this pass would send now, without calling the model."""
+        sessions = [(s, t) for s in self.pending(user_id, session_ids) if (t := self.new_turns(s))]
+        tokens = sum(estimate_tokens(EXTRACT_INSTRUCTIONS) + estimate_tokens(self._prompt(s, t)[0]) for s, t in sessions)
+        return {"sessions": len(sessions), "input_tokens": tokens}
+
+    def run(self, user_id: str, session_ids: list[str] | None = None) -> DreamStats:
+        stats = self.ctx.start(user_id, PASS)
+        pending = self.pending(user_id, session_ids)
+        stats.inputs_expected = len(pending)
+        stats.estimated_tokens = self.estimate(user_id, session_ids)["input_tokens"]
+        self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending],
+                            estimated_tokens=stats.estimated_tokens, token_budget=stats.token_budget)
         for session in pending:
-            # a session that continued after an earlier pass: extract only what was added since
-            turns = self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+            turns = self.new_turns(session)
             if not turns:
                 self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+                stats.inputs_expected -= 1  # nothing new in it: not work
+                continue
+            if stats.budget_exhausted:  # left unprocessed: the next run picks it up
+                stats.skipped_for_budget += 1
                 continue
             before, rejected_before = stats.counts(), len(stats.rejected)
             with self.ctx.trace.span("extract", f"Extract: {session.id}", session_id=session.id, turns=len(turns)) as out:
                 try:
-                    out["proposed"] = self._session(session, turns, stats)
-                    stats.sessions += 1
+                    proposed = self._session(session, turns, stats)
+                    if proposed is None:
+                        out["skipped"] = "token budget reached"
+                    else:
+                        out["proposed"] = proposed
+                        stats.sessions += 1
                 except LLMError as exc:
                     stats.errors.append(f"{session.id}: {exc}")  # left unprocessed: the next run retries it
                     out["error"] = str(exc)
@@ -59,7 +86,7 @@ class LightPass:
                 break
         return list(found.values())[:limit]
 
-    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict]:
+    def _prompt(self, session: Session, turns: list[Turn]) -> tuple[str, list[Note], dict[str, str]]:
         related = self._related_notes(session.user_id, turns)
         known = {n.entity.lower(): n.entity for n in self.store.notes.for_user(session.user_id)}
         user_content = (
@@ -68,12 +95,18 @@ class LightPass:
             f"Existing notes that may relate:\n{format_notes(related)}\n\n"
             f"Entity names already in use: {', '.join(sorted(set(known.values()))) or '(none)'}"
         )
-        result = self.ctx.llm.structured(
-            route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
+        return user_content, related, known
+
+    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict] | None:
+        user_content, related, known = self._prompt(session, turns)
+        result = self.ctx.ask(
+            stats, route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
             effort=self.ctx.settings.dream_effort,
             payload={"session_date": session.started_at, "turns": [t.model_dump() for t in turns],
                      "existing": [n.model_dump() for n in related]},
         )
+        if result is None:
+            return None
         with self.store.transaction():
             for op in result.data.get("operations", []):
                 self._apply(op, session, turns, known, stats)
@@ -89,23 +122,25 @@ class LightPass:
             return stats.reject("no source turn from this session", op)
         kind = op.get("op")
         text = (op.get("text") or "").strip()
-        if kind in ("add", "supersede"):
+        if kind in ("add", "supersede", "conflict"):
             if not text:
                 return stats.reject("empty text", op)
             if contains_secret(text):
                 return stats.reject("looks like a credential", op)
+            if looks_like_injection(text):
+                return stats.reject(INJECTION_REASON, op)
         existing: Note | None = None
-        if kind in ("supersede", "confirm", "retract"):
+        if kind in ("supersede", "confirm", "retract", "conflict"):
             nid = op.get("note_id") or ""
             existing = self.store.notes.get(nid) if is_note_id(nid) else None
             if existing is None or existing.user_id != session.user_id or existing.status != "active":
-                if kind != "supersede":
+                if kind not in ("supersede", "conflict"):
                     return stats.reject("unknown or inactive note", op)
-                kind, existing = "add", None  # nothing valid to replace: keep the new fact
+                kind, existing = "add", None  # nothing valid to replace or contradict: keep the new fact
         entity = clean_entity(op.get("entity"), known)
         known.setdefault(entity.lower(), entity)
         try:
-            if kind in ("add", "supersede"):
+            if kind in ("add", "supersede", "conflict"):
                 support = lexical_support(text, [texts[s] for s in sources])
                 event_date = clean_date(op.get("event_date"))
                 new = self.store.notes.add(
@@ -115,7 +150,11 @@ class LightPass:
                          valid_from=event_date or session.started_at,
                          confidence="verified" if support >= SUPPORT_THRESHOLD else "unconfirmed"),
                     op="create", run_id=stats.run_id)
-                if existing is not None:
+                if kind == "conflict" and existing is not None:
+                    # both stay active; readers see them side by side until a later session settles it
+                    self.store.notes.add_conflict(new.id, existing.id, run_id=stats.run_id)
+                    stats.conflicts += 1
+                elif existing is not None:
                     self.store.notes.update(existing.id, expected_version=existing.version, op="supersede", run_id=stats.run_id,
                                             status="superseded", valid_to=session.started_at, superseded_by=new.id)
                     self.store.graph.retire_for_note(existing.id, "superseded", session.started_at)

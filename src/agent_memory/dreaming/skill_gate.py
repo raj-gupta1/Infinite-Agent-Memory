@@ -64,6 +64,12 @@ class ReplayGate:
         self.answer = answer
         self.cases = settings.skill_gate_cases
 
+    def cost_estimate(self) -> int:
+        """Rough tokens for one evaluation: two answers per case (instructions, injected context and
+        evidence each) plus a judge call. Charged to the dreaming budget before the gate runs."""
+        s = self.settings
+        return self.cases * (2 * (s.evidence_budget_tokens + s.core_budget_tokens + 1500) + 1500)
+
     def replay_cases(self, user_id: str, candidate: Skill) -> list[Turn]:
         """The user's past requests most related to the skill (BM25 on its name and description)."""
         query = f"{candidate.name.replace('-', ' ')} {candidate.description}"
