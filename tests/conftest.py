@@ -17,6 +17,7 @@ def isolated_env(monkeypatch):
         if key.startswith("AGENT_MEMORY_"):
             monkeypatch.delenv(key)
     monkeypatch.setenv("AGENT_MEMORY_DOTENV", "0")
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", "none")
 
 
 @pytest.fixture
