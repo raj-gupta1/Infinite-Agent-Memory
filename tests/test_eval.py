@@ -348,3 +348,58 @@ def test_key_like_strings_never_reach_the_run_folder(dataset_file, tmp_path):
     saved = "".join(p.read_text() for p in config.run_dir.rglob("*") if p.is_file())
     assert "401" in saved and "sk-[redacted]" in saved
     assert "phoA" not in saved and "sk-proj" not in saved
+
+
+def test_a_run_saves_its_logs_and_is_only_marked_running_while_it_runs(dataset_file, tmp_path):
+    import logging
+
+    from agent_memory.logs import setup_logging
+
+    config = EvalConfig.load(None, name="logged", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+    setup_logging(stderr=False)  # INFO level, as in the CLI and the server
+    seen_running = []
+    run(config, progress=lambda _: seen_running.append((config.run_dir / ".running").exists()))
+    assert all(seen_running) and not (config.run_dir / ".running").exists()
+    app_log = (config.run_dir / "app.log").read_text()
+    assert "building dreamed memory for" in app_log and "built dreamed memory for" in app_log
+    assert "dream run" in app_log and "finished:" in app_log
+    logging.getLogger("agent_memory").info("after the run")
+    assert "after the run" not in (config.run_dir / "app.log").read_text()  # only the run's own window
+
+
+def test_live_view_of_a_run_in_progress(dataset_file, tmp_path, monkeypatch):
+    import os
+
+    from fastapi.testclient import TestClient
+
+    from agent_memory.api import create_app
+    from agent_memory.api.runtime import Runtime
+    from test_api import settings
+
+    config = EvalConfig.load(None, name="live", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["no-memory", "ours"])
+    run(config, progress=lambda _: None)
+    d = config.run_dir
+    # make it look half-done and still going: no results yet, one answer failed, this process holds the marker
+    (d / "results.json").unlink()
+    qids = json.loads((d / "manifest.json").read_text())["question_ids"]
+    with (d / "raw" / "ours.jsonl").open("a") as f:
+        f.write(json.dumps({"question_id": qids[0], "system": "ours", "error": "RuntimeError: boom"}) + "\n")
+    (d / ".running").write_text(json.dumps({"pid": os.getpid(), "since": "2026-11-29T12:00:00+00:00"}))
+    monkeypatch.setenv("AGENT_MEMORY_RUNS_DIR", str(tmp_path / "runs"))
+    with TestClient(create_app(runtime=Runtime(settings(tmp_path)))) as c:
+        listed = c.get("/v1/eval/runs").json()
+        assert listed[0]["name"] == "live" and listed[0]["running"] and not listed[0]["has_results"]
+        assert c.get("/v1/eval/runs/live").status_code == 404  # no results yet
+        live = c.get("/v1/eval/runs/live/live", params={"lines": 5}).json()
+        assert live["running"] and live["questions"] == len(qids)
+        ours, none = live["systems"]["ours"], live["systems"]["no-memory"]
+        assert ours["failed"] == 1 and ours["answered"] == len(qids) - 1
+        assert none["answered"] == len(qids) and none["graded"] == len(qids)
+        assert none["accuracy"] == none["correct"] / none["graded"]
+        assert 0 < len(live["run_log"]) <= 5 and "finished:" in live["run_log"][-1]
+        # a run killed without cleaning up leaves a marker whose process is gone: not running
+        (d / ".running").write_text(json.dumps({"pid": 2**22 + 12345, "since": "x"}))
+        assert not c.get("/v1/eval/runs/live/live").json()["running"]
+        assert c.get("/v1/eval/runs/..%2Fx/live").status_code == 404

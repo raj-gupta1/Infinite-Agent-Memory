@@ -4,6 +4,8 @@ Everything is cached under runs/<name>/ and the run resumes where it stopped:
 
     manifest.json        config, dataset file + SHA-256 + revision, sampled ids, git commit, deviations
     run.log              every progress line with a timestamp, including failures (appended on resume)
+    app.log              every log line the run produced: memory builds, dreaming, progress (appended on resume)
+    .running             while the run is going: its process id (git-ignored; the console's live view reads it)
     raw/<system>.jsonl   one answer per question (append-only; the last line per question wins)
     grades/<system>.jsonl
     runs/_memory/<dataset>-<backend>-<model>/<build>/<question>.db (+ .json: time, model calls, tokens),
@@ -17,10 +19,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,6 +32,7 @@ from ..concurrency import parallel_map
 from ..config import Settings
 from ..embeddings import make_embedder
 from ..llm import make_llm
+from ..logs import FORMAT
 from .config import EvalConfig
 from .dataset import FILES, LOCOMO_COMMIT, REVISION, Question, download, load_questions, sample_questions
 from .grader import grade, grade_locomo
@@ -116,6 +121,30 @@ class JsonlLog:
                     rec = json.loads(line)
                     out[rec["question_id"]] = rec
         return out
+
+
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
+@contextmanager
+def _recording(run_dir: Path):
+    """While a run is going: mark it running (pid, for the live view) and copy every agent_memory
+    log line into the run folder's app.log. In the server, lines from other requests made during
+    the run land there too."""
+    marker = run_dir / ".running"
+    marker.write_text(json.dumps({"pid": os.getpid(), "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}))
+    handler = logging.FileHandler(run_dir / "app.log", encoding="utf-8")
+    handler.setFormatter(_RedactingFormatter(FORMAT))
+    logger = logging.getLogger("agent_memory")
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
+        marker.unlink(missing_ok=True)
 
 
 def _git_commit() -> str | None:
@@ -215,17 +244,18 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
         manifest["resumed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     previous.write_text(json.dumps(manifest, indent=2))
     say = RunLog(run_dir, config.name, progress)
-    say(f"{'resumed' if 'resumed_at' in manifest else 'started'} run {config.name}: {len(questions)} questions, "
-        f"{config.llm}/{config.model}, judge {config.grader_model}, saving to {run_dir}")
-    try:
-        results = _run(config, questions, run_dir, say, llm, grader_llm, embedder, mem0_factory)
-    except Exception as exc:
-        say(f"run failed: {type(exc).__name__}: {exc} (answers and grades saved so far are kept; run again to resume)",
-            level=logging.ERROR)
-        raise
-    accuracy = ", ".join(f"{s} {v['accuracy']:.1%}" if isinstance(v.get("accuracy"), (int, float)) else f"{s} n/a"
-                         for s, v in results.get("systems", {}).items())
-    say(f"finished: {accuracy}; saved {run_dir / 'results.json'} and {run_dir / 'report.md'}")
+    with _recording(run_dir):
+        say(f"{'resumed' if 'resumed_at' in manifest else 'started'} run {config.name}: {len(questions)} questions, "
+            f"{config.llm}/{config.model}, judge {config.grader_model}, saving to {run_dir}")
+        try:
+            results = _run(config, questions, run_dir, say, llm, grader_llm, embedder, mem0_factory)
+        except BaseException as exc:  # Ctrl+C too: the log says the run stopped
+            say(f"run failed: {type(exc).__name__}: {exc} (answers and grades saved so far are kept; run again to resume)",
+                level=logging.ERROR)
+            raise
+        accuracy = ", ".join(f"{s} {v['accuracy']:.1%}" if isinstance(v.get("accuracy"), (int, float)) else f"{s} n/a"
+                             for s, v in results.get("systems", {}).items())
+        say(f"finished: {accuracy}; saved {run_dir / 'results.json'} and {run_dir / 'report.md'}")
     return results
 
 
