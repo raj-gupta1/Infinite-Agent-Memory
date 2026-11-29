@@ -1,0 +1,20 @@
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-26-q61", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-26-q79", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": true, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-26-q81", "reply": "CORRECT: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-26-q120", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-26-q141", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-30-q14", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-30-q23", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-30-q55", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": true, "f1": null, "judge_model": "offline-stub", "question_id": "conv-41-q158", "reply": "yes", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-42-q54", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-42-q107", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": true, "f1": null, "judge_model": "offline-stub", "question_id": "conv-42-q252", "reply": "yes", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": true, "f1": null, "judge_model": "offline-stub", "question_id": "conv-43-q207", "reply": "yes", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-44-q19", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-44-q71", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-44-q87", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-47-q106", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-48-q106", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": true, "f1": null, "judge_model": "offline-stub", "question_id": "conv-48-q212", "reply": "yes", "response": "I don't know.", "system": "no-memory", "usage": {}}
+{"correct": false, "f1": 0.0, "judge_model": "offline-stub", "question_id": "conv-50-q54", "reply": "WRONG: offline substring match", "response": "I don't know.", "system": "no-memory", "usage": {}}

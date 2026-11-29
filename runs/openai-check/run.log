@@ -1,0 +1,44 @@
+2026-11-29T11:30:26+00:00 INFO started run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29T11:30:26+00:00 INFO answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29T11:30:27+00:00 WARNING answer failed for no-memory/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:27+00:00 WARNING answer failed for no-memory/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:27+00:00 WARNING answer failed for no-memory/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:27+00:00 WARNING answer failed for no-memory/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for full-context/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for full-context/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for full-context/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for full-context/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for rag-turns/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for rag-turns/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:28+00:00 WARNING answer failed for rag-turns/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 WARNING answer failed for ours/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 INFO answered 1/5: conv-26-q53
+2026-11-29T11:30:29+00:00 WARNING answer failed for rag-turns/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 WARNING answer failed for ours/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 INFO answered 2/5: conv-42-q11
+2026-11-29T11:30:29+00:00 WARNING answer failed for ours/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 INFO answered 3/5: conv-44-q44
+2026-11-29T11:30:29+00:00 WARNING answer failed for no-memory/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 WARNING answer failed for ours/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:29+00:00 INFO answered 4/5: conv-42-q252
+2026-11-29T11:30:29+00:00 WARNING answer failed for full-context/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:30+00:00 WARNING answer failed for rag-turns/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:30+00:00 WARNING answer failed for ours/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29T11:30:30+00:00 INFO answered 5/5: conv-48-q176
+2026-11-29T11:30:30+00:00 INFO grading: 0 answers with gpt-5.5
+2026-11-29T11:30:30+00:00 INFO finished: no-memory n/a, full-context n/a, rag-turns n/a, ours n/a; saved runs/openai-check/results.json and runs/openai-check/report.md
+2026-11-29T11:31:55+00:00 INFO resumed run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29T11:31:55+00:00 INFO answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29T11:38:54+00:00 WARNING answer failed for ours/conv-26-q53: BadRequestError: Error code: 400 - Function tools with reasoning_effort are not supported for gpt-5.5 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'. (retried on the next run)
+2026-11-29T11:38:54+00:00 INFO answered 1/5: conv-26-q53
+2026-11-29T11:42:50+00:00 WARNING answer failed for ours/conv-42-q11: BadRequestError: Error code: 400 - Function tools with reasoning_effort are not supported for gpt-5.5 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'. (retried on the next run)
+2026-11-29T11:42:50+00:00 INFO answered 2/5: conv-42-q11
+2026-11-29T11:43:28+00:00 INFO resumed run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29T11:43:28+00:00 INFO answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29T11:55:43+00:00 INFO answered 1/5: conv-26-q53
+2026-11-29T12:02:38+00:00 INFO answered 2/5: conv-44-q44
+2026-11-29T12:02:51+00:00 INFO answered 3/5: conv-42-q11
+2026-11-29T12:03:01+00:00 INFO answered 4/5: conv-42-q252
+2026-11-29T12:09:54+00:00 INFO answered 5/5: conv-48-q176
+2026-11-29T12:09:54+00:00 INFO grading: 20 answers with gpt-5.5
+2026-11-29T12:09:59+00:00 INFO finished: no-memory 20.0%, full-context 80.0%, rag-turns 80.0%, ours 40.0%; saved runs/openai-check/results.json and runs/openai-check/report.md

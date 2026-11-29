@@ -20,6 +20,7 @@ Design:
 from __future__ import annotations
 
 import logging
+import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -79,6 +80,16 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         path = setup_logging()  # here, not earlier: uvicorn resets its loggers when it starts
         log.info("server started: backend %s, model %s, database %s, log file %s", runtime.settings.llm,
                  runtime.settings.resolved_model(), runtime.settings.db_path, path or "off")
+        if not (Path.cwd() / "evals").is_dir() and "AGENT_MEMORY_EVALS_DIR" not in os.environ:
+            log.warning("started in %s, which is not the project folder (no evals/ here): .env, eval configs (evals/), "
+                        "results (runs/) and relative database paths are all looked up in this folder. "
+                        "Start the server from the project folder.", Path.cwd())
+        missing = runtime.settings.missing_credentials()
+        if missing:  # .env is read from the folder the server starts in; say which one, so a wrong folder is obvious
+            env = Path.cwd() / ".env"
+            log.warning("%s not set, so model calls will fail. The server reads .env from the folder it was started in: "
+                        "%s (%s). Start the server from the project folder, or export the key in the shell.",
+                        ", ".join(missing), env, "found, but without that key" if env.is_file() else "not found")
         with runtime.system() as system:
             system.seed_skills()
         yield

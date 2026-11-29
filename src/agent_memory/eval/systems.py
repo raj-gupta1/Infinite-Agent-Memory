@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import shutil
 import threading
 import time
@@ -36,6 +37,8 @@ from ..retrieval import Retriever
 from ..storage import MemoryStore
 from .dataset import Question
 from .mem0_system import Mem0System
+
+log = logging.getLogger("agent_memory.eval")
 
 ABLATIONS: dict[str, dict] = {  # system -> settings overrides on top of `ours`
     "ours": {},
@@ -153,6 +156,7 @@ class Runner:
         for leftover in path.parent.glob(f"{q.memory_key}.db*"):  # an interrupted build starts over
             leftover.unlink()
         path.parent.mkdir(parents=True, exist_ok=True)
+        log.info("building %s memory for %s: %d sessions", build, q.memory_key, len(q.sessions))
         counting = CountingLLM(self.llm)
         started = time.perf_counter()
         settings = dataclasses.replace(self.base, db_path=path)
@@ -165,6 +169,9 @@ class Runner:
         info = {"build": build, "seconds": round(time.perf_counter() - started, 2), "llm_calls": counting.calls,
                 "usage": counting.usage, "counts": counts, "runs": [r.as_dict() for r in runs]}
         marker.write_text(json.dumps(info))
+        tokens = sum(v for k, v in counting.usage.items() if k.endswith("input_tokens"))
+        log.info("built %s memory for %s in %.0fs: %d model calls, %d input tokens, %s", build, q.memory_key,
+                 info["seconds"], counting.calls, tokens, ", ".join(f"{v} {k}" for k, v in counts.items()))
         return info
 
     # ------------------------------------------------------------------ systems

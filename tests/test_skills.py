@@ -156,22 +156,21 @@ def test_skills_layout_and_load_skill(store):
     def create(**kw):
         calls.append(json.loads(json.dumps(kw, default=str)))
         if len(calls) == 1:
-            call = NS(id="c1", type="function", function=NS(name="load_skill", arguments=json.dumps({"name": "recipe-suggestions"})))
-            msg = NS(content=None, tool_calls=[call], refusal=None)
-            return NS(choices=[NS(message=msg, finish_reason="tool_calls")], usage=None, model="gpt-5.5")
-        msg = NS(content=json.dumps({"segments": [{"text": "Try a lentil curry with 200 g of lentils.", "source": "general",
-                                                   "turn_ids": []}], "abstain": False}),
-                 tool_calls=None, refusal=None)
-        return NS(choices=[NS(message=msg, finish_reason="stop")], usage=None, model="gpt-5.5")
+            call = NS(type="function_call", call_id="c1", name="load_skill", arguments=json.dumps({"name": "recipe-suggestions"}))
+            return NS(output=[call], status="completed", incomplete_details=None, usage=None, model="gpt-5.5")
+        text = json.dumps({"segments": [{"text": "Try a lentil curry with 200 g of lentils.", "source": "general",
+                                         "turn_ids": []}], "abstain": False})
+        msg = NS(type="message", content=[NS(type="output_text", text=text)])
+        return NS(output=[msg], status="completed", incomplete_details=None, usage=None, model="gpt-5.5")
 
     settings = Settings(retrieval="bm25", skills_dir=REPO_SKILLS, max_tool_rounds=2, verify_claims=False)
-    llm = OpenAILLM(settings, client=NS(chat=NS(completions=NS(create=create))))
+    llm = OpenAILLM(settings, client=NS(responses=NS(create=create)))
     answer = MemorySystem(settings, store=store, llm=llm).agent.answer("ana", "What should I cook tonight?")
-    system_blocks = [m["content"] for m in calls[0]["messages"] if m["role"] == "system"]
+    system_blocks = [m["content"] for m in calls[0]["input"] if m.get("role") == "system"]
     assert "reasoning-about-time" in system_blocks[0] and "recipe-suggestions" not in system_blocks[0]
     assert "recipe-suggestions" in system_blocks[1]
-    assert "load_skill" in {t["function"]["name"] for t in calls[0]["tools"]}
-    assert "Only vegetarian dishes" in calls[1]["messages"][-1]["content"]
+    assert "load_skill" in {t["name"] for t in calls[0]["tools"]}
+    assert "Only vegetarian dishes" in calls[1]["input"][-1]["output"]
     record = store.answers.get(answer.id)
     assert record["skills_loaded"] == [store.skills.find_active("ana", "recipe-suggestions").id]
 
