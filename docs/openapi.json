@@ -2894,7 +2894,7 @@
           "dreaming"
         ],
         "summary": "Dreaming history and scheduler state",
-        "description": "Every dreaming run with its stats (newest first), the scheduler's learned\nthreshold, and the signals it would decide on right now.",
+        "description": "Every dreaming run with its stats and one-line summary (newest first), the\nscheduler's learned threshold, the signals it would decide on right now, and\na rough input-token estimate for running both passes now (no model calls).",
         "operationId": "dream_runs_v1_users__user_id__dream_runs_get",
         "parameters": [
           {
@@ -3953,6 +3953,19 @@
             "type": "object",
             "title": "Next Decision",
             "description": "what the scheduler would run if the session ended now"
+          },
+          "estimate": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate",
+            "description": "rough input tokens for running both passes now, and the per-pass token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra"
           }
         },
         "type": "object",

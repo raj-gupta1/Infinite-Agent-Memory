@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from ..concurrency import parallel_map
+from ..config import estimate_tokens
 from ..domain import Note
 from ..llm import LLMError
 from .context import DreamContext, DreamStats, format_notes
@@ -39,11 +40,21 @@ class PageStep:
         todo.sort(key=lambda item: -len(item[1]))
         return todo[: self.limit]
 
+    def jobs(self, user_id: str) -> list[tuple[str, list[Note], str]]:
+        return [(entity, notes, self._graph_text(user_id, entity)) for entity, notes in self.stale_entities(user_id)]
+
+    def estimate(self, user_id: str) -> dict:
+        jobs = self.jobs(user_id)
+        return {"pages": len(jobs), "input_tokens": sum(
+            estimate_tokens(PAGE_INSTRUCTIONS) + estimate_tokens(self._prompt(*job)) for job in jobs)}
+
     def run(self, user_id: str, stats: DreamStats) -> None:
         # database reads on this thread; only the model calls run in parallel
-        jobs = [(entity, notes, self._graph_text(user_id, entity)) for entity, notes in self.stale_entities(user_id)]
-        pages = parallel_map(self._ask, jobs, self.ctx.settings.concurrency)
+        jobs = self.jobs(user_id)
+        pages = parallel_map(lambda job: self._ask(job, stats), jobs, self.ctx.settings.concurrency)
         for (entity, notes, _), page in zip(jobs, pages):
+            if page is None:  # over budget: the page stays stale and is rebuilt next time
+                continue
             if isinstance(page, str):
                 stats.errors.append(page)
                 continue
@@ -63,14 +74,18 @@ class PageStep:
         known = self.store.graph.find_entity(user_id, entity)
         return "\n".join(r.render() for r in self.store.graph.relations_of([known.id])) if known else "(none)"
 
-    def _ask(self, job: tuple[str, list[Note], str]) -> dict | str:
+    @staticmethod
+    def _prompt(entity: str, notes: list[Note], graph: str) -> str:
+        return f"Entity: {entity}\n\nNotes (oldest first):\n{format_notes(notes)}\n\nGraph relations:\n{graph}"
+
+    def _ask(self, job: tuple[str, list[Note], str], stats: DreamStats) -> dict | str | None:
         entity, notes, graph = job
         try:
-            return self.ctx.llm.structured(
-                route="page", instructions=PAGE_INSTRUCTIONS,
-                user_content=f"Entity: {entity}\n\nNotes (oldest first):\n{format_notes(notes)}\n\nGraph relations:\n{graph}",
+            result = self.ctx.ask(
+                stats, route="page", instructions=PAGE_INSTRUCTIONS, user_content=self._prompt(entity, notes, graph),
                 schema=PAGE_SCHEMA, effort=self.ctx.settings.dream_effort,
                 payload={"entity": entity, "notes": [n.model_dump() for n in notes]},
-            ).data
+            )
+            return None if result is None else result.data
         except LLMError as exc:
             return f"page {entity}: {exc}"

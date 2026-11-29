@@ -196,3 +196,72 @@ def test_forgetting_removes_conflict_links(demo_store):
     demo_store.forgetting.forget_session("demo-s3")
     assert demo_store.notes.get(first.id).conflicts_with == []
     assert demo_store.runs.db.execute("SELECT COUNT(*) FROM note_conflicts").fetchone()[0] == 0
+
+
+def _usage_llm(responses, tokens_per_call):
+    """ScriptedLLM that reports billed usage, like a hosted model."""
+    from agent_memory.llm import LLMResult
+
+    llm = ScriptedLLM(responses)
+    plain = llm.structured
+
+    def structured(**kw):
+        r = plain(**kw)
+        return LLMResult(data=r.data, usage={"input_tokens": tokens_per_call, "output_tokens": 0}, model="scripted",
+                         stop_reason="end_turn")
+    llm.structured = structured
+    return llm
+
+
+def test_token_budget_leaves_the_rest_for_the_next_run(demo_store):
+    from dataclasses import replace
+    llm = _usage_llm({"extract": {"operations": []}}, tokens_per_call=1000)
+    dreamer = Dreamer(demo_store, llm, replace(SETTINGS, dream_token_budget=1500))
+    stats = dreamer.light_pass("alice")
+    # the first call always runs; the second would pass the budget, so it and the third wait
+    assert stats.sessions == 1 and stats.budget_exhausted and stats.skipped_for_budget == 2
+    assert stats.tokens_used == 1000  # billed usage replaces the estimate
+    assert len(demo_store.runs.unprocessed_sessions("alice", "light")) == 2
+    s = stats.summary()
+    assert (s["inputs_expected"], s["inputs_processed"], s["failures"]) == (3, 1, 0)
+    # the next run picks up where this one stopped
+    assert dreamer.light_pass("alice").sessions == 1
+
+
+def test_no_budget_means_no_limit(demo_store):
+    llm = _usage_llm({"extract": {"operations": []}}, tokens_per_call=10**6)
+    stats = Dreamer(demo_store, llm, SETTINGS).light_pass("alice")
+    assert stats.sessions == 3 and not stats.budget_exhausted and stats.tokens_used == 3 * 10**6
+
+
+def test_deep_pass_budget_keeps_unchecked_notes_unconfirmed(demo_store):
+    from dataclasses import replace
+    ops = [op(text=f"Alice mentioned topic {i} once.", entity=f"Topic {i}", source_turn_ids=["demo-s2:t0"]) for i in range(3)]
+    llm = _usage_llm({"extract": {"operations": ops},
+                      "verify": {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": ""},
+                      "page": {"title": "", "body": ""}, "core": {"body": ""}}, tokens_per_call=2000)
+    dreamer = Dreamer(demo_store, llm, replace(SETTINGS, dream_token_budget=1500, concurrency=1))
+    dreamer.light_pass("alice", session_ids=["demo-s2"])  # one call: the first of a run always runs
+    assert demo_store.notes.count_unconfirmed("alice") == 3
+    deep = dreamer.deep_pass("alice")
+    assert deep.inputs_expected == 3 and deep.checked == 1 and deep.budget_exhausted
+    assert demo_store.notes.count_unconfirmed("alice") == 2  # checked on a later deep pass
+
+
+def test_estimate_makes_no_model_calls(demo_store):
+    llm = ScriptedLLM({})
+    plan = Dreamer(demo_store, llm, SETTINGS).estimate("alice")
+    assert llm.calls == []
+    assert plan["light"]["sessions"] == 3 and plan["light"]["input_tokens"] > 0
+    assert plan["input_tokens"] == plan["light"]["input_tokens"] + plan["deep"]["input_tokens"]
+
+
+def test_run_summary_is_one_flat_record(demo_store):
+    import json
+    stats = Dreamer(demo_store, OfflineLLM(), SETTINGS).light_pass("alice")
+    s = stats.summary()
+    assert s["kind"] == "light" and s["inputs"] == "sessions" and s["inputs_expected"] == s["inputs_processed"] == 3
+    assert s["changes"]["added"] == stats.added and "tokens_used" not in s["changes"]
+    assert "\n" not in json.dumps(s)
+    stored = demo_store.runs.for_user("alice")[-1]["stats"]
+    assert stored["summary"]["run_id"] == stats.run_id

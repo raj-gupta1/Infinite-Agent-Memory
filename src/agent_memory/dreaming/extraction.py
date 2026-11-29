@@ -9,6 +9,7 @@ date order, because a later session may supersede what an earlier one said.
 
 from __future__ import annotations
 
+from ..config import estimate_tokens
 from ..domain import NOTE_KINDS, Note, Session, Turn
 from ..llm import LLMError
 from ..storage import ConflictError, is_note_id
@@ -25,24 +26,49 @@ class LightPass:
         self.ctx = ctx
         self.store = ctx.store
 
-    def run(self, user_id: str, session_ids: list[str] | None = None) -> DreamStats:
-        stats = self.ctx.start(user_id, PASS)
-        pending = self.store.runs.unprocessed_sessions(user_id, PASS)  # work picker: new sessions, oldest first
+    def pending(self, user_id: str, session_ids: list[str] | None = None) -> list[Session]:
+        """Work picker: sessions not processed yet (or continued since), oldest first."""
+        pending = self.store.runs.unprocessed_sessions(user_id, PASS)
         if session_ids is not None:
             wanted = set(session_ids)
             pending = [s for s in pending if s.id in wanted]
-        self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending])
+        return pending
+
+    def new_turns(self, session: Session) -> list[Turn]:
+        """A session that continued after an earlier pass: only what was added since."""
+        return self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+
+    def estimate(self, user_id: str, session_ids: list[str] | None = None) -> dict:
+        """Input tokens this pass would send now, without calling the model."""
+        sessions = [(s, t) for s in self.pending(user_id, session_ids) if (t := self.new_turns(s))]
+        tokens = sum(estimate_tokens(EXTRACT_INSTRUCTIONS) + estimate_tokens(self._prompt(s, t)[0]) for s, t in sessions)
+        return {"sessions": len(sessions), "input_tokens": tokens}
+
+    def run(self, user_id: str, session_ids: list[str] | None = None) -> DreamStats:
+        stats = self.ctx.start(user_id, PASS)
+        pending = self.pending(user_id, session_ids)
+        stats.inputs_expected = len(pending)
+        stats.estimated_tokens = self.estimate(user_id, session_ids)["input_tokens"]
+        self.ctx.trace.emit("light", "Light pass", run_id=stats.run_id, pending_sessions=[s.id for s in pending],
+                            estimated_tokens=stats.estimated_tokens, token_budget=stats.token_budget)
         for session in pending:
-            # a session that continued after an earlier pass: extract only what was added since
-            turns = self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+            turns = self.new_turns(session)
             if not turns:
                 self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+                stats.inputs_expected -= 1  # nothing new in it: not work
+                continue
+            if stats.budget_exhausted:  # left unprocessed: the next run picks it up
+                stats.skipped_for_budget += 1
                 continue
             before, rejected_before = stats.counts(), len(stats.rejected)
             with self.ctx.trace.span("extract", f"Extract: {session.id}", session_id=session.id, turns=len(turns)) as out:
                 try:
-                    out["proposed"] = self._session(session, turns, stats)
-                    stats.sessions += 1
+                    proposed = self._session(session, turns, stats)
+                    if proposed is None:
+                        out["skipped"] = "token budget reached"
+                    else:
+                        out["proposed"] = proposed
+                        stats.sessions += 1
                 except LLMError as exc:
                     stats.errors.append(f"{session.id}: {exc}")  # left unprocessed: the next run retries it
                     out["error"] = str(exc)
@@ -60,7 +86,7 @@ class LightPass:
                 break
         return list(found.values())[:limit]
 
-    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict]:
+    def _prompt(self, session: Session, turns: list[Turn]) -> tuple[str, list[Note], dict[str, str]]:
         related = self._related_notes(session.user_id, turns)
         known = {n.entity.lower(): n.entity for n in self.store.notes.for_user(session.user_id)}
         user_content = (
@@ -69,12 +95,18 @@ class LightPass:
             f"Existing notes that may relate:\n{format_notes(related)}\n\n"
             f"Entity names already in use: {', '.join(sorted(set(known.values()))) or '(none)'}"
         )
-        result = self.ctx.llm.structured(
-            route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
+        return user_content, related, known
+
+    def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict] | None:
+        user_content, related, known = self._prompt(session, turns)
+        result = self.ctx.ask(
+            stats, route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
             effort=self.ctx.settings.dream_effort,
             payload={"session_date": session.started_at, "turns": [t.model_dump() for t in turns],
                      "existing": [n.model_dump() for n in related]},
         )
+        if result is None:
+            return None
         with self.store.transaction():
             for op in result.data.get("operations", []):
                 self._apply(op, session, turns, known, stats)

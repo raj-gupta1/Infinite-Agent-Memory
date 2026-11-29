@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--light-only", action="store_true", help="extract notes only")
     mode.add_argument("--auto", action="store_true", help="let the scheduler decide whether a deep pass is due")
+    mode.add_argument("--plan", action="store_true", help="estimate the work and input tokens of a run now, without running it")
 
     p = sub.add_parser("index", help="embed new or changed turns, notes and pages for vector search")
     p.add_argument("--user", help="one user (default: every user)")
@@ -205,6 +206,8 @@ def cmd_stats(system: MemorySystem, args: argparse.Namespace) -> int:
 
 
 def _dream_one(system: MemorySystem, user: str, args: argparse.Namespace) -> dict:
+    if args.plan:
+        return {"user": user, "plan": system.dreamer.estimate(user)}
     if args.auto:
         outcome = system.end_session(user)
         return {"user": user, "schedule": outcome.as_dict()}
@@ -214,7 +217,8 @@ def _dream_one(system: MemorySystem, user: str, args: argparse.Namespace) -> dic
 
 def cmd_dream(system: MemorySystem, args: argparse.Namespace) -> int:
     out = _dream_one(system, args.user, args)
-    out["usage"] = system.usage()
+    if not args.plan:
+        out["usage"] = system.usage()
     print(json.dumps(out, indent=2))
     return 0
 
