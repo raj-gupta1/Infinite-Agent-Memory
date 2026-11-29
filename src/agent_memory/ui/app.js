@@ -642,7 +642,7 @@ function showNotice() {
   if (r.missing_credentials?.length) {
     box.className = 'notice';
     box.replaceChildren(...nodes(h('b', null, `${r.missing_credentials.join(', ')} is not set on the server, so model calls will fail. `),
-      'Add it to ', h('code', null, '.env'), ' and restart ', h('code', null, 'uv run agent-memory serve'), ', or restart with ',
+      'Add it to ', h('code', null, '.env'), ' in the project folder and restart ', h('code', null, 'uv run agent-memory serve'), ' from that folder (the server reads ', h('code', null, '.env'), ' from the folder it starts in; its terminal names it), or restart with ',
       h('code', null, '--llm offline'), ' to try everything with the stub model.'));
     box.hidden = false;
   } else if (r.llm === 'offline') {

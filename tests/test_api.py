@@ -161,6 +161,18 @@ def test_openapi_docs_are_in_sync(client):
     assert committed == client.get("/openapi.json").json()
 
 
+def test_server_start_names_the_folder_it_read_env_from(tmp_path, monkeypatch, caplog):
+    """Started from the wrong folder, the server finds no .env; its log must say which folder it looked in."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    with caplog.at_level("WARNING", logger="agent_memory.api"):
+        with TestClient(create_app(runtime=Runtime(Settings(llm="openai", db_path=tmp_path / "k.db", skills_dir=ROOT / "skills")))):
+            pass
+    warning = " ".join(r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+    assert "OPENAI_API_KEY not set" in warning and str(tmp_path / ".env") in warning and "not found" in warning
+    assert "not the project folder" in warning
+
+
 def test_readiness_names_missing_keys_without_revealing_any(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with TestClient(create_app(runtime=Runtime(Settings(llm="openai", db_path=tmp_path / "k.db", skills_dir=ROOT / "skills")))) as c:
