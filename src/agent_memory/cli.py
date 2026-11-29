@@ -82,7 +82,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("eval", help="LongMemEval: plan, run (answer + grade + report) or rebuild a report")
     p.add_argument("action", choices=["plan", "run", "report", "download"])
     p.add_argument("target", nargs="?", help="report: the run directory (e.g. runs/longmemeval)")
-    p.add_argument("--config", default="evals/longmemeval.toml", help="eval settings (TOML)")
+    p.add_argument("--config", default=DEFAULT_EVAL_CONFIG,
+                   help="eval settings: a TOML path, or a name in evals/ (e.g. locomo-5 for evals/locomo-5.toml)")
     p.add_argument("--name", help="run name (directory under runs/)")
     p.add_argument("--dataset", choices=["oracle", "s", "m", "locomo"], help="benchmark file (LongMemEval oracle|s|m, or locomo)")
     p.add_argument("--n", type=int, help="questions to sample, stratified by type (0 = all); a partial run gets its own "
@@ -163,6 +164,22 @@ def main(argv: list[str] | None = None) -> int:
 
 # ---------------------------------------------------------------------- commands
 
+DEFAULT_EVAL_CONFIG = "evals/longmemeval.toml"
+
+
+def resolve_eval_config(value: str) -> Path | None:
+    """A path, or a config name in evals/ ("locomo-5" -> evals/locomo-5.toml). A config that cannot be found is an
+    error, never a silent fallback to the defaults (a 60-question LongMemEval run); only the default path may be
+    missing (for example outside the project folder), and then the built-in defaults apply."""
+    for candidate in (Path(value), Path("evals") / value, Path("evals") / f"{value}.toml"):
+        if candidate.is_file():
+            return candidate
+    if value == DEFAULT_EVAL_CONFIG:
+        return None
+    known = ", ".join(sorted(p.stem for p in Path("evals").glob("*.toml"))) or "none (run from the project folder)"
+    raise FileNotFoundError(f"no eval config {value!r}; configs in evals/: {known}")
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     from .eval import EvalConfig
     from .eval.dataset import download
@@ -177,7 +194,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print((Path(args.target) / "report.md").read_text())
         return 0
     split = lambda value: [x.strip() for x in value.split(",") if x.strip()] if value else None  # noqa: E731
-    config = EvalConfig.load(args.config if Path(args.config).exists() else None, dataset=args.dataset, llm=args.llm,
+    try:
+        config_path = resolve_eval_config(args.config)
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    config = EvalConfig.load(config_path, dataset=args.dataset, llm=args.llm,
                              systems=split(args.systems))
     config = config.partial(n=args.n, types=split(args.types), question_ids=split(args.questions),
                             conversations=split(args.conversations), name=args.name)
