@@ -160,26 +160,47 @@ Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `-
 them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
 key or package is missing.
 
-**Outputs**, under `runs/` (git-ignored):
+**Outputs**, under `runs/`. Run folders are committed to git so every result is kept with the code that
+produced it (the manifest records that commit); only the memory builds in `runs/_memory/` are git-ignored:
 
 ```
 runs/<name>/
   manifest.json           config, dataset file + SHA-256 + revision, question ids, git commit, method notes
   run.log                 timestamped progress: start/resume, each failed answer or grade, the final scores and
                           where they were saved (appended on every resume)
+  app.log                 every log line the run produced: memory builds (start, time, tokens), dreaming, progress
+  .running                while the run is going: its process id (git-ignored; the console's live view reads it)
   raw/<system>.jsonl      one answer per question: text, citations, evidence shown, tokens, latency
   grades/<system>.jsonl   the judge's reply, verdict and F1 per answer
   results.json            every metric (shown on the console's Evaluation page)
   report.md               the tables
-runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores)
+runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores;
+                                                                git-ignored: large, and rebuilt from the data)
 ```
 
 Every answer and grade is written the moment it finishes, so a crash or a stopped server loses at most the
-calls in flight. The same progress lines also go to `logs/agent-memory.log`; follow a run live with
-`tail -f logs/agent-memory.log`.
+calls in flight. The same lines also go to `logs/agent-memory.log`.
+
+**Watching a run live.** The console's Evaluation page shows a run in progress, whether it was started there or
+on the command line: answered, failed and graded counts per system, accuracy so far (grading starts once every
+question is answered), and the run log and all logs, refreshed every few seconds; when the run finishes it
+switches to the full results, whose saved logs stay one click away. In a terminal:
+
+```bash
+tail -F runs/<name>/run.log     # progress and each failure
+tail -F runs/<name>/app.log     # everything the run logs
+```
 
 Runs are resumable (answered questions are skipped, failed ones retried) and rebuildable (`eval report` needs no
-model calls). A run directory refuses a different sample or model.
+model calls). A run directory refuses a different sample or model. The raw and grade files are append-only, so a
+resumed run keeps the failed attempts beside the retries. Error text is checked for API-key-like strings
+(`sk-...`, even masked ones a provider echoes back) and redacted before it is written.
+
+To save a run in git once it finishes:
+
+```bash
+git add runs/<name> && git commit -m "Eval: <name> results"
+```
 
 ## Cost
 

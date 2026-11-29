@@ -1,0 +1,432 @@
+{
+  "run": "smoke",
+  "manifest": {
+    "config": {
+      "name": "smoke",
+      "dataset": "oracle",
+      "data_dir": "data/longmemeval",
+      "out_dir": "runs",
+      "n": 12,
+      "seed": 7,
+      "types": [],
+      "systems": [
+        "no-memory",
+        "full-context",
+        "rag-turns",
+        "ours",
+        "ours-no-dreaming",
+        "ours-bm25"
+      ],
+      "reference": "ours",
+      "llm": "offline",
+      "model": "gpt-5.5",
+      "answer_effort": "medium",
+      "grader_model": "gpt-5.5",
+      "grader_effort": "low",
+      "rag_top_k": 20,
+      "full_context_tokens": 120000,
+      "concurrency": 4,
+      "pricing": {}
+    },
+    "dataset": {
+      "file": "longmemeval_oracle.json",
+      "sha256": "821a2034d219ab45846873dd14c14f12cfe7776e73527a483f9dac095d38620c",
+      "revision": "98d7416c24c778c2fee6e6f3006e7a073259d48f",
+      "path": "data/longmemeval/longmemeval_oracle.json"
+    },
+    "git_commit": "78bbbffb3f3d2fec55750582f88bdf1f3d6bad38",
+    "started_at": "2026-11-28T19:18:06+00:00",
+    "deviations": [
+      "Judge: gpt-5.5 (low reasoning effort) instead of gpt-4o-2024-08-06 at temperature 0; official prompts and the official 'yes' parse, but the reply arrives in a JSON field.",
+      "All systems answer with the same model (config `model`), so differences come from memory, not the model.",
+      "Haystacks are ingested whole, then dreamed once (light pass oldest session first, then a deep pass), instead of dreaming after every session.",
+      "Empty turns are dropped before ingestion; turn ids are '<session>:t<index>' over the kept turns."
+    ]
+  },
+  "questions": 12,
+  "systems": {
+    "no-memory": {
+      "system": "no-memory",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.0833,
+      "accuracy_answerable": 0.0,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.0
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.0
+        }
+      },
+      "citations": null,
+      "retrieval_session_recall": null,
+      "latency_ms": {
+        "p50": 0.0,
+        "p95": 0.8
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    },
+    "full-context": {
+      "system": "full-context",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.3333,
+      "accuracy_answerable": 0.3636,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.5
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.3333
+        }
+      },
+      "citations": null,
+      "retrieval_session_recall": null,
+      "latency_ms": {
+        "p50": 0.6,
+        "p95": 1.4
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    },
+    "rag-turns": {
+      "system": "rag-turns",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.3333,
+      "accuracy_answerable": 0.3636,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.5
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.3333
+        }
+      },
+      "citations": null,
+      "retrieval_session_recall": 1.0,
+      "latency_ms": {
+        "p50": 5.2,
+        "p95": 9.0
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    },
+    "ours": {
+      "system": "ours",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.0833,
+      "accuracy_answerable": 0.0909,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.0
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.0
+        }
+      },
+      "citations": {
+        "answers_with_citations": 11,
+        "n": 11,
+        "session_precision": 1.0,
+        "session_recall": 0.8182,
+        "turn_precision": 0.5455,
+        "turn_recall": 0.5909
+      },
+      "retrieval_session_recall": 1.0,
+      "latency_ms": {
+        "p50": 9.8,
+        "p95": 14.8
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    },
+    "ours-no-dreaming": {
+      "system": "ours-no-dreaming",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.0833,
+      "accuracy_answerable": 0.0909,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.0
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.0
+        }
+      },
+      "citations": {
+        "answers_with_citations": 11,
+        "n": 11,
+        "session_precision": 1.0,
+        "session_recall": 0.8636,
+        "turn_precision": 0.5455,
+        "turn_recall": 0.5909
+      },
+      "retrieval_session_recall": 1.0,
+      "latency_ms": {
+        "p50": 5.2,
+        "p95": 12.8
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    },
+    "ours-bm25": {
+      "system": "ours-bm25",
+      "questions": 12,
+      "graded": 12,
+      "errors": 0,
+      "accuracy": 0.0833,
+      "accuracy_answerable": 0.0909,
+      "by_type": {
+        "abstention": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "knowledge-update": {
+          "n": 2,
+          "accuracy": 0.0
+        },
+        "multi-session": {
+          "n": 3,
+          "accuracy": 0.0
+        },
+        "single-session-assistant": {
+          "n": 1,
+          "accuracy": 1.0
+        },
+        "single-session-preference": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "single-session-user": {
+          "n": 1,
+          "accuracy": 0.0
+        },
+        "temporal-reasoning": {
+          "n": 3,
+          "accuracy": 0.0
+        }
+      },
+      "citations": {
+        "answers_with_citations": 11,
+        "n": 11,
+        "session_precision": 1.0,
+        "session_recall": 0.8182,
+        "turn_precision": 0.5455,
+        "turn_recall": 0.5909
+      },
+      "retrieval_session_recall": 1.0,
+      "latency_ms": {
+        "p50": 6.8,
+        "p95": 12.3
+      },
+      "answer_tokens_per_question": {},
+      "answer_cost_per_question": null
+    }
+  },
+  "memory_builds": {
+    "dreamed": {
+      "questions": 12,
+      "seconds_mean": 0.0,
+      "llm_calls_mean": 4.6,
+      "tokens_per_question": {},
+      "cost_per_question": null,
+      "notes_mean": 10.6
+    },
+    "raw": {
+      "questions": 12,
+      "seconds_mean": 0.0,
+      "llm_calls_mean": 0.0,
+      "tokens_per_question": {},
+      "cost_per_question": null,
+      "notes_mean": 0.0
+    }
+  },
+  "reference": "ours",
+  "comparisons": {
+    "no-memory": {
+      "n": 12,
+      "bootstrap": {
+        "diff": 0.0,
+        "low": -0.25,
+        "high": 0.25
+      },
+      "mcnemar": {
+        "only_a": 1,
+        "only_b": 1,
+        "p": 1.0
+      }
+    },
+    "full-context": {
+      "n": 12,
+      "bootstrap": {
+        "diff": -0.25,
+        "low": -0.5,
+        "high": 0.0
+      },
+      "mcnemar": {
+        "only_a": 0,
+        "only_b": 3,
+        "p": 0.25
+      }
+    },
+    "rag-turns": {
+      "n": 12,
+      "bootstrap": {
+        "diff": -0.25,
+        "low": -0.5,
+        "high": 0.0
+      },
+      "mcnemar": {
+        "only_a": 0,
+        "only_b": 3,
+        "p": 0.25
+      }
+    },
+    "ours-no-dreaming": {
+      "n": 12,
+      "bootstrap": {
+        "diff": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "mcnemar": {
+        "only_a": 0,
+        "only_b": 0,
+        "p": 1.0
+      }
+    },
+    "ours-bm25": {
+      "n": 12,
+      "bootstrap": {
+        "diff": 0.0,
+        "low": 0.0,
+        "high": 0.0
+      },
+      "mcnemar": {
+        "only_a": 0,
+        "only_b": 0,
+        "p": 1.0
+      }
+    }
+  }
+}

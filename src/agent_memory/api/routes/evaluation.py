@@ -100,21 +100,91 @@ def _summary(results: dict) -> dict:
             "accuracy": {k: v.get("accuracy") for k, v in results["systems"].items()}}
 
 
-@router.get("/eval/runs", summary="Evaluation runs with results")
+def _run_dir(name: str) -> Path:
+    path = runs_dir() / name
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name.startswith(".") or not (path / "manifest.json").exists():
+        raise NotFound(f"evaluation run {name}")
+    return path
+
+
+def _running(run_dir: Path) -> dict | None:
+    """The run's .running marker, if the process that wrote it is still alive (a killed run leaves a stale one)."""
+    try:
+        info = json.loads((run_dir / ".running").read_text())
+        os.kill(int(info["pid"]), 0)
+    except PermissionError:  # alive, owned by another user
+        return info
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return info
+
+
+def _tail(path: Path, lines: int) -> list[str]:
+    if not path.exists():
+        return []
+    with path.open("rb") as f:
+        f.seek(max(0, path.stat().st_size - 256_000))  # logs can grow; the tail is enough
+        return f.read().decode("utf-8", errors="replace").splitlines()[-lines:]
+
+
+def _latest(path: Path) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+                out[rec["question_id"]] = rec
+            except (ValueError, KeyError):
+                continue  # a line being written right now
+    return out
+
+
+@router.get("/eval/runs", summary="Evaluation runs: finished ones and ones in progress")
 def list_runs() -> list[dict]:
-    """Every run directory that has a results.json (written by `agent-memory eval run` or `eval report`)."""
+    """Every run directory with a manifest (written when `agent-memory eval run` starts). Runs without
+    results.json yet are listed with no scores; `running` says whether one is going right now."""
     out = []
-    for path in sorted(runs_dir().glob("*/results.json")):
-        r = json.loads(path.read_text())
-        out.append({"name": path.parent.name, "questions": r.get("questions"), "dataset": r["manifest"]["dataset"]["file"],
-                    "llm": r["manifest"]["config"].get("llm"), "model": r["manifest"]["config"].get("model"),
-                    "systems": {k: v.get("accuracy") for k, v in r.get("systems", {}).items()}})
+    for manifest_path in sorted(runs_dir().glob("*/manifest.json")):
+        run_dir = manifest_path.parent
+        results = run_dir / "results.json"
+        r = json.loads(results.read_text()) if results.exists() else None
+        manifest = r["manifest"] if r else json.loads(manifest_path.read_text())
+        config = manifest["config"]
+        out.append({"name": run_dir.name, "questions": r.get("questions") if r else len(manifest.get("question_ids", [])),
+                    "dataset": manifest["dataset"]["file"], "llm": config.get("llm"), "model": config.get("model"),
+                    "systems": {k: v.get("accuracy") for k, v in r.get("systems", {}).items()} if r
+                    else {s: None for s in config.get("systems", [])},
+                    "has_results": r is not None, "running": _running(run_dir) is not None})
     return out
 
 
 @router.get("/eval/runs/{name}", summary="One evaluation run's results")
 def get_run(name: str) -> dict:
-    path = runs_dir() / name / "results.json"
-    if "/" in name or ".." in name or not path.exists():
-        raise NotFound(f"evaluation run {name}")
+    path = _run_dir(name) / "results.json"
+    if not path.exists():
+        raise NotFound(f"results of evaluation run {name} (not finished yet)")
     return json.loads(path.read_text())
+
+
+@router.get("/eval/runs/{name}/live", summary="A run's progress so far and its logs (for a live view; poll it)")
+def live_run(name: str, lines: int = 200) -> dict:
+    """Read from the run folder, so it works for runs started from the console or the command line.
+    Scores so far count graded answers only: grading starts once every question is answered."""
+    run_dir = _run_dir(name)
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    ids = set(manifest.get("question_ids", []))
+    lines = max(1, min(lines, 1000))
+    systems = {}
+    for s in manifest["config"].get("systems", []):
+        raw = {k: v for k, v in _latest(run_dir / "raw" / f"{s}.jsonl").items() if k in ids}
+        grades = {k: v for k, v in _latest(run_dir / "grades" / f"{s}.jsonl").items()
+                  if k in ids and v.get("correct") is not None}
+        correct = sum(1 for g in grades.values() if g["correct"])
+        systems[s] = {"answered": sum(1 for r in raw.values() if not r.get("error")),
+                      "failed": sum(1 for r in raw.values() if r.get("error")),
+                      "graded": len(grades), "correct": correct,
+                      "accuracy": correct / len(grades) if grades else None}
+    running = _running(run_dir)
+    return {"name": name, "running": running is not None, "since": (running or {}).get("since"),
+            "questions": len(ids), "model": manifest["config"].get("model"), "has_results": (run_dir / "results.json").exists(),
+            "systems": systems, "run_log": _tail(run_dir / "run.log", lines), "app_log": _tail(run_dir / "app.log", lines)}
