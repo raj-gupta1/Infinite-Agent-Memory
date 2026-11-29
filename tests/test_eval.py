@@ -483,3 +483,15 @@ def test_the_app_log_redacts_key_like_strings(tmp_path, monkeypatch):
     assert "sk-[redacted]" in text and "phoA" not in text
     monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", "none")
     setup_logging(stderr=False)
+
+
+def test_an_offline_rehearsal_cannot_write_into_a_real_runs_folder(dataset_file, tmp_path):
+    config = EvalConfig.load(None, name="same", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["no-memory"])
+    run(config, progress=lambda _: None)
+    manifest = config.run_dir / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["config"]["llm"] = "openai"  # the folder holds a real run with the same questions and model
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="another backend"):
+        run(config, progress=lambda _: None)

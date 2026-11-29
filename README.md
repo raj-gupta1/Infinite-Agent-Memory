@@ -232,6 +232,62 @@ folder; each asks before spending (`--yes` skips the question), and `eval plan` 
 size, the token estimate and the run name without calling a model. Step-by-step setup (key, console, watching a
 run): [EVAL.md](EVAL.md#testing-on-your-machine-step-by-step). Current results: [docs/RESULTS.md](docs/RESULTS.md).
 
+### Your first evaluation: 5 questions
+
+Five LoCoMo questions (one of each type) from one conversation, answered by four systems and graded by the judge.
+About 460k input tokens and 20 to 25 minutes the first time (most of it building memory for that conversation
+once); about 180k tokens and 2 to 3 minutes after that.
+
+**Before you start** (once): `uv sync`, then put your key in `.env` in the project folder (the folder with
+`evals/` and `pyproject.toml`): `OPENAI_API_KEY=sk-...`. Run every command below from that folder.
+
+**From the command line**
+
+```bash
+# 1. Free rehearsal of the whole pipeline (offline stub model, no key, about a minute)
+uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml
+
+# 2. See what the real run will do: questions, run name, token estimate. No model calls.
+uv run agent-memory eval plan --config evals/locomo.toml --conversations conv-26 --n 5 \
+  --systems no-memory,full-context,rag-turns,ours
+
+# 3. Run it (asks before spending; add --yes to skip the question)
+uv run agent-memory eval run --config evals/locomo.toml --conversations conv-26 --n 5 \
+  --systems no-memory,full-context,rag-turns,ours
+
+# 4. In a second terminal, watch it (Ctrl+C stops watching, not the run)
+tail -F runs/locomo-conv-26-n5/run.log
+
+# 5. Read the results, then save them in git
+cat runs/locomo-conv-26-n5/report.md
+git add runs/locomo-conv-26-n5 && git commit -m "Eval: locomo-conv-26-n5 results"
+```
+
+The run is saved in `runs/locomo-conv-26-n5/`: `report.md` (the tables), `results.json`, every answer
+(`raw/<system>.jsonl`), every verdict (`grades/<system>.jsonl`) and both logs. If it stops (Ctrl+C, a lost
+connection, an API error), run step 3 again: it skips what is done and retries what failed. Other ways to pick
+five questions: `--n 5` alone (five conversations to build, so dearer the first time), `--types temporal --n 5`,
+or `--questions conv-26-q53,conv-42-q252,...` for exact ids.
+
+**From the console (UI)**
+
+1. Start the server from the project folder: `uv run agent-memory serve`. (Started from another folder it finds
+   no `.env`, configs or results; its terminal says so.)
+2. Open <http://127.0.0.1:8000/ui/#/eval>. Use the **You** profile (switch at the bottom left of the sidebar);
+   the **Demo · Kalki** profile only has free practice runs.
+3. Under **Run an evaluation**, pick `locomo-quick`, type `5` in **questions**, and click **Plan and estimate**: it
+   shows the questions by type, the token estimate and the run name (`runs/locomo-quick-n5`).
+4. Click **Run** and confirm. While it runs, **Results** shows it live: answered, failed and graded per system,
+   accuracy so far, the run log and all logs, refreshed every few seconds. A run started from the command line
+   shows there live as well.
+5. When it finishes, the page switches to the full results (accuracy by type, comparison with ours, citations,
+   latency and tokens); **Logs** under them has the saved logs. Pick other runs in the **Run** menu.
+
+`locomo-quick` samples from two conversations (`conv-26`, `conv-42`), so its five questions differ from the
+command-line example above; both are fine first checks.
+
+### How many questions, and when
+
 | Step | When | Command | Questions | First time | Again (memory built) |
 |---|---|---|---|---|---|
 | 1. Dry run, free | After changing evaluation code, before spending anything | `uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml` | 20 | free, about a minute | free |
