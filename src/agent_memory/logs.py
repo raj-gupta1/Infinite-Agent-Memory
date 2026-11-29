@@ -9,7 +9,8 @@ afterwards:
 What is logged: one summary line per dreaming run, background jobs (start,
 finish, failure with traceback), failed model calls in the API, evaluation
 progress, and the server's own errors. Never prompts, answers or keys: only
-ids, counts and error messages.
+ids, counts and error messages. Provider errors can echo a (masked) key back,
+so every line is passed through redact() before it is written.
 
     AGENT_MEMORY_LOG_DIR    folder for agent-memory.log (default: logs; "none" = stderr only)
     AGENT_MEMORY_LOG_LEVEL  DEBUG, INFO (default), WARNING, ...
@@ -20,12 +21,27 @@ from __future__ import annotations
 import logging
 import logging.handlers
 import os
+import re
 import sys
 from pathlib import Path
 
 LOG_FILE = "agent-memory.log"
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 _MARK = "_agent_memory_handler"  # tags our handlers so setup is idempotent
+
+# Logs and run folders are committed to git, so key-like strings never reach them. Provider errors can echo a
+# masked key back, e.g. OpenAI's 401 "Incorrect API key provided: sk-proj-***abcd".
+_KEY_LIKE = re.compile(r"\bsk-[A-Za-z0-9_*\-]{8,}")
+
+
+def redact(text: str) -> str:
+    """Replace API-key-like strings (sk-..., including masked ones) before anything is written."""
+    return _KEY_LIKE.sub("sk-[redacted]", text)
+
+
+class RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
 
 
 def log_path() -> Path | None:
@@ -40,7 +56,7 @@ def setup_logging(*, stderr: bool = True) -> Path | None:
     ours = logging.getLogger("agent_memory")
     ours.setLevel(level)
     ours.propagate = False
-    formatter = logging.Formatter(FORMAT)
+    formatter = RedactingFormatter(FORMAT)
     path = log_path()
     handlers: list[logging.Handler] = []
     if path is not None:

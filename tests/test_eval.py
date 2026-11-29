@@ -219,6 +219,7 @@ class FakeMem0:
 
     def __init__(self, config):
         self.config, self.items = config, []
+        Path(config["vector_store"]["config"]["path"]).mkdir(parents=True, exist_ok=True)  # as Mem0's on-disk Qdrant does
         FakeMem0.instances.append(self)
 
     def add(self, messages, *, user_id, metadata=None, infer=True):
@@ -422,6 +423,23 @@ def test_partial_runs_get_their_own_name_and_exact_questions(dataset_file, tmp_p
     assert [q.question_id for q in chosen] == [every[1], every[0]]  # in the order given, once each
     with pytest.raises(ValueError, match="unknown question ids"):
         prepare(base.partial(question_ids=["nope"]))
+    # only some memories (LoCoMo conversations): here one memory per question
+    keys = [q.memory_key for q in load_questions(dataset_file)][:2]
+    some = base.partial(conversations=keys)
+    assert some.name == "-".join(["locomo", *keys, "n200"])
+    assert sorted(q.memory_key for q in prepare(some)[0]) == sorted(keys)
+    with pytest.raises(ValueError, match="unknown conversations"):
+        prepare(base.partial(conversations=["conv-999"]))
+
+
+def test_plan_estimates_memory_builds_from_measured_builds(dataset_file, tmp_path):
+    from agent_memory.eval.run import BUILD_INPUT_PER_HISTORY_TOKEN
+
+    config = EvalConfig.load(None, name="p", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+    history = sum(q.haystack_tokens() for q in {q.memory_key: q for q in load_questions(dataset_file)}.values())
+    assert plan(config)["estimated_input_tokens"]["memory build (dreamed, once per memory)"] == history * BUILD_INPUT_PER_HISTORY_TOKEN
+    assert plan(config)["run_name"] == "p"
 
 
 def test_cli_runs_a_few_questions_by_id(dataset_file, tmp_path):
@@ -435,3 +453,67 @@ def test_cli_runs_a_few_questions_by_id(dataset_file, tmp_path):
     runs = [p.parent.name for p in (tmp_path / "runs").glob("*/results.json")]
     assert len(runs) == 1 and runs[0].startswith("tiny-all-q")
     assert json.loads((tmp_path / "runs" / runs[0] / "results.json").read_text())["questions"] == 1
+
+
+def test_a_build_summary_without_its_database_is_rebuilt(dataset_file, tmp_path):
+    """Build summaries (.json) can be committed while databases (.db) are not: a fresh clone must rebuild."""
+    config = EvalConfig.load(None, name="b", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+    run(config, progress=lambda _: None)
+    assert plan(config)["dreamed_builds_pending"] == 0
+    for db in (config.memory_dir / "dreamed").glob("*.db"):
+        db.unlink()  # what a clone has: the summaries, no databases
+    assert plan(config)["dreamed_builds_pending"] > 0
+    fresh = EvalConfig.load(None, **{**config.as_dict(), "name": "b2"})
+    run(fresh, progress=lambda _: None)
+    assert all(p.with_suffix(".db").exists() for p in (config.memory_dir / "dreamed").glob("*.json"))
+
+
+def test_the_app_log_redacts_key_like_strings(tmp_path, monkeypatch):
+    import logging
+
+    from agent_memory.logs import setup_logging
+
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", str(tmp_path / "logs"))
+    path = setup_logging(stderr=False)
+    logging.getLogger("agent_memory.test").warning("401 Incorrect API key provided: sk-proj-%sphoA", "*" * 30)
+    for h in logging.getLogger("agent_memory").handlers:
+        h.flush()
+    text = path.read_text()
+    assert "sk-[redacted]" in text and "phoA" not in text
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", "none")
+    setup_logging(stderr=False)
+
+
+def test_an_offline_rehearsal_cannot_write_into_a_real_runs_folder(dataset_file, tmp_path):
+    config = EvalConfig.load(None, name="same", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["no-memory"])
+    run(config, progress=lambda _: None)
+    manifest = config.run_dir / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["config"]["llm"] = "openai"  # the folder holds a real run with the same questions and model
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="another backend"):
+        run(config, progress=lambda _: None)
+
+
+def test_cli_finds_configs_by_name_and_refuses_unknown_ones(tmp_path, monkeypatch, capsys):
+    from agent_memory.cli import DEFAULT_EVAL_CONFIG, main, resolve_eval_config
+
+    root = Path(__file__).parent.parent
+    monkeypatch.chdir(root)
+    assert resolve_eval_config("locomo-5") == Path("evals/locomo-5.toml")
+    assert resolve_eval_config("evals/locomo-5.toml") == Path("evals/locomo-5.toml")
+    assert EvalConfig.load(resolve_eval_config("locomo-5")).n == 5
+    # a typo is an error, never a silent fallback to the default (expensive) run
+    assert main(["eval", "plan", "--config", "locomo-typo"]) == 2
+    assert "no eval config 'locomo-typo'" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path)  # outside the project folder only the default may be missing
+    assert resolve_eval_config(DEFAULT_EVAL_CONFIG) is None
+
+
+def test_locomo_5_is_five_questions_one_per_type_from_one_conversation():
+    root = Path(__file__).parent.parent
+    config = EvalConfig.load(root / "evals" / "locomo-5.toml")
+    assert config.n == 5 and config.conversations == ["conv-26"] and "mem0" not in config.systems
+    assert config.llm == "openai" and config.name == "locomo-5"

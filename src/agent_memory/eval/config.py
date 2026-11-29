@@ -21,6 +21,8 @@ class EvalConfig:
     seed: int = 7
     types: list[str] = field(default_factory=list)  # empty = every type
     question_ids: list[str] = field(default_factory=list)  # exact questions (overrides n and types); empty = sample
+    # only questions on these memories (LoCoMo conversations, e.g. conv-26): fewer memories to build
+    conversations: list[str] = field(default_factory=list)
     systems: list[str] = field(default_factory=lambda: ["no-memory", "full-context", "rag-turns", "ours"])
     reference: str = "ours"  # the system significance tests compare against
     # models
@@ -58,8 +60,8 @@ class EvalConfig:
             raise ValueError(f"unknown systems: {', '.join(bad)} (known: {', '.join(ALL_SYSTEMS)})")
         return config
 
-    def partial(self, *, n: int | None = None, types: list[str] | None = None,
-                question_ids: list[str] | None = None, name: str | None = None) -> "EvalConfig":
+    def partial(self, *, n: int | None = None, types: list[str] | None = None, question_ids: list[str] | None = None,
+                conversations: list[str] | None = None, name: str | None = None) -> "EvalConfig":
         """The same config on fewer questions, saved under its own run name (a run folder keeps one sample):
         locomo-n10, locomo-temporal-n5, locomo-q1a2b3c. Memory builds are shared with every run on the
         same data and model, so a partial run reuses (and leaves behind) builds the full run needs."""
@@ -70,6 +72,8 @@ class EvalConfig:
             changes["types"] = types
         if question_ids:
             changes["question_ids"] = question_ids
+        if conversations:
+            changes["conversations"] = conversations
         if not changes:
             return replace(self, name=name) if name else self
         if not name:
@@ -79,7 +83,7 @@ class EvalConfig:
             if question_ids:
                 name = f"{base}-q{hashlib.sha256(','.join(question_ids).encode()).hexdigest()[:6]}"
             else:
-                name = "-".join([base, *(types or []), f"n{changes.get('n', self.n) or 'all'}"])
+                name = "-".join([base, *(conversations or []), *(types or []), f"n{changes.get('n', self.n) or 'all'}"])
         return replace(self, name=name, **changes)
 
     @property

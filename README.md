@@ -14,7 +14,7 @@ Persistent, provenance-first memory for LLM agents:
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Dreaming agent explainer (open in a browser): [docs/dreaming-agent.html](docs/dreaming-agent.html)
-- Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge; pipeline built, real run pending)
+- Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge), [how many questions to run, and when](#evaluating-how-many-questions-and-when), current results in [docs/RESULTS.md](docs/RESULTS.md), next steps in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md)
 
 ## Run it locally
 
@@ -225,6 +225,108 @@ recent turns.
   fit waits for the next run. Each run stores a one-line summary (inputs expected and processed, failures,
   tokens used) and logs it.
 
+## Evaluating: how many questions, and when
+
+Each step up costs more, so start small and go up only when the step below passes. Commands run from the project
+folder; each asks before spending (`--yes` skips the question), and `eval plan` with the same options shows the
+size, the token estimate and the run name without calling a model. Step-by-step setup (key, console, watching a
+run): [EVAL.md](EVAL.md#testing-on-your-machine-step-by-step). Current results: [docs/RESULTS.md](docs/RESULTS.md).
+
+### Your first evaluation: 5 questions
+
+Five LoCoMo questions (one of each type) from one conversation, answered by four systems and graded by the judge.
+About 460k input tokens and 20 to 25 minutes the first time (most of it building memory for that conversation
+once); about 180k tokens and 2 to 3 minutes after that.
+
+**Before you start** (once): `uv sync`, then put your key in `.env` in the project folder (the folder with
+`evals/` and `pyproject.toml`): `OPENAI_API_KEY=sk-...`. Run every command below from that folder.
+
+**One command**
+
+```bash
+uv run agent-memory eval run --config locomo-5
+```
+
+It prints the plan (questions, token estimate), asks before spending (`--yes` skips the question), shows progress
+as it goes and prints the report at the end. Results land in `runs/locomo-5/`. The config is
+[evals/locomo-5.toml](evals/locomo-5.toml).
+
+**Step by step, from the command line**
+
+```bash
+# 1. Free rehearsal of the whole pipeline (offline stub model, no key, about a minute)
+uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml
+
+# 2. See what the real run will do: questions, run name, token estimate. No model calls.
+uv run agent-memory eval plan --config locomo-5
+
+# 3. Run it (asks before spending; add --yes to skip the question)
+uv run agent-memory eval run --config locomo-5
+
+# 4. In a second terminal, watch it (Ctrl+C stops watching, not the run)
+tail -F runs/locomo-5/run.log
+
+# 5. Read the results, then save them in git
+cat runs/locomo-5/report.md
+git add runs/locomo-5 && git commit -m "Eval: locomo-5 results"
+```
+
+`locomo-5` is the same as `--config locomo --conversations conv-26 --n 5 --systems no-memory,full-context,rag-turns,ours`
+(saved as `runs/locomo-conv-26-n5` instead). The run is saved in `runs/locomo-5/`: `report.md` (the tables), `results.json`, every answer
+(`raw/<system>.jsonl`), every verdict (`grades/<system>.jsonl`) and both logs. If it stops (Ctrl+C, a lost
+connection, an API error), run step 3 again: it skips what is done and retries what failed. Other ways to pick
+five questions: `--n 5` alone (five conversations to build, so dearer the first time), `--types temporal --n 5`,
+or `--questions conv-26-q53,conv-42-q252,...` for exact ids.
+
+**From the console (UI)**
+
+1. Start the server from the project folder: `uv run agent-memory serve`. (Started from another folder it finds
+   no `.env`, configs or results; its terminal says so.)
+2. Open <http://127.0.0.1:8000/ui/#/eval>. Use the **You** profile (switch at the bottom left of the sidebar);
+   the **Demo · Kalki** profile only has free practice runs.
+3. Under **Run an evaluation**, pick `locomo-quick`, type `5` in **questions**, and click **Plan and estimate**: it
+   shows the questions by type, the token estimate and the run name (`runs/locomo-quick-n5`).
+4. Click **Run** and confirm. While it runs, **Results** shows it live: answered, failed and graded per system,
+   accuracy so far, the run log and all logs, refreshed every few seconds. A run started from the command line
+   shows there live as well.
+5. When it finishes, the page switches to the full results (accuracy by type, comparison with ours, citations,
+   latency and tokens); **Logs** under them has the saved logs. Pick other runs in the **Run** menu.
+
+`locomo-quick` samples from two conversations (`conv-26`, `conv-42`), so its five questions differ from
+`locomo-5`'s; both are fine first checks. The console also lists `locomo-5` itself: pick it and click **Run** for
+exactly the command-line run.
+
+### How many questions, and when
+
+| Step | When | Command | Questions | First time | Again (memory built) |
+|---|---|---|---|---|---|
+| 1. Dry run, free | After changing evaluation code, before spending anything | `uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml` | 20 | free, about a minute | free |
+| 2. Exact questions | After fixing a specific failure: rerun just those questions | `uv run agent-memory eval run --config evals/locomo.toml --questions conv-26-q53,conv-42-q252 --systems ours` | 1 to 5 | plus 20 min and about 0.35M tokens per conversation not built yet | about 15k input tokens and 10 to 20 s per question |
+| 3. Quick check | After any change to answering, retrieval or dreaming | `uv run agent-memory eval run --config evals/locomo-quick.toml` | 10, from 2 conversations | about 1.0M input tokens, 20 to 25 min | about 0.4M, 2 to 3 min |
+| 4. Medium | Before saying one system or setting is better | `uv run agent-memory eval run --config evals/locomo.toml --n 50 --systems no-memory,full-context,rag-turns,ours` | 50 | about 5.4M, about an hour | about 2M, 5 to 10 min |
+| 5. Full | For numbers you report (README, a presentation) | `uv sync --extra compare`, then `uv run agent-memory eval run --config evals/locomo.toml` | 200 (with Mem0) | about 12.8M, 1.5 to 2 hours | about 9M, 30 to 45 min |
+
+Rules of thumb:
+
+- **Small runs find bugs, they do not rank systems.** With 10 questions, one answer is 10 points. Read the
+  failures (`runs/<name>/report.md`, `grades/<system>.jsonl`) rather than the percentages. Claim a difference
+  only from 50 or more questions, and check the report's McNemar p and confidence interval.
+- **Memory builds dominate a first run** (12 to 19 minutes and about 0.35M input tokens per LoCoMo
+  conversation) and are cached in `runs/_memory/`, shared by every run on the same data and model. The
+  databases there (`.db`) are not in git, so each machine builds its own once (a build summary pulled from git
+  without its database counts as not built). `--conversations conv-26,conv-42` keeps a run to
+  conversations already built.
+- **`full-context` is the most expensive baseline** (about half the answer tokens: it sends the whole
+  conversation every time). Leave it out of routine checks (`--systems rag-turns,ours`) and keep it for steps
+  4 and 5.
+- **Partial runs get their own folder** (`locomo-n50`, `locomo-temporal-n5`, `locomo-q1a2b3c`), so they never mix
+  with the full run. Commit the folder when it finishes: `git add runs/<name>`.
+- **LongMemEval is far bigger**: every question has its own 115k-token history to build (about 126M input tokens
+  for 60 questions). Use a small `--n` until build cost comes down ([docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md)).
+
+Times are estimates from the first real runs with `gpt-5.5` (builds run four at a time); token figures come from
+`eval plan`, calibrated on measured builds.
+
 ## Web console
 
 A chat app served by the API at `/ui` (how to start it: [Run it locally](#run-it-locally)). It is a plain
@@ -388,7 +490,7 @@ with MemorySystem(Settings.from_env()) as memory:
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID] [--pipeline]` | Each claim with its source turns, session dates and derived notes; `--pipeline` adds every step with its timing |
-| `eval plan\|run\|report\|download [--config F] [--name N] [--n N] [--systems A,B]` | LongMemEval: estimate, run (answer, grade, report; resumable), or rebuild a report. See [EVAL.md](EVAL.md) |
+| `eval plan\|run\|report\|download [--config F\|NAME] [--name N] [--n N] [--types A,B] [--questions ID,ID] [--conversations C,C] [--systems A,B]` | LongMemEval or LoCoMo: estimate, run (answer, grade, report; resumable), or rebuild a report. `--n`, `--types`, `--questions` and `--conversations` run part of a config under its own name. See [how many to run](#evaluating-how-many-questions-and-when) |
 | `skills list\|show\|approve\|reject\|sync [NAME\|ID] [--user U] [--all]` | Procedural memory: built-in and learned skills, their source notes and gate reports; approve or reject pending proposals |
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `forget --user U [--session S] [--yes]` | Delete a session or a user and everything derived from it (a dry run unless `--yes`) |
@@ -422,7 +524,7 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 
 ### Logs
 
-The server and every command write to the terminal and to `logs/agent-memory.log` (git-ignored, rotated at
+The server and every command write to the terminal and to `logs/agent-memory.log` (committed to git, rotated at
 5 MB, five old files kept). Follow it live with:
 
 ```bash
@@ -431,7 +533,8 @@ tail -f logs/agent-memory.log
 
 It records server start and stop, background jobs (start, finish, failure with traceback), model calls that
 fail or are refused (with the request id that the API's error reply also carries), one summary line per
-dreaming run, and evaluation progress. It holds ids, counts and error messages, never prompts, answers or keys.
+dreaming run, and evaluation progress. It holds ids, counts and error messages, never prompts, answers or keys
+(anything shaped like an API key, even a masked one echoed back by a provider, is redacted before it is written).
 Each evaluation run also keeps its own `runs/<name>/run.log` beside its results (see [EVAL.md](EVAL.md)).
 
 ## Input format
@@ -486,13 +589,14 @@ src/agent_memory/
   api/                 HTTP API (FastAPI): schemas, routers per resource, problem+json errors, auth, jobs,
                        server-sent events (streaming.py)
   ui/                  web console (static HTML, CSS and JS; a client of the API)
-  eval/                LongMemEval: dataset, systems, grader, metrics, statistics, runs, reports
+  eval/                LongMemEval and LoCoMo: dataset, systems, grader, metrics, statistics, runs, reports
   app.py               composition root (MemorySystem) + parallel runner for many users
   cli.py               thin command-line layer over MemorySystem
 skills/                built-in skills (one SKILL.md per skill)
-evals/                 evaluation configs (TOML): main run, ablations, offline smoke test
+evals/                 evaluation configs (TOML): full runs, quick check, ablations, offline smoke tests
 scripts/demo.py        scripted walkthrough (separate processes, one database)
-docs/                  architecture notes, diagrams, API.md, openapi.json
+docs/                  architecture notes, diagrams, API.md, openapi.json, RESULTS.md, IMPROVEMENTS.md
+runs/                  evaluation results, one folder per run (answers, grades, report, logs); memory databases git-ignored
 examples/              sample sessions
 tests/                 offline test suite
 ```
@@ -518,8 +622,10 @@ tests/                 offline test suite
 - An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra tool rounds, plus one grounding call
   (low effort) unless `AGENT_MEMORY_VERIFY_CLAIMS=0`.
 - `dream` prints token usage per route, including cache reads, so real costs show up as you run.
-- `agent-memory eval plan` estimates the tokens of a benchmark run before anything is spent (about 20M input
-  tokens for the 60-question LongMemEval run). Measured figures will be in [EVAL.md](EVAL.md).
+- `agent-memory eval plan` estimates the tokens of a benchmark run before anything is spent. Measured on the
+  first real runs: building memory for one LoCoMo conversation takes 12 to 19 minutes and about 0.35M input
+  tokens; an answer from ours takes about 10 s and 15k input tokens. Details in
+  [docs/RESULTS.md](docs/RESULTS.md#time-and-cost).
 
 ## Branches
 

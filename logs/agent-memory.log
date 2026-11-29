@@ -1,0 +1,97 @@
+2026-11-29 13:41:59,113 INFO    agent_memory.api: server started: backend openai, model gpt-5.5, database .memory/memory.db, log file logs/agent-memory.log
+2026-11-29 13:41:59,116 INFO    uvicorn.error: Application startup complete.
+2026-11-29 13:41:59,116 INFO    uvicorn.error: Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+2026-11-29 14:04:11,482 INFO    uvicorn.error: Shutting down
+2026-11-29 14:04:11,583 INFO    uvicorn.error: Waiting for application shutdown.
+2026-11-29 14:04:11,584 INFO    agent_memory.api: server stopping
+2026-11-29 14:04:11,584 INFO    uvicorn.error: Application shutdown complete.
+2026-11-29 14:04:11,584 INFO    uvicorn.error: Finished server process [21390]
+2026-11-29 17:00:26,437 INFO    agent_memory.eval: [openai-check] started run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29 17:00:26,707 INFO    agent_memory.eval: [openai-check] answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29 17:00:27,562 WARNING agent_memory.eval: [openai-check] answer failed for no-memory/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:27,619 WARNING agent_memory.eval: [openai-check] answer failed for no-memory/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:27,627 WARNING agent_memory.eval: [openai-check] answer failed for no-memory/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:27,691 WARNING agent_memory.eval: [openai-check] answer failed for no-memory/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,003 WARNING agent_memory.eval: [openai-check] answer failed for full-context/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,055 WARNING agent_memory.eval: [openai-check] answer failed for full-context/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,086 WARNING agent_memory.eval: [openai-check] answer failed for full-context/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,093 WARNING agent_memory.eval: [openai-check] answer failed for full-context/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,836 WARNING agent_memory.eval: [openai-check] answer failed for rag-turns/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,837 WARNING agent_memory.eval: [openai-check] answer failed for rag-turns/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:28,839 WARNING agent_memory.eval: [openai-check] answer failed for rag-turns/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,301 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-26-q53: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,301 INFO    agent_memory.eval: [openai-check] answered 1/5: conv-26-q53
+2026-11-29 17:00:29,316 WARNING agent_memory.eval: [openai-check] answer failed for rag-turns/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,330 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-42-q11: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,331 INFO    agent_memory.eval: [openai-check] answered 2/5: conv-42-q11
+2026-11-29 17:00:29,357 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-44-q44: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,357 INFO    agent_memory.eval: [openai-check] answered 3/5: conv-44-q44
+2026-11-29 17:00:29,597 WARNING agent_memory.eval: [openai-check] answer failed for no-memory/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,701 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-42-q252: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:29,702 INFO    agent_memory.eval: [openai-check] answered 4/5: conv-42-q252
+2026-11-29 17:00:29,967 WARNING agent_memory.eval: [openai-check] answer failed for full-context/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:30,433 WARNING agent_memory.eval: [openai-check] answer failed for rag-turns/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:30,787 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-48-q176: AuthenticationError: Error code: 401 - Incorrect API key provided: sk-[redacted]. You can find your API key at https://platform.openai.com/account/api-keys. (retried on the next run)
+2026-11-29 17:00:30,787 INFO    agent_memory.eval: [openai-check] answered 5/5: conv-48-q176
+2026-11-29 17:00:30,788 INFO    agent_memory.eval: [openai-check] grading: 0 answers with gpt-5.5
+2026-11-29 17:00:30,814 INFO    agent_memory.eval: [openai-check] finished: no-memory n/a, full-context n/a, rag-turns n/a, ours n/a; saved runs/openai-check/results.json and runs/openai-check/report.md
+2026-11-29 17:01:55,735 INFO    agent_memory.eval: [openai-check] resumed run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29 17:01:55,965 INFO    agent_memory.eval: [openai-check] answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29 17:07:18,748 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 129, "confirmed": 20, "conflicts": 1, "relations": 319, "sessions": 19, "superseded": 7}, "core_version": null, "estimated_tokens": 36713, "failures": 0, "inputs": "sessions", "inputs_expected": 19, "inputs_processed": 19, "kind": "light", "rejected": 0, "run_id": "light-3922c8a2ec", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 91984}
+2026-11-29 17:08:54,800 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-26-q53: BadRequestError: Error code: 400 - Function tools with reasoning_effort are not supported for gpt-5.5 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'. (retried on the next run)
+2026-11-29 17:08:54,801 INFO    agent_memory.eval: [openai-check] answered 1/5: conv-26-q53
+2026-11-29 17:10:50,265 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 178, "confirmed": 26, "relations": 440, "sessions": 29, "superseded": 7}, "core_version": null, "estimated_tokens": 50395, "failures": 0, "inputs": "sessions", "inputs_expected": 29, "inputs_processed": 29, "kind": "light", "rejected": 0, "run_id": "light-13737dce6e", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 140312}
+2026-11-29 17:11:16,102 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 168, "confirmed": 27, "relations": 446, "sessions": 28, "superseded": 9}, "core_version": null, "estimated_tokens": 52862, "failures": 0, "inputs": "sessions", "inputs_expected": 28, "inputs_processed": 28, "kind": "light", "rejected": 0, "run_id": "light-7f0e6c2a1e", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 146690}
+2026-11-29 17:12:50,483 WARNING agent_memory.eval: [openai-check] answer failed for ours/conv-42-q11: BadRequestError: Error code: 400 - Function tools with reasoning_effort are not supported for gpt-5.5 in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'. (retried on the next run)
+2026-11-29 17:12:50,485 INFO    agent_memory.eval: [openai-check] answered 2/5: conv-42-q11
+2026-11-29 17:13:28,660 INFO    agent_memory.eval: [openai-check] resumed run openai-check: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check
+2026-11-29 17:13:28,934 INFO    agent_memory.eval: [openai-check] answering: 5 of 5 questions pending, systems: no-memory, full-context, rag-turns, ours
+2026-11-29 17:21:03,005 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 118, "confirmed": 21, "relations": 364, "sessions": 19, "superseded": 9}, "core_version": null, "estimated_tokens": 36713, "failures": 0, "inputs": "sessions", "inputs_expected": 19, "inputs_processed": 19, "kind": "light", "rejected": 0, "run_id": "light-fda109f665", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 103365}
+2026-11-29 17:24:06,116 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 178, "confirmed": 16, "relations": 506, "sessions": 29, "superseded": 9}, "core_version": null, "estimated_tokens": 50395, "failures": 0, "inputs": "sessions", "inputs_expected": 29, "inputs_processed": 29, "kind": "light", "rejected": 0, "run_id": "light-ff5de90011", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 148713}
+2026-11-29 17:24:29,941 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 175, "confirmed": 30, "relations": 518, "sessions": 28, "superseded": 11}, "core_version": null, "estimated_tokens": 52862, "failures": 0, "inputs": "sessions", "inputs_expected": 28, "inputs_processed": 28, "kind": "light", "rejected": 0, "run_id": "light-4898fc6860", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 154637}
+2026-11-29 17:25:33,314 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"checked": 28, "corrected": 15, "pages": 2, "skills_proposed": 2, "skills_rejected": 2, "verified": 13}, "core_version": 1, "estimated_tokens": 31264, "failures": 0, "inputs": "notes", "inputs_expected": 28, "inputs_processed": 28, "kind": "deep", "rejected": 0, "run_id": "deep-0926bb9317", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 193462}
+2026-11-29 17:25:43,053 INFO    agent_memory.eval: [openai-check] answered 1/5: conv-26-q53
+2026-11-29 17:29:35,551 INFO    agent_memory.api: server started: backend openai, model gpt-5.5, database .memory/memory.db, log file logs/agent-memory.log
+2026-11-29 17:29:35,555 INFO    uvicorn.error: Application startup complete.
+2026-11-29 17:29:35,556 INFO    uvicorn.error: Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+2026-11-29 17:32:24,489 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"checked": 34, "corrected": 16, "pages": 7, "skills_activated": 2, "skills_proposed": 4, "skills_rejected": 2, "verified": 18}, "core_version": 1, "estimated_tokens": 46302, "failures": 0, "inputs": "notes", "inputs_expected": 34, "inputs_processed": 34, "kind": "deep", "rejected": 0, "run_id": "deep-3b42c022a9", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 361691}
+2026-11-29 17:32:38,790 INFO    agent_memory.eval: [openai-check] answered 2/5: conv-44-q44
+2026-11-29 17:32:42,418 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"checked": 48, "corrected": 18, "pages": 2, "skills_activated": 3, "skills_proposed": 4, "skills_rejected": 1, "verified": 30}, "core_version": 1, "estimated_tokens": 50604, "failures": 0, "inputs": "notes", "inputs_expected": 48, "inputs_processed": 48, "kind": "deep", "rejected": 0, "run_id": "deep-2da448eaaf", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 368062}
+2026-11-29 17:32:51,591 INFO    agent_memory.eval: [openai-check] answered 3/5: conv-42-q11
+2026-11-29 17:33:01,682 INFO    agent_memory.eval: [openai-check] answered 4/5: conv-42-q252
+2026-11-29 17:34:22,534 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"added": 202, "confirmed": 23, "relations": 552, "sessions": 30, "superseded": 10}, "core_version": null, "estimated_tokens": 52648, "failures": 0, "inputs": "sessions", "inputs_expected": 30, "inputs_processed": 30, "kind": "light", "rejected": 0, "run_id": "light-19754eafde", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 148512}
+2026-11-29 17:39:50,002 INFO    agent_memory.dreaming: dream run {"budget_exhausted": false, "changes": {"checked": 35, "corrected": 20, "pages": 4, "skills_activated": 1, "skills_proposed": 2, "skills_rejected": 1, "verified": 15}, "core_version": 1, "estimated_tokens": 41588, "failures": 0, "inputs": "notes", "inputs_expected": 35, "inputs_processed": 35, "kind": "deep", "rejected": 0, "run_id": "deep-3ea002ac34", "skipped_for_budget": 0, "token_budget": 0, "tokens_used": 211685}
+2026-11-29 17:39:54,799 INFO    agent_memory.eval: [openai-check] answered 5/5: conv-48-q176
+2026-11-29 17:39:54,800 INFO    agent_memory.eval: [openai-check] grading: 20 answers with gpt-5.5
+2026-11-29 17:39:59,275 INFO    agent_memory.eval: [openai-check] finished: no-memory 20.0%, full-context 80.0%, rag-turns 80.0%, ours 40.0%; saved runs/openai-check/results.json and runs/openai-check/report.md
+2026-11-29 17:42:07,030 INFO    uvicorn.error: Shutting down
+2026-11-29 17:42:07,132 INFO    uvicorn.error: Waiting for application shutdown.
+2026-11-29 17:42:07,132 INFO    agent_memory.api: server stopping
+2026-11-29 17:42:07,132 INFO    uvicorn.error: Application shutdown complete.
+2026-11-29 17:42:07,132 INFO    uvicorn.error: Finished server process [65870]
+2026-11-29 17:42:22,721 INFO    agent_memory.api: server started: backend openai, model gpt-5.5, database .memory/memory.db, log file logs/agent-memory.log
+2026-11-29 17:42:22,724 INFO    uvicorn.error: Application startup complete.
+2026-11-29 17:42:22,725 INFO    uvicorn.error: Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+2026-11-29 17:48:05,927 INFO    uvicorn.error: Shutting down
+2026-11-29 17:48:06,028 INFO    uvicorn.error: Waiting for application shutdown.
+2026-11-29 17:48:06,029 INFO    agent_memory.api: server stopping
+2026-11-29 17:48:06,029 INFO    uvicorn.error: Application shutdown complete.
+2026-11-29 17:48:06,029 INFO    uvicorn.error: Finished server process [69332]
+2026-11-29 17:48:57,228 INFO    agent_memory.eval: [fix-check-grounding] started run fix-check-grounding: 2 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/fix-check-grounding
+2026-11-29 17:48:57,441 INFO    agent_memory.eval: [fix-check-grounding] answering: 2 of 2 questions pending, systems: ours
+2026-11-29 17:49:07,608 INFO    agent_memory.eval: [fix-check-grounding] answered 1/2: conv-26-q53
+2026-11-29 17:49:08,917 INFO    agent_memory.eval: [fix-check-grounding] answered 2/2: conv-42-q252
+2026-11-29 17:49:08,918 INFO    agent_memory.eval: [fix-check-grounding] grading: 2 answers with gpt-5.5
+2026-11-29 17:49:10,285 INFO    agent_memory.eval: [fix-check-grounding] finished: ours 100.0%; saved runs/fix-check-grounding/results.json and runs/fix-check-grounding/report.md
+2026-11-29 17:56:03,314 INFO    agent_memory.eval: [openai-check-ours-after-fix] started run openai-check-ours-after-fix: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check-ours-after-fix
+2026-11-29 17:56:03,619 INFO    agent_memory.eval: [openai-check-ours-after-fix] answering: 5 of 5 questions pending, systems: ours
+2026-11-29 17:56:10,678 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 1/5: conv-26-q53
+2026-11-29 17:56:13,639 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 2/5: conv-44-q44
+2026-11-29 17:56:14,681 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 3/5: conv-48-q176
+2026-11-29 17:56:16,662 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 4/5: conv-42-q11
+2026-11-29 17:56:18,561 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 5/5: conv-42-q252
+2026-11-29 17:56:18,562 INFO    agent_memory.eval: [openai-check-ours-after-fix] grading: 5 answers with gpt-5.5
+2026-11-29 17:56:20,163 INFO    agent_memory.eval: [openai-check-ours-after-fix] finished: ours 80.0%; saved runs/openai-check-ours-after-fix/results.json and runs/openai-check-ours-after-fix/report.md
+2026-11-29 18:00:42,535 INFO    agent_memory.api: server started: backend openai, model gpt-5.5, database .memory/memory.db, log file logs/agent-memory.log
+2026-11-29 18:00:42,539 INFO    uvicorn.error: Application startup complete.
+2026-11-29 18:00:42,540 INFO    uvicorn.error: Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)

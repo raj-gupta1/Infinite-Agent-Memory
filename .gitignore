@@ -12,8 +12,5 @@ build/
 *.db-shm
 .memory/
 # evaluation runs are committed (results are the record); memory builds are large and rebuildable
-runs/_memory/
-runs/*/.running
-logs/
 .env
 data/
