@@ -46,6 +46,10 @@ Express every change as an operation:
 - supersede: this session updates or contradicts an existing note; give the existing note_id and the new text.
 - confirm: this session restates an existing note without changing it.
 - retract: this session shows an existing note was wrong and there is nothing to replace it with.
+- conflict: this session disagrees with an existing note and nothing shows which is right (for example two
+  different dates for the same event, with no sign that the plan changed). Give the existing note_id and the
+  new statement as text. Both notes are kept and shown as conflicting until a later session settles it. Use
+  supersede instead when the session says something changed or corrects an earlier statement.
 Every operation cites the ids of the turns in THIS session that support it. Use the entity name already used
 by existing notes when it is the same entity. Return an empty list if nothing is worth remembering.
 
@@ -71,8 +75,8 @@ RELATION_SCHEMA = {
 OPERATION_SCHEMA = {
     "type": "object",
     "properties": {
-        "op": {"type": "string", "enum": ["add", "supersede", "confirm", "retract"]},
-        "note_id": {"type": "string", "description": "existing note id for supersede/confirm/retract, else empty"},
+        "op": {"type": "string", "enum": ["add", "supersede", "confirm", "retract", "conflict"]},
+        "note_id": {"type": "string", "description": "existing note id for supersede/confirm/retract/conflict, else empty"},
         "entity": {"type": "string", "description": "who or what the note is about"},
         "kind": {"type": "string", "enum": NOTE_KINDS},
         "text": {"type": "string", "description": "the note, self-contained; empty for confirm/retract"},
@@ -122,8 +126,10 @@ PAGE_INSTRUCTIONS = MEMORY_PURPOSE + """
 Write the memory page for one entity from its notes. The page is what the assistant reads to get the whole
 picture of this entity at once, so lead with the current state, then the history in date order. Use only
 the notes given. After every statement, cite the note ids it rests on in square brackets, like [N12]. When a
-note was superseded, keep its history short ("planned for Feb 28 [N3], moved to Mar 15 [N9]"). Keep the page
-under 300 words."""
+note was superseded, keep its history short ("planned for Feb 28 [N3], moved to Mar 15 [N9]"). When notes
+are marked as conflicting with each other, do not choose between them: write one line that starts with
+"CONFLICT:" and gives both versions with their dates and note ids, so the reader asks instead of guessing.
+Keep the page under 300 words."""
 
 PAGE_SCHEMA = {
     "type": "object",
@@ -140,8 +146,9 @@ Write the injected context: a short briefing loaded at the start of every sessio
 they say anything. It is the only memory the assistant sees without searching, and it costs tokens in every
 session, so include only what is useful in most conversations: who the user is, standing preferences and
 instructions, the current state of things that are ongoing, and an index of the entities that have memory
-pages (so the assistant knows what it can look up). Leave detail to the pages. Cite note ids in square
-brackets after each line, like [N4]. Stay within the word limit given."""
+pages (so the assistant knows what it can look up). Leave detail to the pages. If a note you include is
+marked as conflicting with another, write it as a "CONFLICT:" line that gives both versions. Cite note ids in
+square brackets after each line, like [N4]. Stay within the word limit given."""
 
 CORE_SCHEMA = {
     "type": "object",

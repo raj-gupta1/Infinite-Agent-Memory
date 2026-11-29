@@ -229,7 +229,9 @@ async function showNote(id, event, user = state.user) {
 
 function statusTags(n) {
   return [h('span', { class: `tag ${n.status === 'active' ? 'good' : 'bad'}` }, n.status), ' ',
-    h('span', { class: `tag ${n.confidence === 'verified' ? 'acc' : 'warn'}` }, n.confidence)];
+    h('span', { class: `tag ${n.confidence === 'verified' ? 'acc' : 'warn'}` }, n.confidence),
+    ...((n.conflicts_with || []).length ? [' ', h('span', { class: 'tag warn', title: 'Memory holds two versions and the transcripts do not show which is right' },
+      `conflicts with ${n.conflicts_with.join(', ')}`)] : [])];
 }
 
 /* ================================================================== pipeline timeline */
@@ -424,7 +426,7 @@ function countBy(items, key) {
 
 function statsLine(s) {
   if (!s) return '';
-  const keys = ['sessions', 'added', 'superseded', 'confirmed', 'retracted', 'relations', 'checked', 'verified', 'corrected', 'unsupported', 'pages', 'skills_proposed', 'skills_activated'];
+  const keys = ['sessions', 'added', 'superseded', 'confirmed', 'retracted', 'conflicts', 'relations', 'checked', 'verified', 'corrected', 'unsupported', 'pages', 'skills_proposed', 'skills_activated'];
   return keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
 }
 
@@ -940,10 +942,10 @@ async function send(event) {
 let memoryQueue = Promise.resolve();
 
 function memoryLine(runs) {
-  const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, relations: 0 };
+  const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, conflicts: 0, relations: 0 };
   for (const r of runs) for (const k of Object.keys(t)) t[k] += r[k] || 0;
   const parts = [t.added && `+${plural(t.added, 'note')}`, t.superseded && `${t.superseded} updated`, t.confirmed && `${t.confirmed} confirmed`,
-    t.retracted && `${t.retracted} retracted`, t.relations && plural(t.relations, 'link')].filter(Boolean);
+    t.retracted && `${t.retracted} retracted`, t.conflicts && plural(t.conflicts, 'conflict'), t.relations && plural(t.relations, 'link')].filter(Boolean);
   const deep = runs.some((r) => r.kind === 'deep') ? ' · deep pass ran' : '';
   return (parts.length ? `Remembered: ${parts.join(', ')}` : 'Nothing new to remember') + deep;
 }

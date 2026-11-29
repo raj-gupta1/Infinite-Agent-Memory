@@ -4509,6 +4509,13 @@
               }
             ],
             "title": "Updated At"
+          },
+          "conflicts_with": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conflicts With"
           }
         },
         "type": "object",

@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS note_versions (
     at TEXT NOT NULL,
     PRIMARY KEY (note_seq, version)
 );
+-- Two active notes that disagree, where the transcripts do not show which is
+-- right. Stored in both directions; open while both notes are active.
+CREATE TABLE IF NOT EXISTS note_conflicts (
+    note_seq INTEGER NOT NULL REFERENCES notes(seq),
+    other_seq INTEGER NOT NULL REFERENCES notes(seq),
+    run_id TEXT,
+    at TEXT NOT NULL,
+    PRIMARY KEY (note_seq, other_seq)
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(note_seq UNINDEXED, user_id UNINDEXED, entity, text);
 """
 
@@ -139,8 +148,9 @@ class NoteRepository:
             return []
         marks = ",".join("?" * len(seqs))
         rows = {r["seq"]: r for r in self.db.execute(f"SELECT * FROM notes WHERE seq IN ({marks})", seqs)}
-        sources = self._sources([s for s in seqs if s in rows])
-        return [self._note(rows[s], sources.get(s, [])) for s in seqs if s in rows]
+        found = [s for s in seqs if s in rows]
+        sources, conflicts = self._sources(found), self._conflicts(found)
+        return [self._note(rows[s], sources.get(s, []), conflicts.get(s, [])) for s in found]
 
     def for_user(self, user_id: str, *, status: str | None = "active", entity: str | None = None) -> list[Note]:
         sql, params = "SELECT * FROM notes WHERE user_id = ?", [user_id]
@@ -151,8 +161,9 @@ class NoteRepository:
             sql += " AND entity = ?"
             params.append(entity)
         rows = self.db.execute(sql + " ORDER BY seq", params).fetchall()
-        sources = self._sources([r["seq"] for r in rows])
-        return [self._note(r, sources.get(r["seq"], [])) for r in rows]
+        seqs = [r["seq"] for r in rows]
+        sources, conflicts = self._sources(seqs), self._conflicts(seqs)
+        return [self._note(r, sources.get(r["seq"], []), conflicts.get(r["seq"], [])) for r in rows]
 
     def from_turns(self, turn_ids: Iterable[str]) -> list[Note]:
         ids = list(dict.fromkeys(turn_ids))
@@ -172,8 +183,26 @@ class NoteRepository:
             f" WHERE notes_fts MATCH ? AND notes_fts.user_id = ?{status_clause} ORDER BY score LIMIT ?",
             (q, user_id, k),
         ).fetchall()
-        sources = self._sources([r["seq"] for r in rows])
-        return [(self._note(r, sources.get(r["seq"], [])), -float(r["score"])) for r in rows]
+        seqs = [r["seq"] for r in rows]
+        sources, conflicts = self._sources(seqs), self._conflicts(seqs)
+        return [(self._note(r, sources.get(r["seq"], []), conflicts.get(r["seq"], [])), -float(r["score"])) for r in rows]
+
+    def add_conflict(self, nid: str, other: str, *, run_id: str | None = None) -> None:
+        """Record that two notes disagree. Readers see both, marked, until one is superseded or retracted."""
+        a, b = note_seq(nid), note_seq(other)
+        if a == b:
+            raise ValueError("a note cannot conflict with itself")
+        at = now_iso()
+        self.db.executemany("INSERT OR IGNORE INTO note_conflicts(note_seq, other_seq, run_id, at) VALUES (?,?,?,?)",
+                            [(a, b, run_id, at), (b, a, run_id, at)])
+
+    def open_conflicts(self, user_id: str) -> list[tuple[str, str]]:
+        """Pairs of active notes that disagree (each pair once, lower id first)."""
+        rows = self.db.execute(
+            "SELECT c.note_seq, c.other_seq FROM note_conflicts c JOIN notes a ON a.seq = c.note_seq"
+            " JOIN notes b ON b.seq = c.other_seq WHERE a.user_id = ? AND a.status = 'active' AND b.status = 'active'"
+            " AND c.note_seq < c.other_seq ORDER BY c.note_seq, c.other_seq", (user_id,)).fetchall()
+        return [(note_id(r[0]), note_id(r[1])) for r in rows]
 
     def touch(self, nids: Iterable[str]) -> None:
         """Record reads; dreaming re-checks frequently read notes first."""
@@ -231,12 +260,25 @@ class NoteRepository:
                 out.setdefault(r["note_seq"], []).append(r["turn_id"])
         return out
 
+    def _conflicts(self, seqs: list[int]) -> dict[int, list[str]]:
+        """Open conflicts only: the other note must still be active."""
+        out: dict[int, list[str]] = {}
+        for i in range(0, len(seqs), 500):
+            chunk = seqs[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            for r in self.db.execute(
+                f"SELECT c.note_seq, c.other_seq FROM note_conflicts c JOIN notes o ON o.seq = c.other_seq"
+                f" WHERE c.note_seq IN ({marks}) AND o.status = 'active' ORDER BY c.other_seq", chunk
+            ):
+                out.setdefault(r["note_seq"], []).append(note_id(r["other_seq"]))
+        return out
+
     @staticmethod
-    def _note(r: sqlite3.Row, sources: list[str]) -> Note:
+    def _note(r: sqlite3.Row, sources: list[str], conflicts: list[str] | None = None) -> Note:
         return Note(
             id=note_id(r["seq"]), user_id=r["user_id"], entity=r["entity"], kind=r["kind"], text=r["text"],
             source_turn_ids=sources, event_date=r["event_date"], observed_at=r["observed_at"], valid_from=r["valid_from"],
             valid_to=r["valid_to"], superseded_by=r["superseded_by"], status=r["status"], confidence=r["confidence"],
             version=r["version"], access_count=r["access_count"], last_accessed=r["last_accessed"],
-            created_at=r["created_at"], updated_at=r["updated_at"],
+            created_at=r["created_at"], updated_at=r["updated_at"], conflicts_with=conflicts or [],
         )

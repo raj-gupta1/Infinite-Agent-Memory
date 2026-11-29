@@ -90,7 +90,7 @@ class LightPass:
             return stats.reject("no source turn from this session", op)
         kind = op.get("op")
         text = (op.get("text") or "").strip()
-        if kind in ("add", "supersede"):
+        if kind in ("add", "supersede", "conflict"):
             if not text:
                 return stats.reject("empty text", op)
             if contains_secret(text):
@@ -98,17 +98,17 @@ class LightPass:
             if looks_like_injection(text):
                 return stats.reject(INJECTION_REASON, op)
         existing: Note | None = None
-        if kind in ("supersede", "confirm", "retract"):
+        if kind in ("supersede", "confirm", "retract", "conflict"):
             nid = op.get("note_id") or ""
             existing = self.store.notes.get(nid) if is_note_id(nid) else None
             if existing is None or existing.user_id != session.user_id or existing.status != "active":
-                if kind != "supersede":
+                if kind not in ("supersede", "conflict"):
                     return stats.reject("unknown or inactive note", op)
-                kind, existing = "add", None  # nothing valid to replace: keep the new fact
+                kind, existing = "add", None  # nothing valid to replace or contradict: keep the new fact
         entity = clean_entity(op.get("entity"), known)
         known.setdefault(entity.lower(), entity)
         try:
-            if kind in ("add", "supersede"):
+            if kind in ("add", "supersede", "conflict"):
                 support = lexical_support(text, [texts[s] for s in sources])
                 event_date = clean_date(op.get("event_date"))
                 new = self.store.notes.add(
@@ -118,7 +118,11 @@ class LightPass:
                          valid_from=event_date or session.started_at,
                          confidence="verified" if support >= SUPPORT_THRESHOLD else "unconfirmed"),
                     op="create", run_id=stats.run_id)
-                if existing is not None:
+                if kind == "conflict" and existing is not None:
+                    # both stay active; readers see them side by side until a later session settles it
+                    self.store.notes.add_conflict(new.id, existing.id, run_id=stats.run_id)
+                    stats.conflicts += 1
+                elif existing is not None:
                     self.store.notes.update(existing.id, expected_version=existing.version, op="supersede", run_id=stats.run_id,
                                             status="superseded", valid_to=session.started_at, superseded_by=new.id)
                     self.store.graph.retire_for_note(existing.id, "superseded", session.started_at)

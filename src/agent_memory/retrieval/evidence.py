@@ -51,6 +51,8 @@ def format_evidence(store: MemoryStore, evidence: Evidence) -> str:
         for n in evidence.notes:
             state = "" if n.status == "active" else f"; {n.status}" + (f" until {n.valid_to}" if n.valid_to else "")
             when = f"; event {n.event_date}" if n.event_date else ""
+            if n.conflicts_with:
+                state += f"; CONFLICTS with {', '.join(n.conflicts_with)}"
             lines.append(f"[{n.id}] {n.entity}: {n.text} (sources: {', '.join(n.source_turn_ids)}{when}{state})")
         parts.append("Memory notes:\n" + "\n".join(lines))
     if evidence.relations:

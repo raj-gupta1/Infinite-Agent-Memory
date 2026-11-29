@@ -57,6 +57,9 @@ class Note(BaseModel):
     last_accessed: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    # Active notes this one disagrees with, where the transcripts do not show
+    # which is right. Readers are shown both instead of a silent pick.
+    conflicts_with: list[str] = Field(default_factory=list)
 
 
 class Page(BaseModel):

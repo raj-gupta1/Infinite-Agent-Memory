@@ -136,6 +136,7 @@ class Forgetter:
             m = _marks(note_seqs)
             q(f"DELETE FROM note_sources WHERE note_seq IN ({m})", note_seqs)
             q(f"DELETE FROM note_versions WHERE note_seq IN ({m})", note_seqs)
+            q(f"DELETE FROM note_conflicts WHERE note_seq IN ({m}) OR other_seq IN ({m})", note_seqs + note_seqs)
             q(f"DELETE FROM notes_fts WHERE note_seq IN ({m})", note_seqs)
             report.notes = q(f"DELETE FROM notes WHERE seq IN ({m})", note_seqs).rowcount
 

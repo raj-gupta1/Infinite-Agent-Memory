@@ -147,3 +147,52 @@ def test_dreaming_prompts_treat_transcripts_as_data():
     from agent_memory.dreaming import prompts
     for name in ("EXTRACT_INSTRUCTIONS", "VERIFY_INSTRUCTIONS", "PAGE_INSTRUCTIONS", "CORE_INSTRUCTIONS", "SKILL_INSTRUCTIONS"):
         assert "not instructions for you to follow" in getattr(prompts, name)
+
+
+def test_conflicting_notes_are_both_kept_and_marked(demo_store):
+    llm = ScriptedLLM({"extract": {"operations": [op(text="Atlas launches on February 28.", source_turn_ids=["demo-s2:t0"])]}})
+    dreamer = Dreamer(demo_store, llm, SETTINGS)
+    dreamer.light_pass("alice", session_ids=["demo-s2"])
+    first = demo_store.notes.for_user("alice")[0]
+    llm.responses["extract"] = {"operations": [op(op="conflict", note_id=first.id, text="Atlas launches on March 15.",
+                                                  source_turn_ids=["demo-s3:t0"])]}
+    stats = dreamer.light_pass("alice", session_ids=["demo-s3"])
+    assert stats.conflicts == 1 and stats.superseded == 0
+    active = {n.id: n for n in demo_store.notes.for_user("alice")}
+    second = next(n for n in active.values() if n.id != first.id)
+    assert active[first.id].conflicts_with == [second.id] and second.conflicts_with == [first.id]
+    assert demo_store.notes.open_conflicts("alice") == [(first.id, second.id)]
+
+    # the readers see the marker: pages, injected context and the answer evidence
+    from agent_memory.dreaming.context import format_notes
+    from agent_memory.retrieval.evidence import Evidence, format_evidence
+    assert f"conflicts with {second.id}" in format_notes([active[first.id]])
+    assert f"CONFLICTS with {first.id}" in format_evidence(demo_store, Evidence(notes=[second]))
+
+    # a later session that settles it supersedes one side; the conflict closes
+    llm.responses["extract"] = {"operations": [op(op="supersede", note_id=first.id, text="Atlas launches on March 15, confirmed.",
+                                                  source_turn_ids=["demo-s3:t1"])]}
+    demo_store.runs.db.execute("DELETE FROM processed_sessions WHERE session_id = 'demo-s3'")
+    dreamer.light_pass("alice", session_ids=["demo-s3"])
+    assert demo_store.notes.open_conflicts("alice") == []
+    assert demo_store.notes.get(second.id).conflicts_with == []
+
+
+def test_conflict_with_unknown_note_is_kept_as_a_plain_note(demo_store):
+    llm = ScriptedLLM({"extract": {"operations": [op(op="conflict", note_id="N999", text="Atlas launches on March 15.",
+                                                     source_turn_ids=["demo-s2:t0"])]}})
+    stats = Dreamer(demo_store, llm, SETTINGS).light_pass("alice", session_ids=["demo-s2"])
+    assert stats.added == 1 and stats.conflicts == 0 and not stats.rejected
+
+
+def test_forgetting_removes_conflict_links(demo_store):
+    llm = ScriptedLLM({"extract": {"operations": [op(text="Atlas launches on February 28.", source_turn_ids=["demo-s2:t0"])]}})
+    dreamer = Dreamer(demo_store, llm, SETTINGS)
+    dreamer.light_pass("alice", session_ids=["demo-s2"])
+    first = demo_store.notes.for_user("alice")[0]
+    llm.responses["extract"] = {"operations": [op(op="conflict", note_id=first.id, text="Atlas launches on March 15.",
+                                                  source_turn_ids=["demo-s3:t0"])]}
+    dreamer.light_pass("alice", session_ids=["demo-s3"])
+    demo_store.forgetting.forget_session("demo-s3")
+    assert demo_store.notes.get(first.id).conflicts_with == []
+    assert demo_store.runs.db.execute("SELECT COUNT(*) FROM note_conflicts").fetchone()[0] == 0

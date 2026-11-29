@@ -21,6 +21,7 @@ class DreamStats:
     superseded: int = 0
     confirmed: int = 0
     retracted: int = 0
+    conflicts: int = 0
     relations: int = 0
     checked: int = 0
     verified: int = 0
@@ -81,5 +82,7 @@ def format_notes(notes: list[Note]) -> str:
     for n in notes:
         date = f", {n.event_date}" if n.event_date else ""
         state = "" if n.status == "active" else f", {n.status}"
+        if n.conflicts_with:
+            state += f", conflicts with {', '.join(n.conflicts_with)}"
         lines.append(f"[{n.id}] {n.entity} ({n.kind}{date}{state}): {n.text}")
     return "\n".join(lines) or "(none)"
