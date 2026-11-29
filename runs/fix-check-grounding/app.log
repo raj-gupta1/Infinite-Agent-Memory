@@ -1,0 +1,6 @@
+2026-11-29 17:48:57,228 INFO    agent_memory.eval: [fix-check-grounding] started run fix-check-grounding: 2 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/fix-check-grounding
+2026-11-29 17:48:57,441 INFO    agent_memory.eval: [fix-check-grounding] answering: 2 of 2 questions pending, systems: ours
+2026-11-29 17:49:07,608 INFO    agent_memory.eval: [fix-check-grounding] answered 1/2: conv-26-q53
+2026-11-29 17:49:08,917 INFO    agent_memory.eval: [fix-check-grounding] answered 2/2: conv-42-q252
+2026-11-29 17:49:08,918 INFO    agent_memory.eval: [fix-check-grounding] grading: 2 answers with gpt-5.5
+2026-11-29 17:49:10,285 INFO    agent_memory.eval: [fix-check-grounding] finished: ours 100.0%; saved runs/fix-check-grounding/results.json and runs/fix-check-grounding/report.md
