@@ -160,7 +160,8 @@ Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `-
 them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
 key or package is missing.
 
-**Outputs**, under `runs/` (git-ignored):
+**Outputs**, under `runs/`. Run folders are committed to git so every result is kept with the code that
+produced it (the manifest records that commit); only the memory builds in `runs/_memory/` are git-ignored:
 
 ```
 runs/<name>/
@@ -171,7 +172,8 @@ runs/<name>/
   grades/<system>.jsonl   the judge's reply, verdict and F1 per answer
   results.json            every metric (shown on the console's Evaluation page)
   report.md               the tables
-runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores)
+runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores;
+                                                                git-ignored: large, and rebuilt from the data)
 ```
 
 Every answer and grade is written the moment it finishes, so a crash or a stopped server loses at most the
@@ -179,7 +181,15 @@ calls in flight. The same progress lines also go to `logs/agent-memory.log`; fol
 `tail -f logs/agent-memory.log`.
 
 Runs are resumable (answered questions are skipped, failed ones retried) and rebuildable (`eval report` needs no
-model calls). A run directory refuses a different sample or model.
+model calls). A run directory refuses a different sample or model. The raw and grade files are append-only, so a
+resumed run keeps the failed attempts beside the retries. Error text is checked for API-key-like strings
+(`sk-...`, even masked ones a provider echoes back) and redacted before it is written.
+
+To save a run in git once it finishes:
+
+```bash
+git add runs/<name> && git commit -m "Eval: <name> results"
+```
 
 ## Cost
 
