@@ -15,7 +15,7 @@ from ..domain import Note
 from ..llm import LLMError
 from .context import DreamContext, DreamStats, format_notes
 from .prompts import PAGE_INSTRUCTIONS, PAGE_SCHEMA
-from .staging import contains_secret, strip_unknown_citations
+from .staging import INJECTION_REASON, contains_secret, looks_like_injection, strip_unknown_citations
 
 
 class PageStep:
@@ -51,6 +51,9 @@ class PageStep:
             body = strip_unknown_citations(page.get("body", ""), allowed)
             if contains_secret(body):
                 stats.reject("looks like a credential", {"op": "page", "text": entity})
+                continue
+            if looks_like_injection(body):
+                stats.reject(INJECTION_REASON, {"op": "page", "text": entity})
                 continue
             self.store.pages.upsert(user_id, entity, page.get("title") or entity, body,
                                     sorted(allowed, key=lambda i: int(i[1:])))

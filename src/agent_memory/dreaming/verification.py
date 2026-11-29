@@ -16,7 +16,7 @@ from ..llm import LLMError
 from ..storage import ConflictError
 from .context import DreamContext, DreamStats, format_notes, format_turns
 from .prompts import VERIFY_INSTRUCTIONS, VERIFY_SCHEMA
-from .staging import clean_date, contains_secret
+from .staging import INJECTION_REASON, clean_date, contains_secret, looks_like_injection
 
 
 class VerifyStep:
@@ -76,6 +76,8 @@ class VerifyStep:
             if verdict.get("verdict") == "corrected" and corrected:
                 if contains_secret(corrected):
                     return stats.reject("looks like a credential", {"op": "correct", "note_id": note.id, "text": corrected})
+                if looks_like_injection(corrected):
+                    return stats.reject(INJECTION_REASON, {"op": "correct", "note_id": note.id, "text": corrected})
                 new = self.store.notes.add(
                     note.model_copy(update={"text": corrected, "confidence": "verified", "status": "active",
                                             "event_date": clean_date(verdict.get("event_date")) or note.event_date}),

@@ -14,7 +14,7 @@ from __future__ import annotations
 from ..llm import LLMError
 from .context import DreamContext, DreamStats, format_notes
 from .prompts import CORE_INSTRUCTIONS, CORE_SCHEMA
-from .staging import cited_note_ids, contains_secret, fit_to_budget, strip_unknown_citations
+from .staging import cited_note_ids, contains_secret, fit_to_budget, looks_like_injection, strip_unknown_citations
 
 
 class CoreStep:
@@ -46,7 +46,7 @@ class CoreStep:
             stats.errors.append(f"core: {exc}")
             return
         allowed = {n.id for n in active}
-        body = "\n".join(line for line in body.splitlines() if not contains_secret(line))
+        body = "\n".join(line for line in body.splitlines() if not contains_secret(line) and not looks_like_injection(line))
         body = fit_to_budget(strip_unknown_citations(body, allowed).strip(), budget)
         current = self.store.core.get(user_id)
         if current and current.body == body:

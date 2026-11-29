@@ -14,7 +14,8 @@ from ..llm import LLMError
 from ..storage import ConflictError, is_note_id
 from .context import DreamContext, DreamStats, format_notes, format_turns
 from .prompts import EXTRACT_INSTRUCTIONS, EXTRACT_SCHEMA
-from .staging import SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret, lexical_support
+from .staging import (INJECTION_REASON, SUPPORT_THRESHOLD, clean_date, clean_entity, clean_predicate, contains_secret,
+                      lexical_support, looks_like_injection)
 
 PASS = "light"
 
@@ -94,6 +95,8 @@ class LightPass:
                 return stats.reject("empty text", op)
             if contains_secret(text):
                 return stats.reject("looks like a credential", op)
+            if looks_like_injection(text):
+                return stats.reject(INJECTION_REASON, op)
         existing: Note | None = None
         if kind in ("supersede", "confirm", "retract"):
             nid = op.get("note_id") or ""

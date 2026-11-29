@@ -17,7 +17,7 @@ from ..storage import GLOBAL
 from .context import DreamContext, DreamStats, format_notes
 from .prompts import SKILL_INSTRUCTIONS, SKILL_SCHEMA
 from .skill_gate import ManualGate, SkillGate
-from .staging import contains_secret
+from .staging import INJECTION_REASON, contains_secret, looks_like_injection
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 MAX_DESCRIPTION = 240
@@ -68,6 +68,8 @@ class SkillStep:
             return stats.reject("skill description or body missing or too long", {"op": "skill", "text": name})
         if contains_secret(description) or contains_secret(body):
             return stats.reject("looks like a credential", {"op": "skill", "text": name})
+        if looks_like_injection(description) or looks_like_injection(body):
+            return stats.reject(INJECTION_REASON, {"op": "skill", "text": name})
         allowed = {n.id for n in notes}
         sources = [s for s in dict.fromkeys(op.get("source_note_ids") or []) if s in allowed]
         if not sources:
