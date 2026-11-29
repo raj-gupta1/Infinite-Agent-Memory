@@ -219,6 +219,10 @@ recent turns.
     The threshold is stored in the database, so what is learned survives restarts. The starting threshold
     is `AGENT_MEMORY_DREAM_EVERY_N`. The full rules are in
     [dreaming/scheduler.py](src/agent_memory/dreaming/scheduler.py).
+- **Cost:** `agent-memory dream --user <id> --plan` estimates the work and input tokens of a run without
+  calling the model. `AGENT_MEMORY_DREAM_TOKEN_BUDGET` caps the tokens each pass may spend. Work that does not
+  fit waits for the next run. Each run stores a one-line summary (inputs expected and processed, failures,
+  tokens used) and logs it.
 
 ## Web console
 
@@ -410,7 +414,8 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
 - `AGENT_MEMORY_SKILLS` (1 or 0), `AGENT_MEMORY_SKILLS_DIR` (default `skills`), `AGENT_MEMORY_SKILL_GATE`
   (`replay`, `manual` or `auto`) and `AGENT_MEMORY_SKILL_GATE_CASES`;
-- `AGENT_MEMORY_DREAM_POLICY` and `AGENT_MEMORY_DREAM_EVERY_N`;
+- `AGENT_MEMORY_DREAM_POLICY`, `AGENT_MEMORY_DREAM_EVERY_N` and `AGENT_MEMORY_DREAM_TOKEN_BUDGET` (tokens per
+  dreaming pass; 0 = no limit);
 - `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8).
 
 ## Input format

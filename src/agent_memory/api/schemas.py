@@ -258,6 +258,8 @@ class DreamRuns(BaseModel):
     state: dict | None = None
     signals: dict = Field(description="the scheduler's inputs right now")
     next_decision: dict = Field(description="what the scheduler would run if the session ended now")
+    estimate: dict | None = Field(None, description="rough input tokens for running both passes now, and the per-pass "
+                                  "token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra")
 
 
 class Job(BaseModel):

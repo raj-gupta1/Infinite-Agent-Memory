@@ -229,7 +229,9 @@ async function showNote(id, event, user = state.user) {
 
 function statusTags(n) {
   return [h('span', { class: `tag ${n.status === 'active' ? 'good' : 'bad'}` }, n.status), ' ',
-    h('span', { class: `tag ${n.confidence === 'verified' ? 'acc' : 'warn'}` }, n.confidence)];
+    h('span', { class: `tag ${n.confidence === 'verified' ? 'acc' : 'warn'}` }, n.confidence),
+    ...((n.conflicts_with || []).length ? [' ', h('span', { class: 'tag warn', title: 'Memory holds two versions and the transcripts do not show which is right' },
+      `conflicts with ${n.conflicts_with.join(', ')}`)] : [])];
 }
 
 /* ================================================================== pipeline timeline */
@@ -424,8 +426,13 @@ function countBy(items, key) {
 
 function statsLine(s) {
   if (!s) return '';
-  const keys = ['sessions', 'added', 'superseded', 'confirmed', 'retracted', 'relations', 'checked', 'verified', 'corrected', 'unsupported', 'pages', 'skills_proposed', 'skills_activated'];
-  return keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
+  const keys = ['sessions', 'added', 'superseded', 'confirmed', 'retracted', 'conflicts', 'relations', 'checked', 'verified', 'corrected', 'unsupported', 'pages', 'skills_proposed', 'skills_activated'];
+  const line = keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
+  const sum = s.summary;
+  if (!sum) return line;
+  const extra = [sum.failures && plural(sum.failures, 'failure'), sum.tokens_used && `${sum.tokens_used.toLocaleString()} tokens`
+    + (sum.token_budget ? ` of ${sum.token_budget.toLocaleString()}` : ''), sum.budget_exhausted && `budget reached, ${sum.skipped_for_budget} left for next run`].filter(Boolean);
+  return extra.length ? `${line} · ${extra.join(' · ')}` : line;
 }
 
 function stepSummary(e) {
@@ -448,10 +455,11 @@ function stepSummary(e) {
     case 'ground': return d.status === 'off' ? 'off' : `${d.status}${d.error ? ': ' + d.error : ''} · ${(d.removed || []).length ? d.removed.length + ' removed' : 'nothing removed'}`;
     case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · ${usageText(d.usage)}`;
     case 'schedule': return d.signals ? `${d.policy}: debt ${d.signals.debt} vs threshold ${d.threshold} → light ${d.light ? 'yes' : 'no'}, deep ${d.deep ? 'yes' : 'no'}` : `deep ${d.deep ? 'yes' : 'no'}: ${d.reason}`;
-    case 'light': return `${plural(d.pending_sessions.length, 'session')} to process`;
-    case 'extract': return d.error ? `error: ${d.error}` : `${plural((d.proposed || []).length, 'proposed op')} · ${Object.entries(d.applied || {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing applied'}${d.rejected.length ? ` · ${d.rejected.length} rejected` : ''}`;
+    case 'light': return `${plural(d.pending_sessions.length, 'session')} to process` + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '')
+      + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
+    case 'extract': return d.skipped ? `skipped: ${d.skipped}` : d.error ? `error: ${d.error}` : `${plural((d.proposed || []).length, 'proposed op')} · ${Object.entries(d.applied || {}).map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing applied'}${d.rejected.length ? ` · ${d.rejected.length} rejected` : ''}`;
     case 'light_done': case 'deep_done': return statsLine(d.stats);
-    case 'deep': return d.run_id;
+    case 'deep': return d.run_id + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '') + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
     case 'verify_notes': return countBy(d.notes, (n) => n.verdict || 'error');
     case 'verify': case 'pages': case 'skills': case 'core':
       return (Object.entries(d.changes || {}).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ') || 'no changes') + (d.version ? ` · injected context v${d.version}` : '') + (d.errors?.length ? ` · ${d.errors.length} errors` : '');
@@ -940,10 +948,10 @@ async function send(event) {
 let memoryQueue = Promise.resolve();
 
 function memoryLine(runs) {
-  const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, relations: 0 };
+  const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, conflicts: 0, relations: 0 };
   for (const r of runs) for (const k of Object.keys(t)) t[k] += r[k] || 0;
   const parts = [t.added && `+${plural(t.added, 'note')}`, t.superseded && `${t.superseded} updated`, t.confirmed && `${t.confirmed} confirmed`,
-    t.retracted && `${t.retracted} retracted`, t.relations && plural(t.relations, 'link')].filter(Boolean);
+    t.retracted && `${t.retracted} retracted`, t.conflicts && plural(t.conflicts, 'conflict'), t.relations && plural(t.relations, 'link')].filter(Boolean);
   const deep = runs.some((r) => r.kind === 'deep') ? ' · deep pass ran' : '';
   return (parts.length ? `Remembered: ${parts.join(', ')}` : 'Nothing new to remember') + deep;
 }
@@ -1477,7 +1485,10 @@ async function renderDreaming() {
         h('div', { class: 'meter' }, h('div', { style: { width: `${Math.min(100, (debt / d.threshold) * 100)}%`, background: debt >= d.threshold ? 'var(--warn)' : 'var(--accent)' } })),
         table(['signal', 'value'], [['sessions waiting for the light pass', d.signals.pending_sessions], ['sessions since the last deep pass', d.signals.sessions_since_deep],
           ['unconfirmed notes (×0.5)', d.signals.unconfirmed_notes], ['notes changed since the deep pass (×0.1)', d.signals.notes_changed_since_deep]]),
-        h('p', { class: 'muted small' }, `If a session ended now: light ${d.next_decision.light ? 'yes' : 'no'}, deep ${d.next_decision.deep ? 'yes' : 'no'} (${d.next_decision.reason}).`)));
+        h('p', { class: 'muted small' }, `If a session ended now: light ${d.next_decision.light ? 'yes' : 'no'}, deep ${d.next_decision.deep ? 'yes' : 'no'} (${d.next_decision.reason}).`),
+        d.estimate ? h('p', { class: 'muted small' }, `Running both passes now would send about ${d.estimate.input_tokens.toLocaleString()} input tokens`
+          + ` (${plural(d.estimate.light.sessions, 'session')} to extract, ${plural(d.estimate.deep.notes_to_verify, 'note')} to verify, ${plural(d.estimate.deep.pages_to_rebuild, 'page')} to rebuild; outputs extra). `
+          + (d.estimate.token_budget_per_pass ? `Budget: ${d.estimate.token_budget_per_pass.toLocaleString()} tokens per pass.` : 'No token budget set.')) : ''));
       history.replaceChildren(d.runs.length ? table(['run', 'finished', 'result'], d.runs.map((r) => [h('span', { class: 'mono' }, r.id), r.finished_at ? fmtTime(r.finished_at) : h('span', { class: 'tag warn' }, 'interrupted'), statsLine(r.stats)]))
         : h('p', { class: 'muted' }, 'No runs yet.'));
     } catch (err) { schedCard.replaceChildren(h('p', { class: 'muted' }, err.message)); }

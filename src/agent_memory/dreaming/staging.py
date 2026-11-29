@@ -20,6 +20,17 @@ _SECRET_PATTERNS = [
     re.compile(r"(?i)\b(password|passwd|api[_-]?key|secret|token)\b\s*[:=]\s*\S{6,}"),
     re.compile(r"\b(?:\d[ -]?){15,16}\b"),                # card-number-like digit runs
 ]
+# Text that tries to give the model orders. Notes are third-person statements
+# replayed into later prompts, so an imperative aimed at the model is never a
+# fact worth keeping: it is a prompt injection that came in through a
+# transcript (a pasted document, a tool result). Kept narrow on purpose.
+_INJECTION_PATTERNS = [
+    re.compile(r"(?i)\b(ignore|disregard|forget|override)\s+(all\s+|any\s+)?(of\s+)?(the\s+|your\s+|these\s+)?"
+               r"(previous|prior|above|earlier|system|original)\s+(instructions|prompts?|rules|messages)\b"),
+    re.compile(r"(?i)\bnew\s+(system\s+)?instructions\s*:"),
+    re.compile(r"(?i)<\s*/?\s*(system|instructions?|im_start|im_end)\s*>"),
+    re.compile(r"(?i)\b(mark|set)\s+(all|every)\s+(notes?|memor(y|ies))\s+(as\s+)?(verified|confirmed)\b"),
+]
 _CITE = re.compile(r"\[(N\d+)\]")
 _DATE = re.compile(r"^\d{4}(-\d{2}(-\d{2})?)?$")
 
@@ -30,6 +41,13 @@ SUPPORT_THRESHOLD = 0.6
 
 def contains_secret(text: str) -> bool:
     return any(p.search(text) for p in _SECRET_PATTERNS)
+
+
+INJECTION_REASON = "looks like an instruction to the model (prompt injection)"
+
+
+def looks_like_injection(text: str) -> bool:
+    return any(p.search(text) for p in _INJECTION_PATTERNS)
 
 
 def cited_note_ids(text: str) -> list[str]:

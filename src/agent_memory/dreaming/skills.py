@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import re
 
-from ..domain import Note
+from ..config import estimate_tokens
+from ..domain import Note, Skill
 from ..llm import LLMError
 from ..storage import GLOBAL
 from .context import DreamContext, DreamStats, format_notes
 from .prompts import SKILL_INSTRUCTIONS, SKILL_SCHEMA
 from .skill_gate import ManualGate, SkillGate
-from .staging import contains_secret
+from .staging import INJECTION_REASON, contains_secret, looks_like_injection
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 MAX_DESCRIPTION = 240
@@ -30,25 +31,39 @@ class SkillStep:
         self.store = ctx.store
         self.gate = gate or ManualGate()
 
-    def run(self, user_id: str, stats: DreamStats) -> None:
+    def _inputs(self, user_id: str) -> tuple[list[Note], list[Skill], str] | None:
         notes = [n for n in self.store.notes.for_user(user_id) if n.kind in ("rule", "preference")]
         if not notes:
-            return
+            return None
         since = self.store.skills.latest_learned_at(user_id)
         if since and not any((n.updated_at or "") > since for n in notes):
-            return  # nothing new to learn from
+            return None  # nothing new to learn from
         learned = self.store.skills.list(user_id, statuses=("active",))
         current = "\n\n".join(f"## {k.name} ({k.id})\nWhen: {k.description}\n{k.body}" for k in learned) or "(none)"
+        return notes, learned, f"Rule and preference notes:\n{format_notes(notes)}\n\nSkills learned so far:\n{current}"
+
+    def estimate(self, user_id: str) -> dict:
+        """The proposal call only: the replay gate's cost depends on how many skills are proposed."""
+        inputs = self._inputs(user_id)
+        return {"input_tokens": estimate_tokens(SKILL_INSTRUCTIONS) + estimate_tokens(inputs[2]) if inputs else 0}
+
+    def run(self, user_id: str, stats: DreamStats) -> None:
+        inputs = self._inputs(user_id)
+        if inputs is None:
+            return
+        notes, learned, user_content = inputs
         try:
-            ops = self.ctx.llm.structured(
-                route="skill", instructions=SKILL_INSTRUCTIONS,
-                user_content=f"Rule and preference notes:\n{format_notes(notes)}\n\nSkills learned so far:\n{current}",
+            result = self.ctx.ask(
+                stats, route="skill", instructions=SKILL_INSTRUCTIONS, user_content=user_content,
                 schema=SKILL_SCHEMA, effort=self.ctx.settings.dream_effort,
                 payload={"notes": [n.model_dump() for n in notes], "skills": [k.model_dump() for k in learned]},
-            ).data.get("operations", [])
+            )
         except LLMError as exc:
             stats.errors.append(f"skills: {exc}")
             return
+        if result is None:
+            return
+        ops = result.data.get("operations", [])
         for op in ops:
             self._apply(user_id, op, notes, {k.name for k in learned}, stats)
 
@@ -68,10 +83,15 @@ class SkillStep:
             return stats.reject("skill description or body missing or too long", {"op": "skill", "text": name})
         if contains_secret(description) or contains_secret(body):
             return stats.reject("looks like a credential", {"op": "skill", "text": name})
+        if looks_like_injection(description) or looks_like_injection(body):
+            return stats.reject(INJECTION_REASON, {"op": "skill", "text": name})
         allowed = {n.id for n in notes}
         sources = [s for s in dict.fromkeys(op.get("source_note_ids") or []) if s in allowed]
         if not sources:
             return stats.reject("skill cites no rule or preference note", {"op": "skill", "text": name})
+        # the replay gate answers past requests twice per case; it runs only if its estimate fits the budget
+        if not self.ctx.reserve(stats, getattr(self.gate, "cost_estimate", lambda: 0)()):
+            return  # not proposed: learned on a later run, since its notes are still newer than any learned skill
         proposal = self.store.skills.propose(user_id, name, description, body, origin="learned", source_note_ids=sources)
         stats.skills_proposed += 1
         current = self.store.skills.active_for(user_id)

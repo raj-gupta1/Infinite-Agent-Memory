@@ -49,14 +49,34 @@ class Dreamer:
         """Extract and reconcile notes for every session not yet processed."""
         with self._traced(trace) as t:
             stats = self.light.run(user_id, session_ids)
-            t.emit("light_done", "Light pass finished", stats=stats.as_dict())
+            t.emit("light_done", "Light pass finished", stats=stats.as_dict(), summary=stats.summary())
             return stats
+
+    def estimate(self, user_id: str, session_ids: list[str] | None = None) -> dict:
+        """What a run would do now and roughly how many input tokens it would send. No model calls.
+
+        Input tokens only (outputs and reasoning are extra), at about 4 characters
+        per token. The deep figures describe memory as it is now, before the light
+        pass adds notes, so a deep pass right after a light pass costs more."""
+        light = self.light.estimate(user_id, session_ids)
+        deep = self._deep_estimate(user_id)
+        return {"user_id": user_id, "light": light, "deep": deep,
+                "input_tokens": light["input_tokens"] + deep["input_tokens"],
+                "token_budget_per_pass": self.ctx.settings.dream_token_budget or None}
+
+    def _deep_estimate(self, user_id: str) -> dict:
+        verify, pages, core = self.verify.estimate(user_id), self.pages.estimate(user_id), self.core.estimate(user_id)
+        skills = self.skills.estimate(user_id) if self.skills is not None else {"input_tokens": 0}
+        return {"notes_to_verify": verify["notes"], "pages_to_rebuild": pages["pages"],
+                "input_tokens": verify["input_tokens"] + pages["input_tokens"] + core["input_tokens"] + skills["input_tokens"]}
 
     def deep_pass(self, user_id: str, trace: Trace | None = None) -> DreamStats:
         """Verify unconfirmed notes, rebuild pages, learn skills, recompile injected context."""
         with self._traced(trace) as t:
             stats = self.ctx.start(user_id, "deep")
-            t.emit("deep", "Deep pass", run_id=stats.run_id)
+            stats.estimated_tokens = self._deep_estimate(user_id)["input_tokens"]
+            t.emit("deep", "Deep pass", run_id=stats.run_id, estimated_tokens=stats.estimated_tokens,
+                   token_budget=stats.token_budget)
             steps: list[tuple[str, str, Callable[[str, DreamStats], None]]] = [
                 ("verify", "Verify unconfirmed notes", self.verify.run),
                 ("pages", "Rebuild wiki pages", self.pages.run),
@@ -76,7 +96,7 @@ class Dreamer:
                         out["version"] = core.version if core else None
                         out["body"] = core.body if core else None
             self.ctx.finish(stats)
-            t.emit("deep_done", "Deep pass finished", stats=stats.as_dict())
+            t.emit("deep_done", "Deep pass finished", stats=stats.as_dict(), summary=stats.summary())
             return stats
 
     def run(self, user_id: str, *, deep: bool = True, trace: Trace | None = None) -> list[DreamStats]:

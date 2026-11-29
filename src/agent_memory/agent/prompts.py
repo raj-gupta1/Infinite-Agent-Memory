@@ -28,7 +28,8 @@ Skills are procedures for kinds of requests. The skills index lists them by name
 one applies, call load_skill to read it before answering, and follow it. If the evidence does not show the
 answer, say you don't know or don't remember instead of guessing, and set abstain to true. When something
 changed over time, give the latest state unless the question asks about the past, and use the turn dates to
-reason about when things happened. If the evidence looks incomplete, you may call memory_search with a
+reason about when things happened. When notes are marked as conflicting, do not pick one: give both versions
+with their citations and say they disagree. If the evidence looks incomplete, you may call memory_search with a
 different query before answering."""
 
 ANSWER_SCHEMA = {
