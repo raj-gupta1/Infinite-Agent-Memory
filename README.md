@@ -416,7 +416,22 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
   (`replay`, `manual` or `auto`) and `AGENT_MEMORY_SKILL_GATE_CASES`;
 - `AGENT_MEMORY_DREAM_POLICY`, `AGENT_MEMORY_DREAM_EVERY_N` and `AGENT_MEMORY_DREAM_TOKEN_BUDGET` (tokens per
   dreaming pass; 0 = no limit);
-- `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8).
+- `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8);
+- `AGENT_MEMORY_LOG_DIR` (default `logs`; `none` = terminal only) and `AGENT_MEMORY_LOG_LEVEL` (default `INFO`).
+
+### Logs
+
+The server and every command write to the terminal and to `logs/agent-memory.log` (git-ignored, rotated at
+5 MB, five old files kept). Follow it live with:
+
+```bash
+tail -f logs/agent-memory.log
+```
+
+It records server start and stop, background jobs (start, finish, failure with traceback), model calls that
+fail or are refused (with the request id that the API's error reply also carries), one summary line per
+dreaming run, and evaluation progress. It holds ids, counts and error messages, never prompts, answers or keys.
+Each evaluation run also keeps its own `runs/<name>/run.log` beside its results (see [EVAL.md](EVAL.md)).
 
 ## Input format
 

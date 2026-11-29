@@ -18,6 +18,7 @@ from .app import MemorySystem, for_each_user
 from .config import Settings, load_dotenv
 from .domain import Answer, Session
 from .ingestion import log_turn
+from .logs import setup_logging
 from .storage import MemoryStore
 
 
@@ -121,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     if os.environ.get("AGENT_MEMORY_DOTENV", "1") != "0":
         load_dotenv()  # local .env; never overrides variables already set
     args = build_parser().parse_args(argv)
+    if args.command not in ("config", "openapi", "serve"):  # serve sets it up at startup, after uvicorn
+        setup_logging(stderr=args.command != "eval")  # eval prints its own progress; the file still gets it
     settings = settings_from_args(args)
     if args.command == "config":
         print(json.dumps(settings.to_dict(), indent=2))

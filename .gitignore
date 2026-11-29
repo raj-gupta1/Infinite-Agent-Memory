@@ -12,5 +12,6 @@ build/
 *.db-shm
 .memory/
 runs/
+logs/
 .env
 data/

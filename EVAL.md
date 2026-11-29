@@ -165,12 +165,18 @@ key or package is missing.
 ```
 runs/<name>/
   manifest.json           config, dataset file + SHA-256 + revision, question ids, git commit, method notes
+  run.log                 timestamped progress: start/resume, each failed answer or grade, the final scores and
+                          where they were saved (appended on every resume)
   raw/<system>.jsonl      one answer per question: text, citations, evidence shown, tokens, latency
   grades/<system>.jsonl   the judge's reply, verdict and F1 per answer
   results.json            every metric (shown on the console's Evaluation page)
   report.md               the tables
 runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores)
 ```
+
+Every answer and grade is written the moment it finishes, so a crash or a stopped server loses at most the
+calls in flight. The same progress lines also go to `logs/agent-memory.log`; follow a run live with
+`tail -f logs/agent-memory.log`.
 
 Runs are resumable (answered questions are skipped, failed ones retried) and rebuildable (`eval report` needs no
 model calls). A run directory refuses a different sample or model.

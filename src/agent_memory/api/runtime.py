@@ -8,6 +8,7 @@ background jobs are the one exception (see JobManager).
 
 from __future__ import annotations
 
+import logging
 import threading
 import uuid
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from ..llm import LLM, make_llm
 from ..storage import now_iso
 
 _UNSET = object()
+log = logging.getLogger("agent_memory.jobs")
 
 
 class Runtime:
@@ -111,12 +113,15 @@ class JobManager:
 
         def run() -> None:
             self._update(job["id"], status="running")
+            log.info("job %s started: %s for %s", job["id"], kind, user_id)
             try:
                 with self._runtime.system() as system:
                     result = fn(system)
                 self._update(job["id"], status="succeeded", result=result, finished_at=now_iso())
+                log.info("job %s succeeded: %s for %s", job["id"], kind, user_id)
             except Exception as exc:  # the job records the failure; the server keeps running
                 self._update(job["id"], status="failed", error=f"{type(exc).__name__}: {exc}", finished_at=now_iso())
+                log.exception("job %s failed: %s for %s", job["id"], kind, user_id)
 
         self._pool.submit(run)
         return dict(job)
@@ -140,10 +145,13 @@ class JobManager:
 
         def run() -> None:
             self._update(job["id"], status="running")
+            log.info("job %s started: %s", job["id"], kind)
             try:
                 self._update(job["id"], status="succeeded", result=fn(report), finished_at=now_iso())
+                log.info("job %s succeeded: %s", job["id"], kind)
             except Exception as exc:  # recorded on the job; the server keeps running
                 self._update(job["id"], status="failed", error=f"{type(exc).__name__}: {exc}", finished_at=now_iso())
+                log.exception("job %s failed: %s", job["id"], kind)
 
         self._pool.submit(run)
         return dict(job)
