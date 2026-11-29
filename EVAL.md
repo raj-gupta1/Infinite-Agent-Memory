@@ -150,9 +150,10 @@ Everything runs locally: the CLI does the work, the server on `localhost` shows 
 
    ```bash
    uv run agent-memory eval plan --config evals/locomo-quick.toml          # size, token estimate, run name: no model calls
-   uv run agent-memory eval run  --config evals/locomo-quick.toml          # 10 questions, two per type, 4 systems
+   uv run agent-memory eval run  --config evals/locomo-quick.toml          # 10 questions from 2 conversations, 4 systems
    uv run agent-memory eval run  --config evals/locomo.toml --n 20         # 20 questions, saved as runs/locomo-n20
    uv run agent-memory eval run  --config evals/locomo.toml --types temporal --n 5     # only one question type
+   uv run agent-memory eval run  --config evals/locomo.toml --conversations conv-26 --n 10  # only conversations already built
    uv run agent-memory eval run  --config evals/locomo.toml --questions conv-26-q53,conv-42-q252 --systems ours
                                                                             # exact questions, e.g. to recheck a fix
    ```
@@ -162,8 +163,8 @@ Everything runs locally: the CLI does the work, the server on `localhost` shows 
 6. **Read the result.** `runs/<name>/report.md`, or the Evaluation page. Then save it:
    `git add runs/<name> && git commit -m "Eval: <name> results"`.
 
-**Partial runs.** `--n`, `--types` and `--questions` (and the console's **questions** box) run fewer questions than
-the config. A partial run is saved under its own name (`locomo-n20`, `locomo-temporal-n5`, `locomo-q1a2b3c`;
+**Partial runs.** `--n`, `--types`, `--questions` and `--conversations` (and the console's **questions** box) run
+fewer questions than the config. How many to run, and when: [README](README.md#evaluating-how-many-questions-and-when). A partial run is saved under its own name (`locomo-n20`, `locomo-temporal-n5`, `locomo-q1a2b3c`;
 `--name` sets one), because a run folder keeps one sample. `--n` samples by question type, so it needs at least
 one question per type (5 for LoCoMo); `--questions` takes any ids. Memory builds are shared by every run on the
 same data and model, so a partial run's builds are reused by the full run later, and questions on conversations
@@ -207,12 +208,13 @@ uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml   # 
 uv run agent-memory --llm offline eval run --config evals/smoke.toml          # free: the whole LongMemEval path
 ```
 
-Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `--n`, `--types`, `--questions` and
-`--systems` override them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
+Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `--n`, `--types`, `--questions`,
+`--conversations` and `--systems` override them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
 key or package is missing.
 
 **Outputs**, under `runs/`. Run folders are committed to git so every result is kept with the code that
-produced it (the manifest records that commit); only the memory builds in `runs/_memory/` are git-ignored:
+produced it (the manifest records that commit). In `runs/_memory/` only the build summaries (`.json`) are
+committed; the memory databases (`.db`) are git-ignored, so each machine builds its own:
 
 ```
 runs/<name>/
@@ -220,13 +222,14 @@ runs/<name>/
   run.log                 timestamped progress: start/resume, each failed answer or grade, the final scores and
                           where they were saved (appended on every resume)
   app.log                 every log line the run produced: memory builds (start, time, tokens), dreaming, progress
-  .running                while the run is going: its process id (git-ignored; the console's live view reads it)
+  .running                while the run is going: its process id (removed when it ends; the console's live view reads it)
   raw/<system>.jsonl      one answer per question: text, citations, evidence shown, tokens, latency
   grades/<system>.jsonl   the judge's reply, verdict and F1 per answer
   results.json            every metric (shown on the console's Evaluation page)
   report.md               the tables
 runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores;
-                                                                git-ignored: large, and rebuilt from the data)
+                                                                databases git-ignored: large, rebuilt from the data; a
+                                                                summary without its database counts as not built)
 ```
 
 Every answer and grade is written the moment it finishes, so a crash or a stopped server loses at most the
@@ -260,22 +263,30 @@ prompt caching lowers the real cost.
 
 | Run | Estimated input tokens | Biggest parts |
 |---|---|---|
-| LoCoMo, 200 questions, 5 systems (`evals/locomo.toml`) | about 9.7M | `full-context` 4.5M, `ours` 2.4M, Mem0 answers and memory builds 1.3M |
-| LongMemEval, 60 questions, 4 systems (`evals/longmemeval.toml`) | about 20M | memory builds 11.8M (about 48 sequential light-pass calls per question), `full-context` 7.2M |
+| LoCoMo quick check, 10 questions, 4 systems (`evals/locomo-quick.toml`) | about 1.0M | memory builds 0.6M (2 conversations), `full-context` 0.2M |
+| LoCoMo, 50 questions, 4 systems (`--n 50`) | about 5.4M | memory builds 3.4M (all 10 conversations), `full-context` 1.1M |
+| LoCoMo, 200 questions, 5 systems (`evals/locomo.toml`) | about 12.8M | `full-context` 4.5M, memory builds 3.4M, `ours` 2.4M, Mem0 1.3M |
+| LongMemEval, 60 questions, 4 systems (`evals/longmemeval.toml`) | about 126M | memory builds 118M (one 115k-token history per question), `full-context` 7.2M |
 | LongMemEval ablations, after the main run | about 4.5M | builds are reused |
 
+Memory builds are estimated at 16 input tokens per token of history, measured on the first `gpt-5.5` LoCoMo builds
+(12x to 20x; they also write 63k to 94k output tokens per conversation). Builds are paid once per machine and
+data/model: later runs, of any size, reuse them.
+
 LoCoMo is the cheaper way to start: it has only 10 memories to build, and it is the benchmark Mem0 and Zep
-report on. To report dollars, add the provider's prices to a config under `[pricing."gpt-5.5"]` (`input`,
+report on. LongMemEval needs cheaper builds, or a small `--n`, before a full run makes sense. To report dollars, add the provider's prices to a config under `[pricing."gpt-5.5"]` (`input`,
 `cached_input`, `output`, per million tokens).
 
 ## Results
 
-Every run folder is committed under `runs/`. So far:
+Every run folder is committed under `runs/`. What the results mean, question by question:
+[docs/RESULTS.md](docs/RESULTS.md). So far:
 
 | Run | Questions | Result | What it shows |
 |---|---|---|---|
 | `runs/openai-check` | 5 LoCoMo | no-memory 20%, full-context 80%, rag-turns 80%, ours 40% | The pipeline works end to end with gpt-5.5. Too few questions to compare systems (McNemar p = 0.5). Both of ours' misses were the grounding check removing a correct segment: a date resolved from "this week" (the check was not shown turn dates) and "I don't have a record of …" for a false premise (an absence cannot be cited). |
 | `runs/fix-check-grounding` | the 2 missed questions, ours only | 2 of 2 | After the fix: the check sees when each cited turn was said, and `not_found` segments say what memory does not show. |
+| `runs/openai-check-ours-after-fix` | the same 5, ours only | ours 80% | Ours now ties full-context and rag-turns on these 5 (the baselines do not use the changed code). Still too few to rank systems. |
 
 The offline smoke runs (`runs/smoke`, `runs/smoke-locomo`) exercise every step with a rule-based stub; their
 numbers say nothing about memory quality.

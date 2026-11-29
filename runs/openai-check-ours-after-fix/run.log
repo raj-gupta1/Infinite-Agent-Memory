@@ -1,0 +1,9 @@
+2026-11-29T12:26:03+00:00 INFO started run openai-check-ours-after-fix: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check-ours-after-fix
+2026-11-29T12:26:03+00:00 INFO answering: 5 of 5 questions pending, systems: ours
+2026-11-29T12:26:10+00:00 INFO answered 1/5: conv-26-q53
+2026-11-29T12:26:13+00:00 INFO answered 2/5: conv-44-q44
+2026-11-29T12:26:14+00:00 INFO answered 3/5: conv-48-q176
+2026-11-29T12:26:16+00:00 INFO answered 4/5: conv-42-q11
+2026-11-29T12:26:18+00:00 INFO answered 5/5: conv-42-q252
+2026-11-29T12:26:18+00:00 INFO grading: 5 answers with gpt-5.5
+2026-11-29T12:26:20+00:00 INFO finished: ours 80.0%; saved runs/openai-check-ours-after-fix/results.json and runs/openai-check-ours-after-fix/report.md

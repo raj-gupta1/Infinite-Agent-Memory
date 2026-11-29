@@ -95,7 +95,7 @@ class Mem0System:
         key = q.memory_key
         marker = self.base_dir / key / "build.json"
         with self._lock(key):
-            if marker.exists():
+            if marker.exists() and (self.base_dir / key / "qdrant").exists():  # a summary without its store is rebuilt
                 return json.loads(marker.read_text())
             if (self.base_dir / key).exists() and key not in self._memories:
                 shutil.rmtree(self.base_dir / key)  # an interrupted build starts over

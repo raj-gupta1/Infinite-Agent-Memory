@@ -151,7 +151,7 @@ class Runner:
     def _build(self, build: str, q: Question) -> dict:
         path = self.db_path(build, q)
         marker = path.with_suffix(".json")
-        if marker.exists():
+        if marker.exists() and path.exists():  # a summary without its database (e.g. pulled from git) is rebuilt
             return json.loads(marker.read_text())
         for leftover in path.parent.glob(f"{q.memory_key}.db*"):  # an interrupted build starts over
             leftover.unlink()

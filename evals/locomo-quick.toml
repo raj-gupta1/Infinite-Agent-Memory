@@ -1,9 +1,10 @@
-# Quick LoCoMo check: 10 questions (two per type), no Mem0. Minutes, not hours; a sanity check, not a result.
-# Memory builds are shared with the full LoCoMo run (same data and model), so nothing here is wasted.
+# Quick LoCoMo check: 10 questions (sampled across all five types) from two conversations, 4 systems, no Mem0. A sanity check, not a result.
+# Two conversations means two memory builds (about 20 minutes and 0.7M input tokens the first time; cached after).
 name = "locomo-quick"
 dataset = "locomo"
 n = 10
 seed = 7
+conversations = ["conv-26", "conv-42"]
 systems = ["no-memory", "full-context", "rag-turns", "ours"]
 reference = "ours"
 llm = "openai"

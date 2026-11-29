@@ -89,6 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
                                          "name (e.g. locomo-n10) unless --name is given")
     p.add_argument("--types", help="comma-separated question types to sample from (e.g. temporal,multi-hop)")
     p.add_argument("--questions", help="comma-separated question ids to run exactly (e.g. conv-26-q53,conv-42-q252)")
+    p.add_argument("--conversations", help="comma-separated LoCoMo conversations to sample from (e.g. conv-26,conv-42): "
+                                           "fewer memories to build, so a first run is much cheaper")
     p.add_argument("--systems", help="comma-separated systems to run")
     p.add_argument("--yes", action="store_true", help="run: skip the confirmation (model calls cost money)")
 
@@ -177,7 +179,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
     split = lambda value: [x.strip() for x in value.split(",") if x.strip()] if value else None  # noqa: E731
     config = EvalConfig.load(args.config if Path(args.config).exists() else None, dataset=args.dataset, llm=args.llm,
                              systems=split(args.systems))
-    config = config.partial(n=args.n, types=split(args.types), question_ids=split(args.questions), name=args.name)
+    config = config.partial(n=args.n, types=split(args.types), question_ids=split(args.questions),
+                            conversations=split(args.conversations), name=args.name)
     if args.action == "download":
         print(download(config.dataset, config.data_dir))
         return 0
