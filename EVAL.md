@@ -213,7 +213,8 @@ Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `-
 key or package is missing.
 
 **Outputs**, under `runs/`. Run folders are committed to git so every result is kept with the code that
-produced it (the manifest records that commit); only the memory builds in `runs/_memory/` are git-ignored:
+produced it (the manifest records that commit). In `runs/_memory/` only the build summaries (`.json`) are
+committed; the memory databases (`.db`) are git-ignored, so each machine builds its own:
 
 ```
 runs/<name>/
@@ -221,13 +222,14 @@ runs/<name>/
   run.log                 timestamped progress: start/resume, each failed answer or grade, the final scores and
                           where they were saved (appended on every resume)
   app.log                 every log line the run produced: memory builds (start, time, tokens), dreaming, progress
-  .running                while the run is going: its process id (git-ignored; the console's live view reads it)
+  .running                while the run is going: its process id (removed when it ends; the console's live view reads it)
   raw/<system>.jsonl      one answer per question: text, citations, evidence shown, tokens, latency
   grades/<system>.jsonl   the judge's reply, verdict and F1 per answer
   results.json            every metric (shown on the console's Evaluation page)
   report.md               the tables
 runs/_memory/<dataset>-<backend>-<model>/<build>/<memory>.db   memory builds, shared between runs (mem0/ holds Mem0's stores;
-                                                                git-ignored: large, and rebuilt from the data)
+                                                                databases git-ignored: large, rebuilt from the data; a
+                                                                summary without its database counts as not built)
 ```
 
 Every answer and grade is written the moment it finishes, so a crash or a stopped server loses at most the

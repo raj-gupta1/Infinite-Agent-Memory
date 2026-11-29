@@ -246,8 +246,9 @@ Rules of thumb:
   failures (`runs/<name>/report.md`, `grades/<system>.jsonl`) rather than the percentages. Claim a difference
   only from 50 or more questions, and check the report's McNemar p and confidence interval.
 - **Memory builds dominate a first run** (12 to 19 minutes and about 0.35M input tokens per LoCoMo
-  conversation) and are cached in `runs/_memory/`, shared by every run on the same data and model. That folder
-  is not in git, so each machine builds its own once. `--conversations conv-26,conv-42` keeps a run to
+  conversation) and are cached in `runs/_memory/`, shared by every run on the same data and model. The
+  databases there (`.db`) are not in git, so each machine builds its own once (a build summary pulled from git
+  without its database counts as not built). `--conversations conv-26,conv-42` keeps a run to
   conversations already built.
 - **`full-context` is the most expensive baseline** (about half the answer tokens: it sends the whole
   conversation every time). Leave it out of routine checks (`--systems rag-turns,ours`) and keep it for steps
@@ -457,7 +458,7 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 
 ### Logs
 
-The server and every command write to the terminal and to `logs/agent-memory.log` (git-ignored, rotated at
+The server and every command write to the terminal and to `logs/agent-memory.log` (committed to git, rotated at
 5 MB, five old files kept). Follow it live with:
 
 ```bash
@@ -466,7 +467,8 @@ tail -f logs/agent-memory.log
 
 It records server start and stop, background jobs (start, finish, failure with traceback), model calls that
 fail or are refused (with the request id that the API's error reply also carries), one summary line per
-dreaming run, and evaluation progress. It holds ids, counts and error messages, never prompts, answers or keys.
+dreaming run, and evaluation progress. It holds ids, counts and error messages, never prompts, answers or keys
+(anything shaped like an API key, even a masked one echoed back by a provider, is redacted before it is written).
 Each evaluation run also keeps its own `runs/<name>/run.log` beside its results (see [EVAL.md](EVAL.md)).
 
 ## Input format
@@ -528,7 +530,7 @@ skills/                built-in skills (one SKILL.md per skill)
 evals/                 evaluation configs (TOML): full runs, quick check, ablations, offline smoke tests
 scripts/demo.py        scripted walkthrough (separate processes, one database)
 docs/                  architecture notes, diagrams, API.md, openapi.json, RESULTS.md, IMPROVEMENTS.md
-runs/                  evaluation results, one folder per run (answers, grades, report, logs; memory builds git-ignored)
+runs/                  evaluation results, one folder per run (answers, grades, report, logs); memory databases git-ignored
 examples/              sample sessions
 tests/                 offline test suite
 ```
