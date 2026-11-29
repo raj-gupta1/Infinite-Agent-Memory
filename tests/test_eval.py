@@ -114,7 +114,12 @@ def test_offline_run_answers_grades_reports_and_resumes(dataset_file, tmp_path):
     # resume: nothing is answered or graded twice, and the report rebuilds from the files alone
     again = []
     run(config, progress=again.append)
-    assert "answering: 0 of 4" in again[0] and any("grading: 0 answers" in line for line in again)
+    assert again[0].startswith("resumed run t") and "answering: 0 of 4" in again[1]
+    assert any("grading: 0 answers" in line for line in again)
+    # the run keeps its own log next to its results, appended on resume
+    log = (config.run_dir / "run.log").read_text()
+    assert log.count(" started run t") == 1 and log.count(" resumed run t") == 1 and log.count(" finished: ") == 2
+    assert "results.json" in log.splitlines()[-1]
     assert build_report(config.run_dir)["systems"]["ours"]["accuracy"] == ours["accuracy"]
     # another run on the same data and model (e.g. the ablations) reuses the memory builds
     ablations = EvalConfig.load(None, **{**config.as_dict(), "name": "t-ablations", "systems": ["ours", "ours-bm25"]})
@@ -308,3 +313,20 @@ def test_locomo_runs_record_the_locomo_commit(tmp_path):
     manifest = run(config, progress=lambda _: None)["manifest"]["dataset"]
     assert manifest["revision"] == ds.LOCOMO_COMMIT and manifest["source"] == "github.com/snap-research/locomo"
     assert "LoCoMo results" in (config.run_dir / "report.md").read_text()
+
+
+def test_a_failed_run_says_so_in_its_log(dataset_file, tmp_path):
+    config = EvalConfig.load(None, name="f", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+
+    class Broken:
+        usage_log = None
+
+        def structured(self, **kw):
+            raise RuntimeError("boom")
+
+    lines = []
+    run(config, progress=lines.append, llm=Broken())  # every answer fails: recorded, not fatal
+    log = (config.run_dir / "run.log").read_text()
+    assert " WARNING answer failed for ours/" in log
+    assert "retried on the next run" in log
