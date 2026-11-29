@@ -171,8 +171,14 @@ def blockers(config: EvalConfig) -> list[str]:
 
 def prepare(config: EvalConfig) -> tuple[list[Question], Path]:
     path = download(config.dataset, config.data_dir)
-    questions = sample_questions(load_questions(path), config.n, config.seed, config.types or None)
-    return questions, path
+    every = load_questions(path)
+    if config.question_ids:  # exact questions, in the order given
+        by_id = {q.question_id: q for q in every}
+        unknown = [i for i in config.question_ids if i not in by_id]
+        if unknown:
+            raise ValueError(f"unknown question ids in {config.dataset}: {', '.join(unknown)}")
+        return [by_id[i] for i in dict.fromkeys(config.question_ids)], path
+    return sample_questions(every, config.n, config.seed, config.types or None), path
 
 
 def plan(config: EvalConfig) -> dict:
@@ -215,7 +221,7 @@ def plan(config: EvalConfig) -> dict:
         "dreamed_builds_pending": pending_builds if "dreamed" in builds else 0, "memory_dir": str(config.memory_dir),
         "light_pass_calls_per_question": round(sum(sessions) / len(sessions), 1) if sessions and "dreamed" in builds else 0,
         "estimated_input_tokens": est, "estimated_input_tokens_total": sum(est.values()),
-        "model": config.model, "grader_model": config.grader_model,
+        "model": config.model, "grader_model": config.grader_model, "run_name": config.name,
     }
 
 

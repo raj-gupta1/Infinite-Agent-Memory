@@ -4131,6 +4131,19 @@
             "title": "Confirm",
             "description": "required for a run with a real model: it costs money",
             "default": false
+          },
+          "n": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N",
+            "description": "run on fewer questions than the config (stratified sample; 0 = all); saved under its own run name, e.g. locomo-n10"
           }
         },
         "type": "object",

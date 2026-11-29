@@ -84,8 +84,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("target", nargs="?", help="report: the run directory (e.g. runs/longmemeval)")
     p.add_argument("--config", default="evals/longmemeval.toml", help="eval settings (TOML)")
     p.add_argument("--name", help="run name (directory under runs/)")
-    p.add_argument("--dataset", choices=["oracle", "s", "m"], help="LongMemEval file")
-    p.add_argument("--n", type=int, help="questions to sample (0 = all)")
+    p.add_argument("--dataset", choices=["oracle", "s", "m", "locomo"], help="benchmark file (LongMemEval oracle|s|m, or locomo)")
+    p.add_argument("--n", type=int, help="questions to sample, stratified by type (0 = all); a partial run gets its own "
+                                         "name (e.g. locomo-n10) unless --name is given")
+    p.add_argument("--types", help="comma-separated question types to sample from (e.g. temporal,multi-hop)")
+    p.add_argument("--questions", help="comma-separated question ids to run exactly (e.g. conv-26-q53,conv-42-q252)")
     p.add_argument("--systems", help="comma-separated systems to run")
     p.add_argument("--yes", action="store_true", help="run: skip the confirmation (model calls cost money)")
 
@@ -171,9 +174,10 @@ def cmd_eval(args: argparse.Namespace) -> int:
         build_report(Path(args.target))
         print((Path(args.target) / "report.md").read_text())
         return 0
-    config = EvalConfig.load(args.config if Path(args.config).exists() else None, name=args.name, dataset=args.dataset,
-                             n=args.n, llm=args.llm,
-                             systems=[s.strip() for s in args.systems.split(",")] if args.systems else None)
+    split = lambda value: [x.strip() for x in value.split(",") if x.strip()] if value else None  # noqa: E731
+    config = EvalConfig.load(args.config if Path(args.config).exists() else None, dataset=args.dataset, llm=args.llm,
+                             systems=split(args.systems))
+    config = config.partial(n=args.n, types=split(args.types), question_ids=split(args.questions), name=args.name)
     if args.action == "download":
         print(download(config.dataset, config.data_dir))
         return 0

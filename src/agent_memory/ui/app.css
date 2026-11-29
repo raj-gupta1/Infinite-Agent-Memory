@@ -514,6 +514,7 @@ a.side-link { text-decoration: none; font-size: 15px; }
 /* ------------------------------------------------ evaluation page */
 .eval-run { border-color: var(--accent); }
 .eval-run select { max-width: 100%; }
+.eval-count { width: 5.5em; }
 .eval-method summary { cursor: pointer; }
 .eval-method ul { margin: 6px 0; padding-left: 20px; font-size: 13.5px; }
 .plan { margin-top: 8px; }

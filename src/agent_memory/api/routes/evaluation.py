@@ -33,6 +33,8 @@ def evals_dir() -> Path:
 class EvalRequest(BaseModel):
     config: str = Field(description="a config in evals/, by file name without .toml (e.g. locomo, smoke)")
     confirm: bool = Field(False, description="required for a run with a real model: it costs money")
+    n: int | None = Field(None, ge=0, description="run on fewer questions than the config (stratified sample; 0 = all); "
+                                                  "saved under its own run name, e.g. locomo-n10")
 
 
 def _load(name: str):
@@ -76,7 +78,7 @@ def plan_run(body: EvalRequest) -> dict:
     """Sizes and an input-token estimate. Downloads the dataset first if it is not there yet."""
     from ...eval.run import plan
 
-    config = _load(body.config)
+    config = _load(body.config).partial(n=body.n)
     return {**plan(config), "blockers": _blockers(config), "llm": config.llm, "run_name": config.name}
 
 
@@ -86,7 +88,7 @@ def start_run(body: EvalRequest, runtime: RuntimeDep, response: Response) -> Job
     Poll `GET /v1/jobs/{id}` for progress lines and, when done, the results."""
     from ...eval.run import run
 
-    config = _load(body.config)
+    config = _load(body.config).partial(n=body.n)
     blockers = _blockers(config)
     if blockers:
         raise ValueError("; ".join(blockers))
