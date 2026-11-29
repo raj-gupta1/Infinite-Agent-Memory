@@ -19,6 +19,7 @@ Design:
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -31,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
 from ..config import Settings, load_dotenv
+from ..logs import setup_logging
 from . import errors
 from .deps import require_api_key
 from .routes import answers, dreaming, evaluation, health, memory, sessions, skills
@@ -63,6 +65,8 @@ or `X-API-Key: <key>`. Errors use `application/problem+json` (RFC 7807).
 """
 
 
+log = logging.getLogger("agent_memory.api")
+
 def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
     if runtime is None:
         if settings is None:
@@ -72,9 +76,13 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        path = setup_logging()  # here, not earlier: uvicorn resets its loggers when it starts
+        log.info("server started: backend %s, model %s, database %s, log file %s", runtime.settings.llm,
+                 runtime.settings.resolved_model(), runtime.settings.db_path, path or "off")
         with runtime.system() as system:
             system.seed_skills()
         yield
+        log.info("server stopping")
         runtime.close()
 
     app = FastAPI(title="Infinite Agent Memory API", version=__version__, description=DESCRIPTION,

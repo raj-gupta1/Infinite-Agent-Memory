@@ -10,6 +10,19 @@ from agent_memory.storage import MemoryStore
 EXAMPLE = Path(__file__).parent.parent / "examples" / "sessions.json"
 
 
+@pytest.fixture(autouse=True, scope="session")
+def no_log_files():
+    """No test writes to the developer's logs/ folder, including servers that
+    module-scoped fixtures start before isolated_env applies."""
+    previous = os.environ.get("AGENT_MEMORY_LOG_DIR")
+    os.environ["AGENT_MEMORY_LOG_DIR"] = "none"
+    yield
+    if previous is None:
+        os.environ.pop("AGENT_MEMORY_LOG_DIR", None)
+    else:
+        os.environ["AGENT_MEMORY_LOG_DIR"] = previous
+
+
 @pytest.fixture(autouse=True)
 def isolated_env(monkeypatch):
     """Tests never read the developer's .env or AGENT_MEMORY_* variables."""
@@ -17,6 +30,7 @@ def isolated_env(monkeypatch):
         if key.startswith("AGENT_MEMORY_"):
             monkeypatch.delenv(key)
     monkeypatch.setenv("AGENT_MEMORY_DOTENV", "0")
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", "none")
 
 
 @pytest.fixture

@@ -3,6 +3,7 @@
 Everything is cached under runs/<name>/ and the run resumes where it stopped:
 
     manifest.json        config, dataset file + SHA-256 + revision, sampled ids, git commit, deviations
+    run.log              every progress line with a timestamp, including failures (appended on resume)
     raw/<system>.jsonl   one answer per question (append-only; the last line per question wins)
     grades/<system>.jsonl
     runs/_memory/<dataset>-<backend>-<model>/<build>/<question>.db (+ .json: time, model calls, tokens),
@@ -15,6 +16,7 @@ A failed answer is recorded with its error and retried on the next run.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import threading
 from collections.abc import Callable
@@ -57,6 +59,29 @@ DEVIATIONS = [
     "instead of dreaming after every session.",
     "Empty turns are dropped before ingestion; turn ids are '<session>:t<index>' over the kept turns.",
 ]
+
+
+log = logging.getLogger("agent_memory.eval")
+
+
+class RunLog:
+    """The run's own log: progress lines with timestamps, kept next to its results.
+
+    Every line also goes to the caller's progress callback (the terminal, or the
+    console's job view) and to the agent_memory.eval logger (logs/agent-memory.log)."""
+
+    def __init__(self, run_dir: Path, name: str, progress: Callable[[str], None]):
+        self.path = run_dir / "run.log"
+        self.name = name
+        self.progress = progress
+        self._lock = threading.Lock()
+
+    def __call__(self, line: str, *, level: int = logging.INFO) -> None:
+        stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock, self.path.open("a", encoding="utf-8") as f:
+            f.write(f"{stamp} {logging.getLevelName(level)} {line.strip()}\n")
+        log.log(level, "[%s] %s", self.name, line.strip())
+        self.progress(line)
 
 
 class JsonlLog:
@@ -178,6 +203,23 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
         manifest["started_at"] = old["started_at"]
         manifest["resumed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     previous.write_text(json.dumps(manifest, indent=2))
+    say = RunLog(run_dir, config.name, progress)
+    say(f"{'resumed' if 'resumed_at' in manifest else 'started'} run {config.name}: {len(questions)} questions, "
+        f"{config.llm}/{config.model}, judge {config.grader_model}, saving to {run_dir}")
+    try:
+        results = _run(config, questions, run_dir, say, llm, grader_llm, embedder, mem0_factory)
+    except Exception as exc:
+        say(f"run failed: {type(exc).__name__}: {exc} (answers and grades saved so far are kept; run again to resume)",
+            level=logging.ERROR)
+        raise
+    accuracy = ", ".join(f"{s} {v['accuracy']:.1%}" if isinstance(v.get("accuracy"), (int, float)) else f"{s} n/a"
+                         for s, v in results.get("systems", {}).items())
+    say(f"finished: {accuracy}; saved {run_dir / 'results.json'} and {run_dir / 'report.md'}")
+    return results
+
+
+def _run(config: EvalConfig, questions: list[Question], run_dir: Path, progress: RunLog, llm, grader_llm, embedder,
+         mem0_factory) -> dict:
 
     base = Settings.from_env(llm=config.llm, model=config.model, answer_effort=config.answer_effort,
                              concurrency=max(1, 8 // max(1, config.concurrency)))
@@ -209,6 +251,8 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
                               retrieved_turn_ids=r.retrieved_turn_ids, abstained=r.abstained, extra=r.extra)
             except Exception as exc:  # recorded and retried next run
                 record["error"] = f"{type(exc).__name__}: {exc}"
+                progress(f"  answer failed for {s}/{q.question_id}: {record['error']} (retried on the next run)",
+                         level=logging.WARNING)
             raw[s].append(record)
         with lock:
             counter["n"] += 1
@@ -238,7 +282,7 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
                           response=rec["response"], abstention=q.abstention, effort=config.grader_effort)
             grades[s].append({"question_id": q.question_id, "system": s, "response": rec["response"], **g})
         except Exception as exc:
-            progress(f"  grading failed for {s}/{q.question_id}: {exc}")
+            progress(f"  grading failed for {s}/{q.question_id}: {exc} (graded on the next run)", level=logging.WARNING)
 
     parallel_map(grade_one, jobs, max(1, config.concurrency * 2))
     from .report import build_report

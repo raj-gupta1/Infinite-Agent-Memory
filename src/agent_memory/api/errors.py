@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -10,6 +12,7 @@ from ..llm import LLMError, RefusalError
 from ..storage import ConflictError
 
 PROBLEM = "application/problem+json"
+log = logging.getLogger("agent_memory.api")
 
 
 class NotFound(Exception):
@@ -34,10 +37,14 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(RefusalError)
     async def refused(request: Request, exc: RefusalError):
+        log.warning("%s %s: model declined (request %s): %s", request.method, request.url.path,
+                    getattr(request.state, "request_id", None), exc)
         return problem(request, 502, "The model declined the request", str(exc))
 
     @app.exception_handler(LLMError)
     async def model_error(request: Request, exc: LLMError):
+        log.warning("%s %s: model call failed (request %s): %s", request.method, request.url.path,
+                    getattr(request.state, "request_id", None), exc)
         return problem(request, 502, "Model call failed", str(exc))
 
     @app.exception_handler(ValueError)
