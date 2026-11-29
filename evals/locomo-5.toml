@@ -1,0 +1,18 @@
+# Five LoCoMo questions, one of each type, from one conversation, 4 systems: the smallest real evaluation.
+# uv run agent-memory eval run --config locomo-5      (about 460k input tokens and 20 to 25 minutes the first time,
+# most of it building memory for conv-26 once; about 180k tokens and a few minutes after that)
+name = "locomo-5"
+dataset = "locomo"
+n = 5
+seed = 7
+conversations = ["conv-26"]
+systems = ["no-memory", "full-context", "rag-turns", "ours"]
+reference = "ours"
+llm = "openai"
+model = "gpt-5.5"
+answer_effort = "medium"
+grader_model = "gpt-5.5"
+grader_effort = "low"
+rag_top_k = 20
+full_context_tokens = 120000
+concurrency = 4

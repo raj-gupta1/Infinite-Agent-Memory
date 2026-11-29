@@ -495,3 +495,25 @@ def test_an_offline_rehearsal_cannot_write_into_a_real_runs_folder(dataset_file,
     manifest.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="another backend"):
         run(config, progress=lambda _: None)
+
+
+def test_cli_finds_configs_by_name_and_refuses_unknown_ones(tmp_path, monkeypatch, capsys):
+    from agent_memory.cli import DEFAULT_EVAL_CONFIG, main, resolve_eval_config
+
+    root = Path(__file__).parent.parent
+    monkeypatch.chdir(root)
+    assert resolve_eval_config("locomo-5") == Path("evals/locomo-5.toml")
+    assert resolve_eval_config("evals/locomo-5.toml") == Path("evals/locomo-5.toml")
+    assert EvalConfig.load(resolve_eval_config("locomo-5")).n == 5
+    # a typo is an error, never a silent fallback to the default (expensive) run
+    assert main(["eval", "plan", "--config", "locomo-typo"]) == 2
+    assert "no eval config 'locomo-typo'" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path)  # outside the project folder only the default may be missing
+    assert resolve_eval_config(DEFAULT_EVAL_CONFIG) is None
+
+
+def test_locomo_5_is_five_questions_one_per_type_from_one_conversation():
+    root = Path(__file__).parent.parent
+    config = EvalConfig.load(root / "evals" / "locomo-5.toml")
+    assert config.n == 5 and config.conversations == ["conv-26"] and "mem0" not in config.systems
+    assert config.llm == "openai" and config.name == "locomo-5"

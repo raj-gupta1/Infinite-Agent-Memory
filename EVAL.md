@@ -150,6 +150,7 @@ Everything runs locally: the CLI does the work, the server on `localhost` shows 
 
    ```bash
    uv run agent-memory eval plan --config evals/locomo-quick.toml          # size, token estimate, run name: no model calls
+   uv run agent-memory eval run  --config locomo-5                         # 5 questions, one per type, 1 conversation
    uv run agent-memory eval run  --config evals/locomo-quick.toml          # 10 questions from 2 conversations, 4 systems
    uv run agent-memory eval run  --config evals/locomo.toml --n 20         # 20 questions, saved as runs/locomo-n20
    uv run agent-memory eval run  --config evals/locomo.toml --types temporal --n 5     # only one question type
@@ -208,7 +209,8 @@ uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml   # 
 uv run agent-memory --llm offline eval run --config evals/smoke.toml          # free: the whole LongMemEval path
 ```
 
-Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `--n`, `--types`, `--questions`,
+Configs live in `evals/*.toml`; `--config` takes a path or just the name (`--config locomo-5`). A config that
+does not exist is an error, not a fall-back to the defaults. The command-line flags `--name`, `--dataset`, `--n`, `--types`, `--questions`,
 `--conversations` and `--systems` override them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
 key or package is missing.
 

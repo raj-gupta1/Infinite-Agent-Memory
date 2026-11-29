@@ -241,29 +241,38 @@ once); about 180k tokens and 2 to 3 minutes after that.
 **Before you start** (once): `uv sync`, then put your key in `.env` in the project folder (the folder with
 `evals/` and `pyproject.toml`): `OPENAI_API_KEY=sk-...`. Run every command below from that folder.
 
-**From the command line**
+**One command**
+
+```bash
+uv run agent-memory eval run --config locomo-5
+```
+
+It prints the plan (questions, token estimate), asks before spending (`--yes` skips the question), shows progress
+as it goes and prints the report at the end. Results land in `runs/locomo-5/`. The config is
+[evals/locomo-5.toml](evals/locomo-5.toml).
+
+**Step by step, from the command line**
 
 ```bash
 # 1. Free rehearsal of the whole pipeline (offline stub model, no key, about a minute)
 uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml
 
 # 2. See what the real run will do: questions, run name, token estimate. No model calls.
-uv run agent-memory eval plan --config evals/locomo.toml --conversations conv-26 --n 5 \
-  --systems no-memory,full-context,rag-turns,ours
+uv run agent-memory eval plan --config locomo-5
 
 # 3. Run it (asks before spending; add --yes to skip the question)
-uv run agent-memory eval run --config evals/locomo.toml --conversations conv-26 --n 5 \
-  --systems no-memory,full-context,rag-turns,ours
+uv run agent-memory eval run --config locomo-5
 
 # 4. In a second terminal, watch it (Ctrl+C stops watching, not the run)
-tail -F runs/locomo-conv-26-n5/run.log
+tail -F runs/locomo-5/run.log
 
 # 5. Read the results, then save them in git
-cat runs/locomo-conv-26-n5/report.md
-git add runs/locomo-conv-26-n5 && git commit -m "Eval: locomo-conv-26-n5 results"
+cat runs/locomo-5/report.md
+git add runs/locomo-5 && git commit -m "Eval: locomo-5 results"
 ```
 
-The run is saved in `runs/locomo-conv-26-n5/`: `report.md` (the tables), `results.json`, every answer
+`locomo-5` is the same as `--config locomo --conversations conv-26 --n 5 --systems no-memory,full-context,rag-turns,ours`
+(saved as `runs/locomo-conv-26-n5` instead). The run is saved in `runs/locomo-5/`: `report.md` (the tables), `results.json`, every answer
 (`raw/<system>.jsonl`), every verdict (`grades/<system>.jsonl`) and both logs. If it stops (Ctrl+C, a lost
 connection, an API error), run step 3 again: it skips what is done and retries what failed. Other ways to pick
 five questions: `--n 5` alone (five conversations to build, so dearer the first time), `--types temporal --n 5`,
@@ -283,8 +292,9 @@ or `--questions conv-26-q53,conv-42-q252,...` for exact ids.
 5. When it finishes, the page switches to the full results (accuracy by type, comparison with ours, citations,
    latency and tokens); **Logs** under them has the saved logs. Pick other runs in the **Run** menu.
 
-`locomo-quick` samples from two conversations (`conv-26`, `conv-42`), so its five questions differ from the
-command-line example above; both are fine first checks.
+`locomo-quick` samples from two conversations (`conv-26`, `conv-42`), so its five questions differ from
+`locomo-5`'s; both are fine first checks. The console also lists `locomo-5` itself: pick it and click **Run** for
+exactly the command-line run.
 
 ### How many questions, and when
 
@@ -480,7 +490,7 @@ with MemorySystem(Settings.from_env()) as memory:
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID] [--pipeline]` | Each claim with its source turns, session dates and derived notes; `--pipeline` adds every step with its timing |
-| `eval plan\|run\|report\|download [--config F] [--name N] [--n N] [--types A,B] [--questions ID,ID] [--conversations C,C] [--systems A,B]` | LongMemEval or LoCoMo: estimate, run (answer, grade, report; resumable), or rebuild a report. `--n`, `--types`, `--questions` and `--conversations` run part of a config under its own name. See [how many to run](#evaluating-how-many-questions-and-when) |
+| `eval plan\|run\|report\|download [--config F\|NAME] [--name N] [--n N] [--types A,B] [--questions ID,ID] [--conversations C,C] [--systems A,B]` | LongMemEval or LoCoMo: estimate, run (answer, grade, report; resumable), or rebuild a report. `--n`, `--types`, `--questions` and `--conversations` run part of a config under its own name. See [how many to run](#evaluating-how-many-questions-and-when) |
 | `skills list\|show\|approve\|reject\|sync [NAME\|ID] [--user U] [--all]` | Procedural memory: built-in and learned skills, their source notes and gate reports; approve or reject pending proposals |
 | `graph --user U [--query TEXT] [--all]` | The memory graph: entities, aliases and dated relations (or the neighbourhood of what TEXT mentions) |
 | `forget --user U [--session S] [--yes]` | Delete a session or a user and everything derived from it (a dry run unless `--yes`) |
