@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import threading
 from collections.abc import Callable
@@ -63,6 +64,15 @@ DEVIATIONS = [
 
 log = logging.getLogger("agent_memory.eval")
 
+# Run folders are committed to git, so key-like strings never reach them. Provider errors
+# can echo a (masked) key back, e.g. OpenAI's 401 "Incorrect API key provided: sk-proj-***abcd".
+_KEY_LIKE = re.compile(r"\bsk-[A-Za-z0-9_*\-]{8,}")
+
+
+def redact(text: str) -> str:
+    """Replace API-key-like strings (sk-..., including masked ones) before anything is saved."""
+    return _KEY_LIKE.sub("sk-[redacted]", text)
+
 
 class RunLog:
     """The run's own log: progress lines with timestamps, kept next to its results.
@@ -77,6 +87,7 @@ class RunLog:
         self._lock = threading.Lock()
 
     def __call__(self, line: str, *, level: int = logging.INFO) -> None:
+        line = redact(line)
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock, self.path.open("a", encoding="utf-8") as f:
             f.write(f"{stamp} {logging.getLevelName(level)} {line.strip()}\n")
@@ -250,7 +261,7 @@ def _run(config: EvalConfig, questions: list[Question], run_dir: Path, progress:
                 record.update(response=r.text, usage=r.usage, latency_ms=r.latency_ms, cited_turn_ids=r.cited_turn_ids,
                               retrieved_turn_ids=r.retrieved_turn_ids, abstained=r.abstained, extra=r.extra)
             except Exception as exc:  # recorded and retried next run
-                record["error"] = f"{type(exc).__name__}: {exc}"
+                record["error"] = redact(f"{type(exc).__name__}: {exc}")
                 progress(f"  answer failed for {s}/{q.question_id}: {record['error']} (retried on the next run)",
                          level=logging.WARNING)
             raw[s].append(record)

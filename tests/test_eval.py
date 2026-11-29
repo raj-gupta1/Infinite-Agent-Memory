@@ -330,3 +330,21 @@ def test_a_failed_run_says_so_in_its_log(dataset_file, tmp_path):
     log = (config.run_dir / "run.log").read_text()
     assert " WARNING answer failed for ours/" in log
     assert "retried on the next run" in log
+
+
+def test_key_like_strings_never_reach_the_run_folder(dataset_file, tmp_path):
+    """Run folders are committed to git: a provider error that echoes a key is redacted before it is saved."""
+    config = EvalConfig.load(None, name="k", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["no-memory"])
+    leaked = "sk-proj-" + "*" * 40 + "phoA"
+
+    class Unauthorised:
+        usage_log = None
+
+        def structured(self, **kw):
+            raise RuntimeError(f"Error code: 401 - Incorrect API key provided: {leaked}.")
+
+    run(config, progress=lambda _: None, llm=Unauthorised())
+    saved = "".join(p.read_text() for p in config.run_dir.rglob("*") if p.is_file())
+    assert "401" in saved and "sk-[redacted]" in saved
+    assert "phoA" not in saved and "sk-proj" not in saved
