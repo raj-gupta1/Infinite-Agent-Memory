@@ -1,0 +1,16 @@
+# Quick LoCoMo check: 10 questions (two per type), no Mem0. Minutes, not hours; a sanity check, not a result.
+# Memory builds are shared with the full LoCoMo run (same data and model), so nothing here is wasted.
+name = "locomo-quick"
+dataset = "locomo"
+n = 10
+seed = 7
+systems = ["no-memory", "full-context", "rag-turns", "ours"]
+reference = "ours"
+llm = "openai"
+model = "gpt-5.5"
+answer_effort = "medium"
+grader_model = "gpt-5.5"
+grader_effort = "low"
+rag_top_k = 20
+full_context_tokens = 120000
+concurrency = 4

@@ -1,0 +1,48 @@
+{
+  "config": {
+    "name": "fix-check-grounding",
+    "dataset": "locomo",
+    "data_dir": "data/longmemeval",
+    "out_dir": "runs",
+    "n": 200,
+    "seed": 7,
+    "types": [],
+    "question_ids": [
+      "conv-26-q53",
+      "conv-42-q252"
+    ],
+    "systems": [
+      "ours"
+    ],
+    "reference": "ours",
+    "llm": "openai",
+    "model": "gpt-5.5",
+    "answer_effort": "medium",
+    "grader_model": "gpt-5.5",
+    "grader_effort": "low",
+    "rag_top_k": 20,
+    "full_context_tokens": 120000,
+    "concurrency": 4,
+    "pricing": {}
+  },
+  "dataset": {
+    "file": "locomo10.json",
+    "sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "revision": "cbfbc1dba6bc53d00625212a0f22d55ffee7c1fc",
+    "source": "github.com/snap-research/locomo",
+    "path": "data/longmemeval/locomo10.json"
+  },
+  "question_ids": [
+    "conv-26-q53",
+    "conv-42-q252"
+  ],
+  "git_commit": "cead0b9aaa18c637dbf8961dcc7ed092744bc113",
+  "started_at": "2026-11-29T12:18:57+00:00",
+  "deviations": [
+    "LoCoMo scoring follows Mem0's published method: its binary judge prompt (mem0ai/memory-benchmarks, Apache-2.0, commit 4b61c5d) on categories 1-4, run with the configured judge model. That judge is lenient (partial lists, dates within 14 days and durations within 50% count as correct), so token F1 is reported next to it.",
+    "Token F1 follows LoCoMo's evaluation (normalised token overlap) without its stemming step.",
+    "Adversarial questions (category 5) have no gold answer; they are graded with LongMemEval's abstention prompt (right when the response says the conversation never mentions it) and reported separately.",
+    "Both speakers' turns are ingested as user turns prefixed with the speaker's name; image captions are kept as text. The question date is the last session's date.",
+    "All systems answer with the same model (config `model`), so differences come from memory, not the model."
+  ]
+}

@@ -10,6 +10,7 @@ from agent_memory.llm import OfflineLLM
 from agent_memory.ingestion import ingest_sessions, load_sessions
 from agent_memory.llm import AnthropicLLM
 from agent_memory.agent import NO_RECORD, apply_grounding, assemble, check_segments
+from agent_memory.agent.provenance import grounding_request
 from agent_memory.retrieval import Retriever
 from agent_memory.storage import MemoryStore
 
@@ -85,6 +86,38 @@ def test_unsupported_claims_are_removed_and_recorded(demo_store):
     record = demo_store.answers.get(answer.id)
     assert "poodle" in record["model_answer"] and record["grounding"]["status"] == "checked"
     assert record["rejected_claims"][1]["reason"].startswith("uncited claim about the past")
+
+
+def test_grounding_check_sees_when_each_cited_turn_was_said(demo_store):
+    """A turn saying "this week" supports a date only if the check knows when the turn was said
+    (LoCoMo conv-26-q53: a correct date was removed because the check saw no dates)."""
+    results = check_segments([seg("You applied by 23 August 2023.", turn_ids=["a"])], {"a"}, {"a": "I applied this week!"})
+    assert "cites [a] (said on 2023-08-23): I applied this week!" in grounding_request(results, {"a": "I applied this week!"},
+                                                                                         {"a": "2023-08-23"})
+    dreamed(demo_store)
+    llm = ScriptedLLM({"answer": {"abstain": False, "segments": [seg("Atlas launches March 15.", turn_ids=["demo-s3:t0"])]},
+                       "ground": {"segments": [{"index": 0, "about_past": True, "supported": True, "reason": ""}]}})
+    MemorySystem(Settings(llm="offline", max_tool_rounds=0), store=demo_store, llm=llm).agent.answer("alice", "When does Atlas launch?")
+    ground = next(kw for route, kw in llm.calls if route == "ground")
+    said = demo_store.transcripts.get_turns(["demo-s3:t0"])[0].ts
+    assert said and f"cites [demo-s3:t0] (said on {said}):" in ground["user_content"]
+
+
+def test_saying_memory_lacks_something_is_kept_without_a_citation(demo_store):
+    """A question that assumes something never said: the reply says so (not_found), unchecked, and the
+    user sees it even when every memory segment is removed (LoCoMo conv-42-q252)."""
+    dreamed(demo_store)
+    llm = ScriptedLLM({
+        "answer": {"abstain": True, "segments": [seg("I don't have a record of you owning a cat.", "not_found"),
+                                                 seg("Biscuit is a poodle.", turn_ids=["demo-s3:t0"])]},
+        "ground": lambda kw: {"segments": [{"index": s["index"], "about_past": True, "supported": False, "reason": "test"}
+                                           for s in kw["payload"]["segments"]]},
+    })
+    answer = MemorySystem(Settings(llm="offline", max_tool_rounds=0), store=demo_store, llm=llm).agent.answer("alice", "When does Atlas launch?")
+    ground = next(kw for route, kw in llm.calls if route == "ground")
+    assert [s["source"] for s in ground["payload"]["segments"]] == ["memory"]  # the absence is not sent to the check
+    assert answer.answer == "I don't have a record of you owning a cat." and answer.abstained
+    assert [c.text for c in answer.rejected_claims] == ["Biscuit is a poodle."]
 
 
 def test_grounding_can_be_turned_off(demo_store):

@@ -134,6 +134,57 @@ not findings.
 
 ## Running it
 
+### Testing on your machine, step by step
+
+Everything runs locally: the CLI does the work, the server on `localhost` shows it.
+
+1. **Key.** Put `OPENAI_API_KEY=...` in `.env` in the project folder (the folder with `evals/` and
+   `pyproject.toml`). Check it without printing it: `uv run agent-memory eval plan --config evals/locomo-quick.toml`
+   says `cannot run` if it is missing.
+2. **Console.** From the project folder, `uv run agent-memory serve`, then open
+   <http://127.0.0.1:8000/ui/#/eval> in the **You** profile. Start the server from the project folder: `.env`,
+   `evals/` and `runs/` are read from the folder it starts in (it warns in its terminal if they are not there).
+3. **A free dry run first** (offline stub model, no key, about a minute):
+   `uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml`.
+4. **A few real questions.** Pick one of these (each asks before spending; `--yes` skips the question):
+
+   ```bash
+   uv run agent-memory eval plan --config evals/locomo-quick.toml          # size, token estimate, run name: no model calls
+   uv run agent-memory eval run  --config evals/locomo-quick.toml          # 10 questions, two per type, 4 systems
+   uv run agent-memory eval run  --config evals/locomo.toml --n 20         # 20 questions, saved as runs/locomo-n20
+   uv run agent-memory eval run  --config evals/locomo.toml --types temporal --n 5     # only one question type
+   uv run agent-memory eval run  --config evals/locomo.toml --questions conv-26-q53,conv-42-q252 --systems ours
+                                                                            # exact questions, e.g. to recheck a fix
+   ```
+
+5. **Watch it.** The console's Evaluation page shows the run live (answered, failed, graded and accuracy so far
+   per system, plus its logs). In a terminal: `tail -F runs/<name>/run.log` or `tail -F runs/<name>/app.log`.
+6. **Read the result.** `runs/<name>/report.md`, or the Evaluation page. Then save it:
+   `git add runs/<name> && git commit -m "Eval: <name> results"`.
+
+**Partial runs.** `--n`, `--types` and `--questions` (and the console's **questions** box) run fewer questions than
+the config. A partial run is saved under its own name (`locomo-n20`, `locomo-temporal-n5`, `locomo-q1a2b3c`;
+`--name` sets one), because a run folder keeps one sample. `--n` samples by question type, so it needs at least
+one question per type (5 for LoCoMo); `--questions` takes any ids. Memory builds are shared by every run on the
+same data and model, so a partial run's builds are reused by the full run later, and questions on conversations
+that are already built cost only the answers.
+
+### Where the time goes
+
+Measured on the first real run (`runs/openai-check`, gpt-5.5):
+
+| Part | Time | Why |
+|---|---|---|
+| Memory build, once per conversation | 12 to 19 minutes | Dreaming reads every session (19 to 30 per LoCoMo conversation) in order, because later sessions update earlier notes: 81 to 141 model calls, 240k to 480k input tokens per conversation. Builds run in parallel (`concurrency = 4`) and are cached in `runs/_memory/`. |
+| One answer, baselines | about 3 to 5 s | One model call. A gpt-5.5 call with reasoning takes a few seconds even for a short prompt (no-memory: 135 input tokens, 3.1 s). |
+| One answer, ours | about 5 to 19 s | Two to four model calls one after another: the answer, one more call per tool round (loading a skill such as `reasoning-about-time`, or `memory_search`), then the grounding check that reads every cited turn (2 to 10 s). Retrieval itself takes under a second. |
+| Grading | seconds | One short judge call per answer, in parallel. |
+
+So a first run on new conversations is dominated by memory builds; once they are built, re-running questions takes
+seconds per question (the two-question recheck below took under a minute). Ways to cut the answer time, not
+done yet: put the short built-in skills in the prompt instead of a load_skill round, or run the grounding check
+on a smaller model.
+
 **From the console.** Open **Evaluation**. Your profile lists the real runs; the **Demo · Kalki** profile lists the
 free practice runs on the offline stub model.
 1. Pick a config and click **Plan and estimate** to see the sizes and the input-token estimate. The first plan
@@ -156,8 +207,8 @@ uv run agent-memory --llm offline eval run --config evals/smoke-locomo.toml   # 
 uv run agent-memory --llm offline eval run --config evals/smoke.toml          # free: the whole LongMemEval path
 ```
 
-Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `--n` and `--systems` override
-them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
+Configs live in `evals/*.toml`. The command-line flags `--name`, `--dataset`, `--n`, `--types`, `--questions` and
+`--systems` override them. A run with a real model asks before spending (`--yes` skips the question), and refuses to start when a
 key or package is missing.
 
 **Outputs**, under `runs/`. Run folders are committed to git so every result is kept with the code that
@@ -219,9 +270,15 @@ report on. To report dollars, add the provider's prices to a config under `[pric
 
 ## Results
 
-Not run yet with a real model. The offline smoke runs (`evals/smoke.toml`, `evals/smoke-locomo.toml`) exercise
-every step: sampling, memory builds, the systems, grading, F1, statistics and the report. Their numbers come
-from a rule-based stub and say nothing about memory quality.
+Every run folder is committed under `runs/`. So far:
+
+| Run | Questions | Result | What it shows |
+|---|---|---|---|
+| `runs/openai-check` | 5 LoCoMo | no-memory 20%, full-context 80%, rag-turns 80%, ours 40% | The pipeline works end to end with gpt-5.5. Too few questions to compare systems (McNemar p = 0.5). Both of ours' misses were the grounding check removing a correct segment: a date resolved from "this week" (the check was not shown turn dates) and "I don't have a record of …" for a false premise (an absence cannot be cited). |
+| `runs/fix-check-grounding` | the 2 missed questions, ours only | 2 of 2 | After the fix: the check sees when each cited turn was said, and `not_found` segments say what memory does not show. |
+
+The offline smoke runs (`runs/smoke`, `runs/smoke-locomo`) exercise every step with a rule-based stub; their
+numbers say nothing about memory quality.
 
 ## Code
 

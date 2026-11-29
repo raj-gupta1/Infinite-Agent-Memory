@@ -403,3 +403,35 @@ def test_live_view_of_a_run_in_progress(dataset_file, tmp_path, monkeypatch):
         (d / ".running").write_text(json.dumps({"pid": 2**22 + 12345, "since": "x"}))
         assert not c.get("/v1/eval/runs/live/live").json()["running"]
         assert c.get("/v1/eval/runs/..%2Fx/live").status_code == 404
+
+
+def test_partial_runs_get_their_own_name_and_exact_questions(dataset_file, tmp_path):
+    base = EvalConfig.load(None, name="locomo-200", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                           n=200, llm="offline", systems=["no-memory"])
+    assert base.partial() is base and base.partial(n=200) is base  # nothing changed: same run
+    assert base.partial(n=10).name == "locomo-n10" and base.partial(n=10).n == 10
+    assert base.partial(n=0).name == "locomo-nall" and base.partial(n=0).n is None
+    assert base.partial(n=3, types=["temporal"]).name == "locomo-temporal-n3"
+    assert base.partial(n=10, name="mine").name == "mine" and base.partial(name="mine").name == "mine"
+    picked = base.partial(question_ids=["q2", "q1"])
+    assert picked.name.startswith("locomo-q") and picked.memory_dir == base.memory_dir  # memory builds are shared
+    from agent_memory.eval.run import prepare
+
+    every = [q.question_id for q in load_questions(dataset_file)]
+    chosen, _ = prepare(base.partial(question_ids=[every[1], every[0], every[1]]))
+    assert [q.question_id for q in chosen] == [every[1], every[0]]  # in the order given, once each
+    with pytest.raises(ValueError, match="unknown question ids"):
+        prepare(base.partial(question_ids=["nope"]))
+
+
+def test_cli_runs_a_few_questions_by_id(dataset_file, tmp_path):
+    from agent_memory.cli import main
+
+    every = [q.question_id for q in load_questions(dataset_file)]
+    config = tmp_path / "e.toml"
+    config.write_text(f'name = "tiny-all"\ndataset = "tiny"\ndata_dir = "{dataset_file.parent}"\nout_dir = "{tmp_path / "runs"}"\n'
+                      'llm = "offline"\nsystems = ["no-memory"]\n')
+    assert main(["--llm", "offline", "eval", "run", "--config", str(config), "--questions", every[0]]) == 0
+    runs = [p.parent.name for p in (tmp_path / "runs").glob("*/results.json")]
+    assert len(runs) == 1 and runs[0].startswith("tiny-all-q")
+    assert json.loads((tmp_path / "runs" / runs[0] / "results.json").read_text())["questions"] == 1
