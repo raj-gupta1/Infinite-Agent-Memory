@@ -1,0 +1,9 @@
+2026-11-29 17:56:03,314 INFO    agent_memory.eval: [openai-check-ours-after-fix] started run openai-check-ours-after-fix: 5 questions, openai/gpt-5.5, judge gpt-5.5, saving to runs/openai-check-ours-after-fix
+2026-11-29 17:56:03,619 INFO    agent_memory.eval: [openai-check-ours-after-fix] answering: 5 of 5 questions pending, systems: ours
+2026-11-29 17:56:10,678 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 1/5: conv-26-q53
+2026-11-29 17:56:13,639 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 2/5: conv-44-q44
+2026-11-29 17:56:14,681 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 3/5: conv-48-q176
+2026-11-29 17:56:16,662 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 4/5: conv-42-q11
+2026-11-29 17:56:18,561 INFO    agent_memory.eval: [openai-check-ours-after-fix] answered 5/5: conv-42-q252
+2026-11-29 17:56:18,562 INFO    agent_memory.eval: [openai-check-ours-after-fix] grading: 5 answers with gpt-5.5
+2026-11-29 17:56:20,163 INFO    agent_memory.eval: [openai-check-ours-after-fix] finished: ours 80.0%; saved runs/openai-check-ours-after-fix/results.json and runs/openai-check-ours-after-fix/report.md
