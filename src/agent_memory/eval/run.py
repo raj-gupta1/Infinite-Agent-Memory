@@ -178,7 +178,19 @@ def prepare(config: EvalConfig) -> tuple[list[Question], Path]:
         if unknown:
             raise ValueError(f"unknown question ids in {config.dataset}: {', '.join(unknown)}")
         return [by_id[i] for i in dict.fromkeys(config.question_ids)], path
+    if config.conversations:
+        unknown = sorted(set(config.conversations) - {q.memory_key for q in every})
+        if unknown:
+            raise ValueError(f"unknown conversations in {config.dataset}: {', '.join(unknown)}")
+        every = [q for q in every if q.memory_key in config.conversations]
     return sample_questions(every, config.n, config.seed, config.types or None), path
+
+
+# Input tokens a dreamed memory build reads per token of history. Measured on the first gpt-5.5 LoCoMo builds
+# (runs/openai-check): 12x to 20x, mean 16x (243k to 481k input tokens for 18k to 24k-token conversations, plus
+# 63k to 94k output tokens). Every session is extracted with the notes so far in its prompt, then verified, paged
+# and summarised, so the history is read many times over.
+BUILD_INPUT_PER_HISTORY_TOKEN = 16
 
 
 def plan(config: EvalConfig) -> dict:
@@ -203,7 +215,8 @@ def plan(config: EvalConfig) -> dict:
     pending_builds = len(pending)
     if "dreamed" in builds and pending_builds:
         # each turn is read once by extraction, plus verification, pages and the injected context
-        est["memory build (dreamed, once per memory)"] = int(sum(memories[k].haystack_tokens() for k in pending) * 1.6)
+        est["memory build (dreamed, once per memory)"] = int(sum(memories[k].haystack_tokens() for k in pending)
+                                                             * BUILD_INPUT_PER_HISTORY_TOKEN)
     if "mem0" in config.systems:
         todo = [k for k in memories if not (config.memory_dir / "mem0" / k / "build.json").exists()]
         # Mem0 extracts facts per session, then compares each against the store: roughly twice the history, plus prompts

@@ -422,6 +422,23 @@ def test_partial_runs_get_their_own_name_and_exact_questions(dataset_file, tmp_p
     assert [q.question_id for q in chosen] == [every[1], every[0]]  # in the order given, once each
     with pytest.raises(ValueError, match="unknown question ids"):
         prepare(base.partial(question_ids=["nope"]))
+    # only some memories (LoCoMo conversations): here one memory per question
+    keys = [q.memory_key for q in load_questions(dataset_file)][:2]
+    some = base.partial(conversations=keys)
+    assert some.name == "-".join(["locomo", *keys, "n200"])
+    assert sorted(q.memory_key for q in prepare(some)[0]) == sorted(keys)
+    with pytest.raises(ValueError, match="unknown conversations"):
+        prepare(base.partial(conversations=["conv-999"]))
+
+
+def test_plan_estimates_memory_builds_from_measured_builds(dataset_file, tmp_path):
+    from agent_memory.eval.run import BUILD_INPUT_PER_HISTORY_TOKEN
+
+    config = EvalConfig.load(None, name="p", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+    history = sum(q.haystack_tokens() for q in {q.memory_key: q for q in load_questions(dataset_file)}.values())
+    assert plan(config)["estimated_input_tokens"]["memory build (dreamed, once per memory)"] == history * BUILD_INPUT_PER_HISTORY_TOKEN
+    assert plan(config)["run_name"] == "p"
 
 
 def test_cli_runs_a_few_questions_by_id(dataset_file, tmp_path):
