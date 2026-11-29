@@ -26,7 +26,7 @@ from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
-from .provenance import apply_grounding, assemble, check_segments, grounding_request, segments_payload
+from .provenance import apply_grounding, assemble, check_segments, checkable, grounding_request, segments_payload
 from .compaction import Compactor, SessionContext
 from .tools import MemoryTools, history_messages
 
@@ -135,12 +135,13 @@ class MemoryAgent:
                        tool_calls=len(tools.log))
         data = result.data
         turn_text = {t.id: t.content for t in evidence.turns}
+        turn_dates = {t.id: t.ts for t in evidence.turns}
         segments = check_segments(data.get("segments", []), evidence.turn_ids, turn_text)
         trace.emit("check", "Structural check", segments=[r.as_dict() for r in segments],
                    removed=sum(not r.kept for r in segments))
         if self.settings.verify_claims:
             with trace.span("ground", "Grounding check") as out:
-                grounding = self._ground(segments, turn_text)
+                grounding = self._ground(segments, turn_text, turn_dates)
                 out.update(status=grounding.get("status"), verdicts=grounding.get("verdicts", []),
                            error=grounding.get("error"), usage=grounding.get("usage", {}),
                            removed=[{"index": r.index, "text": r.text, "reason": r.reason} for r in segments
@@ -179,14 +180,14 @@ class MemoryAgent:
             answer.id = self.store.answers.save(record)
         return answer
 
-    def _ground(self, segments, turn_text: dict[str, str]) -> dict:
+    def _ground(self, segments, turn_text: dict[str, str], turn_dates: dict[str, str | None]) -> dict:
         """Grounding check (one call): remove memory segments their turns do not
         support and past facts posing as general text."""
-        if not any(r.kept for r in segments):
+        if not checkable(segments):
             return {"status": "skipped"}
         try:
             result = self.llm.structured(
-                route="ground", instructions=GROUND_INSTRUCTIONS, user_content=grounding_request(segments, turn_text),
+                route="ground", instructions=GROUND_INSTRUCTIONS, user_content=grounding_request(segments, turn_text, turn_dates),
                 schema=GROUND_SCHEMA, effort="low", payload=segments_payload(segments, turn_text),
             )
         except LLMError as exc:

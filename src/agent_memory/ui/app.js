@@ -1695,14 +1695,19 @@ async function renderRunControls(box) {
   try { configs = await api('/eval/configs'); } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); return; }
   configs = configs.filter((c) => !c.error && (isDemo() ? c.llm === 'offline' : c.llm !== 'offline'));  // demo: free practice runs; yours: real ones
   if (!configs.length) { box.replaceChildren(h('p', { class: 'muted' }, 'No configs for this profile in evals/.')); return; }
-  const preferred = configs.find((c) => c.id === 'locomo')?.id;  // the cheapest real run comes first
+  const preferred = (configs.find((c) => c.id === 'locomo-quick') || configs.find((c) => c.id === 'locomo'))?.id;  // the cheapest real run comes first
   const pick = h('select', null, configs.filter((c) => !c.error).map((c) => h('option', { value: c.id, selected: c.id === preferred },
     `${c.id} · ${c.benchmark === 'locomo' ? 'LoCoMo' : 'LongMemEval'} · ${c.n || 'all'} questions · ${c.llm === 'offline' ? 'free (offline stub)' : `${c.model}`}`)));
   const info = h('div');
   const progress = h('div');
+  // fewer questions than the config: a quick check (saved as its own run, e.g. locomo-n10)
+  const count = h('input', { type: 'number', min: '5', step: '1', class: 'eval-count', title: 'Questions to run (stratified sample; at least one per question type)' });
+  const sized = () => { const n = parseInt(count.value, 10); const c = configs.find((x) => x.id === pick.value); return n > 0 && n !== c?.n ? n : null; };
+  const request = (c, extra = {}) => ({ config: c.id, ...(sized() ? { n: sized() } : {}), ...extra });
   const describe = () => {
     const c = configs.find((x) => x.id === pick.value);
     if (!c) return;
+    count.value = c.n || '';
     info.replaceChildren(...nodes(h('p', { class: 'muted small' }, c.description || ''),
       h('div', { class: 'tags' }, c.systems.map((s) => h('span', { class: `tag ${s === 'ours' ? 'acc' : ''}`, title: SYSTEM_INFO[s] || '' }, s))),
       c.blockers.length ? h('div', { class: 'notice' }, h('b', null, 'Cannot run yet: '), c.blockers.join('; ')) : null));
@@ -1712,25 +1717,26 @@ async function renderRunControls(box) {
   const runBtn = h('button', { class: 'btn', 'data-busy': true }, icon('play'), 'Run');
   planBtn.onclick = async () => {
     progress.replaceChildren(h('p', { class: 'muted small' }, 'Planning (the first plan downloads the dataset)…'));
-    try { progress.replaceChildren(planView(await api('/eval/plan', { method: 'POST', body: { config: pick.value } }))); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
+    try { progress.replaceChildren(planView(await api('/eval/plan', { method: 'POST', body: request(configs.find((x) => x.id === pick.value)) }))); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
   };
   runBtn.onclick = async () => {
     const c = configs.find((x) => x.id === pick.value);
     let confirm = false;
     if (c.llm !== 'offline') {
       let estimate = '';
-      try { const p = await api('/eval/plan', { method: 'POST', body: { config: c.id } }); estimate = `about ${fmtTokens(p.estimated_input_tokens_total)} input tokens plus outputs`; } catch { /* shown on run */ }
-      confirm = await confirmDialog('Run with a real model?', [h('p', null, `${c.id} calls ${c.model} (judge ${c.grader_model}) for every question and system: ${estimate}. That costs money on your API account.`),
+      let questions = sized() || c.n || 'all';
+      try { const p = await api('/eval/plan', { method: 'POST', body: request(c) }); questions = p.questions; estimate = `about ${fmtTokens(p.estimated_input_tokens_total)} input tokens plus outputs`; } catch { /* shown on run */ }
+      confirm = await confirmDialog('Run with a real model?', [h('p', null, `${c.id} on ${questions} questions calls ${c.model} (judge ${c.grader_model}) for every question and system: ${estimate}. That costs money on your API account.`),
         h('p', { class: 'muted small' }, 'It runs in the background and resumes where it stopped if interrupted.')], { confirm: 'Run it' });
       if (!confirm) return;
     }
-    try { followJob(await api('/eval/run', { method: 'POST', body: { config: c.id, confirm } }), progress); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
+    try { followJob(await api('/eval/run', { method: 'POST', body: request(c, { confirm }) }), progress); } catch (err) { progress.replaceChildren(h('div', { class: 'notice' }, err.message)); }
   };
   box.replaceChildren(h('h3', null, isDemo() ? 'Practice run (free)' : 'Run an evaluation'),
     h('p', { class: 'muted small' }, isDemo()
       ? 'Runs the whole pipeline on a small sample with the offline stub model: no key, no cost. The numbers show that every step works, not how good the memory is. Real runs are in your own profile.'
       : 'Runs a benchmark with your model and judge. It costs money: Plan shows the size first, and Run asks before spending.'),
-    h('div', { class: 'row' }, pick, planBtn, runBtn), info, progress);
+    h('div', { class: 'row' }, pick, h('label', { class: 'muted small' }, 'questions ', count), planBtn, runBtn), info, progress);
   describe();
   setBusy(state.busy);
 }
@@ -1740,7 +1746,7 @@ function planView(p) {
   return h('div', { class: 'plan' },
     kv([['benchmark', p.benchmark], ['questions', p.questions], ['memories to build', `${p.memories} (${p.benchmark === 'locomo' ? 'one per conversation' : 'one per question'})`],
       ['history per memory', `${fmtTokens(p.history_tokens_per_memory.mean)} tokens`], ['by type', Object.entries(p.by_stratum).map(([k, v]) => `${k} ${v}`).join(', ')],
-      ['model / judge', p.llm === 'offline' ? 'offline stub (free)' : `${p.model} / ${p.grader_model}`]]),
+      ['model / judge', p.llm === 'offline' ? 'offline stub (free)' : `${p.model} / ${p.grader_model}`], ['saved as', `runs/${p.run_name}`]]),
     table(['part', 'estimated input tokens'], [...rows, [h('b', null, 'total'), h('b', null, fmtTokens(p.estimated_input_tokens_total))]]),
     p.blockers.length ? h('div', { class: 'notice' }, p.blockers.join('; ')) : null);
 }

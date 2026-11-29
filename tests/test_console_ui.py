@@ -273,6 +273,17 @@ def test_guided_demo_runs_and_the_ask_box_answers(browser, site):
     done(page)
 
 
+def test_the_questions_box_plans_a_partial_run_under_its_own_name(browser, site):
+    page = open_page(browser, site, "demo", "#/eval")
+    page.wait_for_selector(".eval-run .eval-count")
+    page.fill(".eval-run .eval-count", "4")
+    page.click("text=Plan and estimate")
+    page.wait_for_selector(".eval-run .plan")
+    plan = page.inner_text(".eval-run .plan")
+    assert "runs/practice-n4" in plan
+    done(page)
+
+
 def test_demo_evaluation_is_a_free_practice_run(browser, site):
     page = open_page(browser, site, "demo", "#/eval")
     page.wait_for_function("document.querySelectorAll('.eval-run select option').length > 0")

@@ -20,6 +20,10 @@ exactly these segments joined together. Mark each segment:
 - memory: it states something from past interactions (what the user said, did, prefers or planned, or what
   you told them). Cite the ids of the transcript turns that show it, like "s12:t4" (not note or relation ids;
   their sources tell you which turns to cite). Keep one fact per memory segment.
+- not_found: says that memory does not show something the message asks about or assumes, naming it (for
+  example "I don't have a record of you mentioning a sister"). No citations: an absence cannot be cited. When
+  a question assumes something the evidence does not show (a different person, an event that did not
+  happen), say so in a not_found segment, then give what the evidence does show in memory segments.
 - general: everything else (greetings, reasoning steps, general knowledge, advice). No citations.
 Every fact about the past must be in a memory segment with its citation; a memory segment that cannot be
 cited, or a past fact hidden in a general segment, is removed before the user sees the reply.
@@ -41,7 +45,7 @@ ANSWER_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "source": {"type": "string", "enum": ["memory", "general"]},
+                    "source": {"type": "string", "enum": ["memory", "general", "not_found"]},
                     "turn_ids": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["text", "source", "turn_ids"],
@@ -60,8 +64,9 @@ For each segment decide:
 - about_past: does it state something specific about past interactions with this user (what they said, did,
   prefer, planned, or what the assistant told them)? Greetings, reasoning, general knowledge and advice are
   not about the past.
-- supported: for a segment about the past, do its cited turns actually say it? Paraphrase, resolving a date
-  from the turn's date and simple arithmetic are fine; anything the turns do not say is not supported. A
+- supported: for a segment about the past, do its cited turns actually say it? Each cited turn shows the
+  date it was said. Paraphrase, resolving a relative date ("this week", "yesterday") from that date, and
+  simple arithmetic are fine; anything the turns do not say is not supported. A
   segment about the past with no citations is not supported. For segments not about the past, answer true.
 Be strict: an unsupported claim would be presented to the user as something they said."""
 
