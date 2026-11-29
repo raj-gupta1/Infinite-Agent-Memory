@@ -219,6 +219,7 @@ class FakeMem0:
 
     def __init__(self, config):
         self.config, self.items = config, []
+        Path(config["vector_store"]["config"]["path"]).mkdir(parents=True, exist_ok=True)  # as Mem0's on-disk Qdrant does
         FakeMem0.instances.append(self)
 
     def add(self, messages, *, user_id, metadata=None, infer=True):
@@ -452,3 +453,33 @@ def test_cli_runs_a_few_questions_by_id(dataset_file, tmp_path):
     runs = [p.parent.name for p in (tmp_path / "runs").glob("*/results.json")]
     assert len(runs) == 1 and runs[0].startswith("tiny-all-q")
     assert json.loads((tmp_path / "runs" / runs[0] / "results.json").read_text())["questions"] == 1
+
+
+def test_a_build_summary_without_its_database_is_rebuilt(dataset_file, tmp_path):
+    """Build summaries (.json) can be committed while databases (.db) are not: a fresh clone must rebuild."""
+    config = EvalConfig.load(None, name="b", dataset="tiny", data_dir=dataset_file.parent, out_dir=tmp_path / "runs",
+                             n=0, llm="offline", systems=["ours"])
+    run(config, progress=lambda _: None)
+    assert plan(config)["dreamed_builds_pending"] == 0
+    for db in (config.memory_dir / "dreamed").glob("*.db"):
+        db.unlink()  # what a clone has: the summaries, no databases
+    assert plan(config)["dreamed_builds_pending"] > 0
+    fresh = EvalConfig.load(None, **{**config.as_dict(), "name": "b2"})
+    run(fresh, progress=lambda _: None)
+    assert all(p.with_suffix(".db").exists() for p in (config.memory_dir / "dreamed").glob("*.json"))
+
+
+def test_the_app_log_redacts_key_like_strings(tmp_path, monkeypatch):
+    import logging
+
+    from agent_memory.logs import setup_logging
+
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", str(tmp_path / "logs"))
+    path = setup_logging(stderr=False)
+    logging.getLogger("agent_memory.test").warning("401 Incorrect API key provided: sk-proj-%sphoA", "*" * 30)
+    for h in logging.getLogger("agent_memory").handlers:
+        h.flush()
+    text = path.read_text()
+    assert "sk-[redacted]" in text and "phoA" not in text
+    monkeypatch.setenv("AGENT_MEMORY_LOG_DIR", "none")
+    setup_logging(stderr=False)

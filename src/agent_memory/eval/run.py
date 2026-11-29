@@ -5,7 +5,7 @@ Everything is cached under runs/<name>/ and the run resumes where it stopped:
     manifest.json        config, dataset file + SHA-256 + revision, sampled ids, git commit, deviations
     run.log              every progress line with a timestamp, including failures (appended on resume)
     app.log              every log line the run produced: memory builds, dreaming, progress (appended on resume)
-    .running             while the run is going: its process id (git-ignored; the console's live view reads it)
+    .running             while the run is going: its process id (removed when it ends; the console's live view reads it)
     raw/<system>.jsonl   one answer per question (append-only; the last line per question wins)
     grades/<system>.jsonl
     runs/_memory/<dataset>-<backend>-<model>/<build>/<question>.db (+ .json: time, model calls, tokens),
@@ -32,7 +32,7 @@ from ..concurrency import parallel_map
 from ..config import Settings
 from ..embeddings import make_embedder
 from ..llm import make_llm
-from ..logs import FORMAT
+from ..logs import FORMAT, RedactingFormatter, redact
 from .config import EvalConfig
 from .dataset import FILES, LOCOMO_COMMIT, REVISION, Question, download, load_questions, sample_questions
 from .grader import grade, grade_locomo
@@ -68,16 +68,6 @@ DEVIATIONS = [
 
 
 log = logging.getLogger("agent_memory.eval")
-
-# Run folders are committed to git, so key-like strings never reach them. Provider errors
-# can echo a (masked) key back, e.g. OpenAI's 401 "Incorrect API key provided: sk-proj-***abcd".
-_KEY_LIKE = re.compile(r"\bsk-[A-Za-z0-9_*\-]{8,}")
-
-
-def redact(text: str) -> str:
-    """Replace API-key-like strings (sk-..., including masked ones) before anything is saved."""
-    return _KEY_LIKE.sub("sk-[redacted]", text)
-
 
 class RunLog:
     """The run's own log: progress lines with timestamps, kept next to its results.
@@ -123,11 +113,6 @@ class JsonlLog:
         return out
 
 
-class _RedactingFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        return redact(super().format(record))
-
-
 @contextmanager
 def _recording(run_dir: Path):
     """While a run is going: mark it running (pid, for the live view) and copy every agent_memory
@@ -136,7 +121,7 @@ def _recording(run_dir: Path):
     marker = run_dir / ".running"
     marker.write_text(json.dumps({"pid": os.getpid(), "since": datetime.now(timezone.utc).isoformat(timespec="seconds")}))
     handler = logging.FileHandler(run_dir / "app.log", encoding="utf-8")
-    handler.setFormatter(_RedactingFormatter(FORMAT))
+    handler.setFormatter(RedactingFormatter(FORMAT))
     logger = logging.getLogger("agent_memory")
     logger.addHandler(handler)
     try:
@@ -211,14 +196,18 @@ def plan(config: EvalConfig) -> dict:
     for s in config.systems:
         if s.startswith("ours"):
             est[s] = 12_000 * len(questions)  # evidence budget + instructions + grounding check
-    pending = [k for k in memories if not (config.memory_dir / "dreamed" / f"{k}.json").exists()]
+    def built(build: str, key: str) -> bool:  # summary and database both there (summaries may come from git alone)
+        return (config.memory_dir / build / f"{key}.json").exists() and (config.memory_dir / build / f"{key}.db").exists()
+
+    pending = [k for k in memories if not built("dreamed", k)]
     pending_builds = len(pending)
     if "dreamed" in builds and pending_builds:
         # each turn is read once by extraction, plus verification, pages and the injected context
         est["memory build (dreamed, once per memory)"] = int(sum(memories[k].haystack_tokens() for k in pending)
                                                              * BUILD_INPUT_PER_HISTORY_TOKEN)
     if "mem0" in config.systems:
-        todo = [k for k in memories if not (config.memory_dir / "mem0" / k / "build.json").exists()]
+        todo = [k for k in memories if not ((config.memory_dir / "mem0" / k / "build.json").exists()
+                                            and (config.memory_dir / "mem0" / k / "qdrant").exists())]
         # Mem0 extracts facts per session, then compares each against the store: roughly twice the history, plus prompts
         est["mem0 memory build (once per memory)"] = int(sum(memories[k].haystack_tokens() for k in todo) * 2.5)
         est["mem0"] = 4_000 * len(questions)
