@@ -246,8 +246,10 @@ def run(config: EvalConfig, *, progress: Callable[[str], None] = print, llm=None
     previous = run_dir / "manifest.json"
     if previous.exists():
         old = json.loads(previous.read_text())
-        if old["question_ids"] != manifest["question_ids"] or old["config"]["model"] != config.model:
-            raise ValueError(f"{run_dir} holds a run with other questions or another model; use a new `name`")
+        if (old["question_ids"] != manifest["question_ids"] or old["config"]["model"] != config.model
+                or old["config"].get("llm", config.llm) != config.llm):  # e.g. an offline rehearsal under a real run's name
+            raise ValueError(f"{run_dir} holds a run with other questions, another model or another backend; "
+                             "use a new `name` (--name)")
         manifest["started_at"] = old["started_at"]
         manifest["resumed_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     previous.write_text(json.dumps(manifest, indent=2))
