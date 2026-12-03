@@ -88,9 +88,14 @@ def _answer(payload: dict) -> dict:
             scored.append((-overlap, rank, turn))
     scored.sort(key=lambda item: (item[0], item[1]))
     segments = [{"text": t["content"][:200], "source": "memory", "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
+    routing = payload.get("routing") or {}  # no judgement of its own: it agrees with the thread router
+    change = {"new": "new", "return": "return"}.get(routing.get("decision"), "same")
+    topic = {"change": change, "thread": routing.get("thread", "") if change == "return" else "",
+             "title": " ".join(question.split()[:5])}
     if not segments:
-        return {"segments": [{"text": "I don't remember that.", "source": "general", "turn_ids": []}], "abstain": True}
-    return {"segments": segments, "abstain": False}
+        return {"segments": [{"text": "I don't remember that.", "source": "general", "turn_ids": []}], "abstain": True,
+                "topic": topic}
+    return {"segments": segments, "abstain": False, "topic": topic}
 
 
 @offline_route("ground")
