@@ -17,6 +17,7 @@ from ..deps import RuntimeDep, System
 from ..streaming import SSE_RESPONSES, stream
 from ..schemas import (
     CacheState,
+    ThreadState,
     CompactRequest,
     CompactResult,
     DreamResult,
@@ -92,7 +93,10 @@ def get_session(user_id: str, session_id: str, system: System, runtime: RuntimeD
     summary = session_summary(system, session)
     context = context_state(system, session_id)
     memory = runtime.saves.state(system, user_id, session_id)
-    return SessionDetail(**summary.model_dump(), transcript=turns, compaction=compaction_state(system, session_id),
+    of_turn = system.store.threads.of_turns(session_id, turns)
+    threads = [ThreadState(id=t.label, title=t.title, turn_ids=[i for i, n in of_turn.items() if n == t.num])
+               for t in system.store.threads.for_session(session_id)]
+    return SessionDetail(**summary.model_dump(), transcript=turns, threads=threads, compaction=compaction_state(system, session_id),
                          context=context, memory=memory, cache=cache_state(system, user_id, memory["last_turn_at"], context.tokens))
 
 
@@ -160,7 +164,8 @@ def _send(system: MemorySystem, session: Session, body: MessageCreate, trace: Tr
     if trace is not None:
         trace.emit("saver", "Memory saver", **memory)
     return MessageResult(user_turn_id=user_turn.id, reply_turn_id=reply.id, answer=answer_out(answer),
-                         compaction=(record or {}).get("compaction") or {}, memory=memory)
+                         compaction=(record or {}).get("compaction") or {}, memory=memory,
+                         thread=(record or {}).get("thread"))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/end", response_model=DreamResult | Job,
