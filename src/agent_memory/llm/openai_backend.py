@@ -101,19 +101,21 @@ class OpenAILLM:
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int = 0,
         payload: dict | None = None,
+        model: str | None = None,
     ) -> LLMResult:
+        model = model or self.model
         items: list[Any] = [{"role": "system", "content": instructions}]
         if injected:
             items.append({"role": "system", "content": injected})
         items += [{"role": m["role"], "content": m["content"]} for m in history or []]
         items.append({"role": "user", "content": user_content})
-        prefix = hashlib.sha256((self.model + instructions + (injected or "")).encode()).hexdigest()[:16]
+        prefix = hashlib.sha256((model + instructions + (injected or "")).encode()).hexdigest()[:16]
         tool_calls_log: list[dict] = []
         total: dict[str, int] = defaultdict(int)
         rounds = 0
         while True:
             kwargs: dict[str, Any] = dict(
-                model=self.model,
+                model=model,
                 input=items,
                 max_output_tokens=self.settings.max_tokens,
                 text={"format": {"type": "json_schema", "name": route, "schema": schema, "strict": True}},
@@ -135,11 +137,11 @@ class OpenAILLM:
             reason = getattr(details, "reason", None) if details else None
             refusals = _parts(output, "refusal")
             if refusals or reason == "content_filter":
-                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
                 said = getattr(refusals[0], "refusal", None) if refusals else None
                 raise RefusalError(f"{route}: model declined ({said or reason})")
             if getattr(response, "status", None) == "incomplete":
-                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
                 raise LLMError(f"{route}: response incomplete ({reason or 'unknown reason'}) before finishing")
             calls = [item for item in output if getattr(item, "type", None) == "function_call"]
             if calls and tools and tool_handler and rounds < max_tool_rounds:
@@ -154,7 +156,7 @@ class OpenAILLM:
                     tool_calls_log.append({"name": c.name, "input": args})
                     items.append({"type": "function_call_output", "call_id": c.call_id, "output": result})
                 continue
-            self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
+            self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
             text = "".join(getattr(part, "text", "") for part in _parts(output, "output_text"))
             if not text:
                 raise LLMError(f"{route}: response had no content")
@@ -162,5 +164,5 @@ class OpenAILLM:
                 data = json.loads(text)
             except json.JSONDecodeError as exc:
                 raise LLMError(f"{route}: response was not valid JSON") from exc
-            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", self.model),
+            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", model),
                              stop_reason=getattr(response, "status", None) or "completed", tool_calls=tool_calls_log)

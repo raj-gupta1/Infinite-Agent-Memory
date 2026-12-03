@@ -45,6 +45,7 @@ class OfflineLLM:
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int = 0,
         payload: dict | None = None,
+        model: str | None = None,
     ) -> LLMResult:
         # Import the modules that register routes, lazily, to avoid cycles.
         from . import offline_routes  # noqa: F401

@@ -13,6 +13,8 @@ from pathlib import Path
 
 # Default model per backend; override with AGENT_MEMORY_MODEL.
 DEFAULT_MODELS = {"openai": "gpt-5.5", "anthropic": "claude-opus-5-5", "offline": "offline-stub"}
+# Small model per backend for narrow checks (the grounding check); override with AGENT_MEMORY_SMALL_MODEL.
+DEFAULT_SMALL_MODELS = {"openai": "gpt-5.4-mini", "anthropic": "claude-haiku-5-5", "offline": "offline-stub"}
 DEFAULT_DB = Path(".memory") / "memory.db"
 
 
@@ -91,10 +93,16 @@ class Settings:
     notes_k: int = 20
     turns_k: int = 12
     pages_k: int = 4
-    max_tool_rounds: int = 2  # extra memory_search rounds (0 = single shot)
+    max_tool_rounds: int = 1  # extra tool rounds (memory_search, memory_write); 0 = single shot
     # Grounding check: one extra model call per answer verifies that cited
     # turns support each memory segment and that no past fact goes uncited.
+    # It runs on the small model: a narrow check of one claim against its turns.
     verify_claims: bool = True
+    small_model: str = ""  # empty = the backend's default in DEFAULT_SMALL_MODELS
+    # Built-in skills (a few hundred tokens) go into the frozen, cached instructions
+    # in full, so the model never spends a round loading them; learned skills stay
+    # an index with load_skill.
+    inline_skills: bool = True
 
     # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
     retrieval: str = "hybrid"
@@ -130,6 +138,16 @@ class Settings:
     # waits for the next run: sessions stay unprocessed, notes stay unconfirmed.
     dream_token_budget: int = 0
 
+    # Saving to memory (see dreaming/saver.py). "batched": the light pass runs when
+    # a chat has enough unsaved conversation, goes idle, or the user moves to another
+    # chat; "every_reply": after each reply; "manual": only when asked.
+    save_mode: str = "batched"
+    save_after_exchanges: int = 8
+    save_after_tokens: int = 3000
+    save_idle_seconds: int = 300
+    save_min_tokens: int = 200  # idle and switched-away chats with less wait for more
+    save_sweep_seconds: int = 60  # how often the server looks for idle chats (0 = never)
+
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
         e = os.environ.get
@@ -145,8 +163,10 @@ class Settings:
             history_budget_tokens=_env_int("AGENT_MEMORY_HISTORY_BUDGET", 6000),
             compaction=e("AGENT_MEMORY_COMPACTION", "1").lower() not in ("0", "false", "no"),
             compact_keep_tokens=_env_int("AGENT_MEMORY_COMPACT_KEEP", 2000),
-            max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
+            max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 1),
             verify_claims=e("AGENT_MEMORY_VERIFY_CLAIMS", "1").lower() not in ("0", "false", "no"),
+            small_model=e("AGENT_MEMORY_SMALL_MODEL", ""),
+            inline_skills=e("AGENT_MEMORY_INLINE_SKILLS", "1").lower() not in ("0", "false", "no"),
             retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),
             embedder=e("AGENT_MEMORY_EMBEDDER", ""),
             embedding_model=e("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
@@ -161,6 +181,12 @@ class Settings:
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
             dream_token_budget=_env_int("AGENT_MEMORY_DREAM_TOKEN_BUDGET", 0),
+            save_mode=e("AGENT_MEMORY_SAVE_MODE", "batched"),
+            save_after_exchanges=_env_int("AGENT_MEMORY_SAVE_AFTER_EXCHANGES", 8),
+            save_after_tokens=_env_int("AGENT_MEMORY_SAVE_AFTER_TOKENS", 3000),
+            save_idle_seconds=_env_int("AGENT_MEMORY_SAVE_IDLE_SECONDS", 300),
+            save_min_tokens=_env_int("AGENT_MEMORY_SAVE_MIN_TOKENS", 200),
+            save_sweep_seconds=_env_int("AGENT_MEMORY_SAVE_SWEEP_SECONDS", 60),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         for key in ("db_path", "skills_dir"):
@@ -180,6 +206,9 @@ class Settings:
     def resolved_model(self) -> str:
         return self.model or DEFAULT_MODELS.get(self.llm, "")
 
+    def resolved_small_model(self) -> str:
+        return self.small_model or DEFAULT_SMALL_MODELS.get(self.llm, "") or self.resolved_model()
+
     def resolved_embedder(self) -> str:
         if self.retrieval == "bm25":
             return "none"
@@ -196,6 +225,7 @@ class Settings:
         data["db_path"] = str(self.db_path)
         data["skills_dir"] = str(self.skills_dir)
         data["model"] = self.resolved_model()
+        data["small_model"] = self.resolved_small_model()
         data["embedder"] = self.resolved_embedder()
         return data
 
