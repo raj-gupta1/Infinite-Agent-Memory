@@ -237,9 +237,9 @@ function statusTags(n) {
 /* ================================================================== pipeline timeline */
 
 const NEXT_HINT = {
-  logged: 'Starting the pipeline', message: 'Preparing session context', session: 'Searching memory',
+  logged: 'Starting the pipeline', message: 'Routing to a topic', thread: 'Preparing session context', session: 'Searching memory',
   signals: 'Fusing rankings', fusion: 'Assembling the prompt', context: 'Thinking with memory', tool: 'Thinking with memory',
-  model: 'Checking citations', check: 'Grounding check', ground: 'Assembling the answer', answer: 'Logging the reply',
+  model: 'Checking citations', topic: 'Checking citations', check: 'Grounding check', ground: 'Assembling the answer', answer: 'Logging the reply',
   schedule: 'Running the passes it chose', light: 'Extracting notes from each session', extract: 'Extracting notes',
   light_done: 'Next pass', deep: 'Verifying unconfirmed notes', verify_notes: 'Applying verdicts', verify: 'Rebuilding wiki pages',
   pages: 'Learning skills', skills: 'Recompiling the injected context', core: 'Finishing the deep pass',
@@ -250,6 +250,7 @@ const NEXT_HINT = {
 const FLOWS = {
   answer: [
     { label: 'Log', steps: ['logged'], desc: 'The message is appended to the transcript, which is never rewritten.' },
+    { label: 'Topic', steps: ['thread', 'topic'], desc: 'Which topic of this chat the message belongs to (embeddings, no model call). A long chat with several topics shows only this one in full; the answer names the topic and can correct it.' },
     { label: 'Compact', steps: ['session'], desc: 'In a long session, older turns become a cited summary; recent turns stay verbatim.' },
     { label: 'Search', steps: ['signals'], desc: 'BM25 keywords, vector similarity and the memory graph each rank notes, pages and turns.' },
     { label: 'Fuse', steps: ['fusion'], desc: 'The rankings are merged (reciprocal rank fusion) and cut to the evidence token budget.' },
@@ -263,7 +264,7 @@ const FLOWS = {
   dream: [
     { label: 'Schedule', steps: ['schedule', 'adapt'], desc: 'Memory debt against the learned threshold decides which passes run.' },
     { label: 'Extract', steps: ['light', 'extract', 'light_done'], desc: 'Light pass: notes and graph relations from each new session, checked by code.' },
-    { label: 'Verify', steps: ['deep', 'verify_notes', 'verify'], desc: 'Deep pass: unconfirmed notes checked against the transcript.' },
+    { label: 'Verify', steps: ['deep', 'verify_notes', 'verify', 'deep_submitted', 'deep_waiting', 'verify_batch'], desc: 'Deep pass: unconfirmed notes checked against the transcript, ten per call (scheduled passes can go through the Batch API).' },
     { label: 'Pages', steps: ['pages'], desc: 'Wiki pages rebuilt for entities whose notes changed.' },
     { label: 'Skills', steps: ['skills'], desc: 'Skills learned from rules and preferences, behind a gate.' },
     { label: 'Injected', steps: ['core', 'deep_done'], desc: 'The briefing every prompt starts with, recompiled within its budget.' },
@@ -801,6 +802,12 @@ function compactionDivider(c) {
     h('details', null, h('summary', null, 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
 }
 
+/* Where a chat moves to another topic thread: "New topic" or "Back to" an earlier one. */
+function topicDivider(id, title, back) {
+  return h('div', { class: 'topic-divider', 'data-thread': id },
+    h('div', { class: 'line' }, `${back ? 'Back to' : 'New topic'} ${id}${title ? ` · ${title}` : ''}`));
+}
+
 function renderHero() {
   if (!pages().chats) { setView(pages().home); return; }
   state.session = null;
@@ -835,8 +842,16 @@ async function openChat(id) {
     const lastSummarised = s.compaction ? s.compaction.summarised_turn_ids.at(-1) : null;
     const hydrate = [];
     let lastUser = null;
+    const threadOf = {};
+    const titles = {};
+    for (const th of s.threads || []) { titles[th.id] = th.title; for (const id of th.turn_ids) threadOf[id] = th.id; }
+    const seen = new Set();
+    let thread = null;
     for (const t of s.transcript) {
       if (t.role === 'user') {
+        const here = threadOf[t.id];
+        if ((s.threads || []).length > 1 && here && thread && here !== thread) box.append(topicDivider(here, titles[here], seen.has(here)));
+        if (here) { seen.add(here); thread = here; }
         box.append(userTurn(t.content));
         lastUser = t.id;
         if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
@@ -993,6 +1008,13 @@ async function send(event) {
     memoryAfterReply(result.memory, bot.el.querySelector('.bot-tools'));
     const detail = await api(userPath(`/sessions/${enc(state.session)}`));
     showContext(detail.context, detail.cache);
+    const th = result.thread;
+    const now = th && (th.label?.thread || th.thread);
+    if (th && th.previous && now && now !== th.previous) {
+      const title = (detail.threads || []).find((x) => x.id === now)?.title;
+      const back = th.label?.moved ? th.label.change === 'return' : th.decision === 'return';
+      box.insertBefore(topicDivider(now, title, back), bot.el.previousElementSibling);
+    }
     if (result.compaction?.compacted_now) {
       box.insertBefore(compactionDivider(detail.compaction), box.lastElementChild.previousElementSibling);
       toast('The session was compacted: older turns are now a cited summary.');

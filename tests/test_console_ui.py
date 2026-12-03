@@ -188,7 +188,7 @@ def test_chat_answers_remembers_and_reopens(browser, site):
     if not page.is_visible("#drawer"):
         page.click("#toggle-pipeline")
     states = page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.className.split(' ')[1])")
-    assert len(states) == 10 and "idle" not in states and "active" not in states  # ... Answer, Save
+    assert len(states) == 11 and "idle" not in states and "active" not in states  # Log, Topic, ... Answer, Save
     chat_url = page.url
     assert "#/chat/chat-" in chat_url
     page.goto(chat_url)
@@ -259,6 +259,31 @@ def test_dreaming_shows_a_deep_pass_waiting_for_the_batch_api(browser, site):
     page.reload()
     note = page.wait_for_selector(".batch-note[data-batch='failed']", timeout=10000)
     assert "Last batch: failed" in note.inner_text() and "expired with no results" in note.inner_text()
+    done(page)
+
+
+def test_a_long_chat_marks_where_the_topic_changes(browser, site):
+    """Once a chat is long, a message on another topic starts a thread: the chat shows a divider
+    there, live and after reopening, and the pipeline has a Topic stage."""
+    trip = ("We are planning a Goa beach trip in December with flights from Pune, a hotel near the beach "
+            "with a pool, and a day on a boat to see dolphins. ") * 30
+    page = open_page(browser, site)
+    for i in range(3):
+        page.fill("#message-input", f"Trip detail {i}: {trip}")
+        page.keyboard.press("Enter")
+        page.wait_for_function(f"document.querySelectorAll('#messages .meter-pill').length >= {i + 1}", timeout=30000)
+    assert page.locator(".topic-divider").count() == 0
+    page.fill("#message-input", "My Python script crashes with an ImportError traceback for the requests module.")
+    page.keyboard.press("Enter")
+    divider = page.wait_for_selector(".topic-divider[data-thread='T2']", timeout=30000)
+    assert divider.inner_text().startswith("New topic T2 · ")
+    if not page.is_visible("#drawer"):
+        page.click("#toggle-pipeline")
+    assert "Topic" in page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.textContent)")[1]
+    page.reload()
+    page.wait_for_selector("#messages .bot-turn", timeout=15000)
+    page.wait_for_selector(".topic-divider[data-thread='T2']", timeout=15000)
+    assert page.locator(".topic-divider").count() == 1
     done(page)
 
 
