@@ -35,7 +35,13 @@ answer, say you don't know or don't remember instead of guessing, and set abstai
 changed over time, give the latest state unless the question asks about the past, and use the turn dates to
 reason about when things happened. When notes are marked as conflicting, do not pick one: give both versions
 with their citations and say they disagree. If the evidence looks incomplete, you may call memory_search with a
-different query before answering."""
+different query before answering.
+
+Label the topic of the user's message in `topic`: change is "same" when it continues the topic of their
+previous message, "new" when it starts a topic not discussed before in this chat, or "return" when it goes back
+to an earlier topic of this chat (put that topic's id, like "T2", in thread; otherwise leave thread empty).
+title names the topic in a few words ("Goa trip planning"). A long chat may show only the current topic's turns
+plus one line per other topic; when the message needs one of those, call open_thread to read it."""
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -54,8 +60,18 @@ ANSWER_SCHEMA = {
             },
         },
         "abstain": {"type": "boolean", "description": "true when memory does not contain the answer"},
+        "topic": {
+            "type": "object",
+            "properties": {
+                "change": {"type": "string", "enum": ["same", "new", "return"]},
+                "thread": {"type": "string", "description": "for return: the earlier topic's id, like T2"},
+                "title": {"type": "string", "description": "the topic in a few words"},
+            },
+            "required": ["change", "thread", "title"],
+            "additionalProperties": False,
+        },
     },
-    "required": ["segments", "abstain"],
+    "required": ["segments", "abstain", "topic"],
     "additionalProperties": False,
 }
 
@@ -124,6 +140,20 @@ MEMORY_WRITE_TOOL = {
             "source_turn_ids": {"type": "array", "items": {"type": "string"}},
         },
         "required": ["text", "entity", "kind", "source_turn_ids"],
+        "additionalProperties": False,
+    },
+}
+
+OPEN_THREAD_TOOL = {
+    "name": "open_thread",
+    "description": (
+        "Read the turns of an earlier topic of this chat that is listed but not shown (like T2). Use it when "
+        "the message refers to something from that topic. Its turns can then be cited."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"thread": {"type": "string", "description": "the topic's id, like T2"}},
+        "required": ["thread"],
         "additionalProperties": False,
     },
 }

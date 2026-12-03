@@ -1,4 +1,4 @@
-"""Tools the answer model can call: memory_search and memory_write.
+"""Tools the answer model can call: memory_search, memory_write, load_skill and open_thread.
 
 MemoryTools also owns the set of evidence the model has been shown, because
 that set defines what a claim may cite: whatever memory_search returns
@@ -13,13 +13,13 @@ from ..dreaming.staging import contains_secret
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore
 from ..tracing import NULL, Trace
-from .prompts import LOAD_SKILL_TOOL, MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL
+from .prompts import LOAD_SKILL_TOOL, MEMORY_SEARCH_TOOL, MEMORY_WRITE_TOOL, OPEN_THREAD_TOOL
 
 
 class MemoryTools:
     def __init__(self, store: MemoryStore, retriever: Retriever, settings: Settings, user_id: str,
                  evidence: Evidence, session_turn_ids: set[str], skills: list[Skill] | None = None,
-                 trace: Trace = NULL):
+                 trace: Trace = NULL, hidden_threads: dict[str, list[Turn]] | None = None):
         self.store = store
         self.retriever = retriever
         self.settings = settings
@@ -31,6 +31,8 @@ class MemoryTools:
         self.written: list[str] = []
         self.loaded_skills: list[str] = []
         self.trace = trace
+        self.hidden_threads = hidden_threads or {}  # other topics of this chat, left out of the prompt
+        self.opened_threads: list[str] = []
 
     def definitions(self) -> list[dict]:
         if self.settings.max_tool_rounds <= 0:
@@ -40,6 +42,8 @@ class MemoryTools:
             tools.append(LOAD_SKILL_TOOL)
         if self.session_turn_ids:
             tools.append(MEMORY_WRITE_TOOL)
+        if self.hidden_threads:
+            tools.append(OPEN_THREAD_TOOL)
         return tools
 
     def handle(self, name: str, args: dict) -> str:
@@ -50,6 +54,8 @@ class MemoryTools:
                 result = self.write(args)
             elif name == "load_skill":
                 result = self.load_skill(args.get("name", ""))
+            elif name == "open_thread":
+                result = self.open_thread(args.get("thread", ""))
             else:
                 raise ValueError(f"unknown tool {name}")
             out["log"] = self.log[-1] if self.log else None
@@ -65,6 +71,22 @@ class MemoryTools:
             self.loaded_skills.append(skill.id)
             result = f"# {skill.name} ({skill.id}, v{skill.version})\n{skill.body}"
         self.log.append({"tool": "load_skill", "name": name, "skill_id": skill.id if skill else None})
+        return result
+
+    def open_thread(self, thread: str) -> str:
+        """An earlier topic of this chat, verbatim (most recent turns within the history budget).
+        Its turns join the evidence, so they can be cited."""
+        key = thread.strip().strip("[]").upper()
+        turns = self.hidden_threads.get(key)
+        if turns is None:
+            result = f"no hidden topic {thread!r}; listed: {', '.join(sorted(self.hidden_threads)) or 'none'}"
+        else:
+            shown = recent_window(turns, self.settings.history_budget_tokens)
+            self.evidence.merge(Evidence(turns=shown))
+            self.opened_threads.append(key)
+            skipped = f"({len(turns) - len(shown)} older turns not shown)\n" if len(shown) < len(turns) else ""
+            result = skipped + "\n".join(f"[{t.id}] {t.role}: {t.content}" for t in shown)
+        self.log.append({"tool": "open_thread", "thread": key, "found": turns is not None})
         return result
 
     def search(self, query: str) -> str:

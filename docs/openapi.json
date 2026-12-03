@@ -4626,6 +4626,19 @@
               }
             ],
             "description": "the chat's unsaved conversation after this reply, and the save it started (batched saving: see the memory saver)"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "topic routing of this message: its thread, the previous message's, the decision (first, off, continue, new, return) and why, the similarity scores, the search query, and the answer's topic label (which may move the message)"
           }
         },
         "type": "object",
@@ -5172,6 +5185,14 @@
             "type": "array",
             "title": "Transcript"
           },
+          "threads": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadState"
+            },
+            "type": "array",
+            "title": "Threads",
+            "description": "topic threads of this chat (one, until the chat is long enough to route messages; see AGENT_MEMORY_THREADS)"
+          },
           "compaction": {
             "anyOf": [
               {
@@ -5509,6 +5530,35 @@
           "answers"
         ],
         "title": "Stats"
+      },
+      "ThreadState": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "T1, T2, ... within the session"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "named by the answer model's topic label; empty until it names it"
+          },
+          "turn_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Turn Ids",
+            "description": "the thread's turns (a reply is in the thread of its message)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "turn_ids"
+        ],
+        "title": "ThreadState"
       },
       "Trace": {
         "properties": {

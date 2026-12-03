@@ -111,8 +111,16 @@ class CacheState(BaseModel):
                                "skills, injected context, session): re-cached in full when the cache has expired")
 
 
+class ThreadState(BaseModel):
+    id: str = Field(description="T1, T2, ... within the session")
+    title: str = Field(description="named by the answer model's topic label; empty until it names it")
+    turn_ids: list[str] = Field(description="the thread's turns (a reply is in the thread of its message)")
+
+
 class SessionDetail(SessionSummary):
     transcript: list[Turn]
+    threads: list[ThreadState] = Field(default_factory=list, description="topic threads of this chat (one, until the "
+                                       "chat is long enough to route messages; see AGENT_MEMORY_THREADS)")
     compaction: CompactionState | None = None
     context: ContextState | None = None
     memory: ChatMemoryState | None = None
@@ -160,6 +168,9 @@ class MessageResult(BaseModel):
     compaction: dict = Field(default_factory=dict, description="whether this message triggered compaction, and its state")
     memory: ChatMemoryState | None = Field(None, description="the chat's unsaved conversation after this reply, and the "
                                            "save it started (batched saving: see the memory saver)")
+    thread: dict | None = Field(None, description="topic routing of this message: its thread, the previous message's, "
+                                "the decision (first, off, continue, new, return) and why, the similarity scores, the "
+                                "search query, and the answer's topic label (which may move the message)")
 
 
 class EndSession(BaseModel):
