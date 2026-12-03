@@ -70,7 +70,7 @@ def test_message_stream_shows_each_step_live_then_the_result(tmp_path):
         names = [n for n, _ in events]
         assert names[-1] == "done" and set(names[:-1]) == {"step"}
         steps = [d["step"] for n, d in events if n == "step"]
-        assert steps[0] == "logged" and steps[-1] == "logged"
+        assert steps[0] == "logged" and steps[-2:] == ["logged", "saver"]  # then the memory saver decides
         for step in ("message", "session", "signals", "fusion", "context", "model", "check", "ground", "answer"):
             assert step in steps
         done = events[-1][1]

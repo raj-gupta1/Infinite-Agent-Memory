@@ -675,7 +675,7 @@
           "sessions"
         ],
         "summary": "Send a message in a live session",
-        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply.",
+        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply. Then the memory\nsaver decides whether to save this chat (or chats the user left) in the background.",
         "operationId": "send_message_v1_users__user_id__sessions__session_id__messages_post",
         "parameters": [
           {
@@ -3734,6 +3734,83 @@
         ],
         "title": "AskRequest"
       },
+      "ChatMemoryState": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "unsaved_turns": {
+            "type": "integer",
+            "title": "Unsaved Turns"
+          },
+          "unsaved_exchanges": {
+            "type": "integer",
+            "title": "Unsaved Exchanges",
+            "description": "user turns not saved yet"
+          },
+          "unsaved_tokens": {
+            "type": "integer",
+            "title": "Unsaved Tokens"
+          },
+          "last_turn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn At"
+          },
+          "saving": {
+            "type": "boolean",
+            "title": "Saving",
+            "description": "a save of this user's memory is queued or running"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "that save's job: poll GET /v1/jobs/{id} for its result and call meter"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "after a reply: why the saver did or did not start a save"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "description": "AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "unsaved_turns",
+          "unsaved_exchanges",
+          "unsaved_tokens",
+          "saving",
+          "mode"
+        ],
+        "title": "ChatMemoryState",
+        "description": "How much of a chat is not saved to memory yet, and whether a save is running."
+      },
       "Claim": {
         "properties": {
           "text": {
@@ -4472,6 +4549,17 @@
             "type": "object",
             "title": "Compaction",
             "description": "whether this message triggered compaction, and its state"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the chat's unsaved conversation after this reply, and the save it started (batched saving: see the memory saver)"
           }
         },
         "type": "object",
@@ -5032,6 +5120,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ContextState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
               },
               {
                 "type": "null"
