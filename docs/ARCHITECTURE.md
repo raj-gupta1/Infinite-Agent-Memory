@@ -49,17 +49,25 @@ our own runtime and store and adopted four of its ideas:
 One fix came out of this work: the API's per-request SQLite connection may now move between threads, but is
 never used by two threads at once. The console's parallel requests exposed it.
 
-### Planned changes: cost and working memory (designed, not built)
+### Cost per message and batched saving (built)
 
 Chosen for the best cost-to-quality trade-off: spend the main model where it decides memory quality
-(extraction, answering), make what runs on every message free or small, and batch background work. Details
-and the alternatives rejected: [LLM-CALLS.md](LLM-CALLS.md) and [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
+(extraction, answering), make what runs on every message free or small, and batch background work. Details,
+settings and the alternatives rejected: [DESIGN.md section 8](../DESIGN.md#8-cost-per-message-and-when-memory-is-saved)
+and [LLM-CALLS.md](LLM-CALLS.md).
 
 | Change | What it adds | Effect on the memory design |
 |---|---|---|
-| **Call meter** (built) | Calls and tokens under every reply, split into answer and memory update; the counter counts API requests, including tool rounds | None: reporting only. `meter.py` collects calls per answer or update through a context variable, which `parallel_map` copies into worker threads |
-| **Batched saving** (proposed in [DESIGN.md §8](../DESIGN.md#8-proposed-batched-saving-and-a-leaner-answer-awaiting-approval)) | The light pass runs on a server-side trigger (8 unsaved exchanges or ~3,000 unsaved tokens, 5 minutes idle, switching chats, next session, "Save now") instead of after every reply. "Remember that…" still saves at once through `memory_write`. The demo profile keeps saving after every reply | **Dreaming cadence:** light pass per batch of exchanges, not per reply. Background calls drop from 1 per reply to about 1 per 8 exchanges |
-| **Leaner answer** (same section) | The 3 built-in skills (~500 tokens) move into the frozen instructions; at most 1 `memory_search` round; grounding on a small model, still a separate call | Answer path: 1–2 calls instead of 2–4. Provenance unchanged |
+| **Call meter** | Calls and tokens under every reply and memory update; the counter counts API requests, including tool rounds | None: reporting only. `meter.py` collects calls per answer or update through a context variable, which `parallel_map` copies into worker threads |
+| **Memory saver (batched saving)** | `dreaming/saver.py` decides when a chat is saved: 8 unsaved exchanges or ~3,000 unsaved tokens, chats the user moved away from, chats idle for 5 minutes (a sweep every 60 s), "Save now". The server runs each save as a background job, one per user at a time. "Remember that…" still saves at once through `memory_write`. The demo profile keeps saving after every reply | **Dreaming cadence:** the light pass runs per batch, on the chats in it, instead of after every reply. Background calls drop from 1 per reply to about 1 per 8 exchanges |
+| **"Already saved" marker** | `processed_sessions.upto_idx`: the last turn the light pass read | **Data model:** schema v7, column added on open. A turn logged during a background save is saved next time instead of being skipped |
+| **Leaner answer** | The 3 built-in skills (~500 tokens) in the frozen instructions; `load_skill` only for learned skills; at most 1 extra tool round; the grounding check on the small model (`AGENT_MEMORY_SMALL_MODEL`), still a separate call | Answer path: 1–2 requests instead of 2–4. Provenance unchanged |
+| **Idle notice** | Each chat reports how long it has been idle, the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`) and the tokens before the next message; the console says when the cache has likely expired, like Claude Code | None: reporting only |
+
+### Planned changes (designed, not built)
+
+| Change | What it adds | Effect on the memory design |
+|---|---|---|
 | **Batched deep pass** | Verify 10 notes per call, pages up to 5 entities per call; scheduled runs through the OpenAI Batch API | Up to ~50 verify calls become up to ~5; scheduled runs at about half price |
 | **Topic threads** | Each turn gets a `thread_id`, routed by the retrieval embedding (no LLM call) and corrected by a `topic` field in the answer's output. Only the active thread goes into the prompt word for word; other threads appear as one-line stubs, reopened with an `open_thread` tool. Search uses the message plus the previous turn of the thread. Off in chats under ~2,000 tokens | **Data model:** schema v8 (`turns.thread_id`, `threads` table). **Working memory:** the session block holds a topic, not a time window. **Dreaming:** episodes per thread, linked across sessions |
 
@@ -85,7 +93,7 @@ How to read it:
 | Part | What it is | Written by | Read by |
 |---|---|---|---|
 | **Inputs** | System prompt, current session chat history, user prompt | Harness and user | Context window |
-| **Context window** | The agent's working memory for one request, assembled in a fixed order: system prompt and tools, skills index, injected context, session history, then this turn | Harness | Agent |
+| **Context window** | The agent's working memory for one request, assembled in a fixed order: system prompt and tools, built-in skills (in full), injected context with the learned-skills index, session history, then this turn | Harness | Agent |
 | **Agent** | The model answering the user, with memory tools available | n/a | n/a |
 | **Output** | The reply to the user | Agent | User; also logged |
 | **Injected context** | Small memory block loaded into every session: profile, standing preferences, an index of wiki pages. Budget about 2K tokens | Dreaming agent only | Agent, at session start |
@@ -93,8 +101,8 @@ How to read it:
 | **Memory notes** | Atomic facts or rules, each with its source, date and confidence | Agent (new notes) and Dreaming agent (verify, correct, supersede) | Agent, via search or read |
 | **Transcripts** | Append-only log of every full turn. This is episodic memory and the ground truth | Harness, every turn | Dreaming agent; agent via search |
 | **Search index** | Hybrid search over notes, wiki pages and transcripts: keyword (BM25), vectors and wiki links, with time and scope filters | Rebuilt from the store | Agent, through `memory_search` |
-| **Procedural memory** | Skills library (`SKILL.md` files): how the agent should act. Only the skill names and descriptions are loaded; full bodies load on demand | People. The Dreaming agent may propose edits, gated by evals | Context window (skills index) |
-| **Trigger** | Starts dreaming at session end (light pass), and nightly or every N sessions (deep pass) | n/a | n/a |
+| **Procedural memory** | Skills library (`SKILL.md` files): how the agent should act. The few built-in skills sit in full in the cached instructions; learned skills, per user, are listed by name and description and load on demand | People. The Dreaming agent may propose edits, gated by evals | Context window |
+| **Memory saver** (was: trigger) | Plain code that starts dreaming: the light pass when a chat has 8 unsaved exchanges or ~3,000 unsaved tokens, is left for another chat, goes idle for 5 minutes, or on "Save now"; the deep pass when memory debt is due | n/a | n/a |
 | **Dreaming agent** | An offline job that maintains the memory store. See section 5 | n/a | n/a |
 
 ### How the original taxonomy maps onto the layers
@@ -120,9 +128,8 @@ The article does not use the words episodic, semantic or procedural. This is how
 ## 4. How one session works
 
 1. **Session start.** The harness assembles the context in a fixed order:
-   1. tools and the system prompt;
-   2. the skills index;
-   3. the injected context, loaded fresh from the store.
+   1. tools and the system prompt, with the built-in skills in full;
+   2. the injected context, loaded fresh from the store, with the index of the user's learned skills.
 
    Nothing in that prefix changes during the session.
 2. **User message arrives.** It goes after the cached prefix, together with anything that changes per turn, such as the current date.
@@ -130,7 +137,7 @@ The article does not use the words episodic, semantic or procedural. This is how
 4. **Agent writes notes.** When something is clearly worth remembering, the agent calls `memory_write`. The new note carries its source (the transcript span) and date. The agent never edits injected context directly.
 5. **Reply is sent.** The full turn is appended to the transcripts asynchronously, so logging never slows the reply. The turn includes the user message, tool calls, tool results, the reply, timestamps and ids.
 6. **Context gets long.** Compaction summarizes older turns of this session to fit the window. This is not memory, and it does not write to the store.
-7. **Session ends.** The trigger starts a light dreaming pass for this session.
+7. **Memory saver.** After each reply it decides, in plain code, whether to save: the chat once it has 8 unsaved exchanges or ~3,000 unsaved tokens, chats the user moved away from, and chats idle for 5 minutes. A save runs the light pass in the background, then the deep pass when memory debt is due. "Remember that…" was already saved in step 4.
 
 How to instruct the model: the article found that "it helps to tell Claude what memory is for, but not how to use it." A fixed rule ("record only failures") cut Opus 5's memory gain by 0.234. The system prompt should explain the purpose of each tool and leave the judgment of what to save to the model.
 
@@ -202,15 +209,15 @@ Steps 1 and 4 are deliberately plain code, not AI. One decides what to work on a
 
 | Pass | When | Steps | How to run it cheaply |
 |---|---|---|---|
-| **Light** | Session end | 1–4 and 8, for this session only | Fork the live session with the same model, system prompt and tools, so the whole transcript is read from the prompt cache |
+| **Light** | When the memory saver saves a batch (enough unsaved conversation, chat left or idle, Save now) | 1–4 and 8, for the chats in the batch | Fork the live session with the same model, system prompt and tools, so the whole transcript is read from the prompt cache |
 | **Deep** | Nightly, or every N sessions | All eight, across sessions | Message Batches API (50% off). Use one stable dreaming prompt and run one user or entity at a time so the prefix is reused |
 | **Never** | During a live session | None | Keeping injected context fixed for the whole session keeps its cache entry valid. In-session learning goes through `memory_write` |
 
 The article gives no schedule. It only suggests tuning "the cadence of dreaming (e.g., based on how often memories are accessed)." The triggers above are our design choice.
 
-In the build, the console runs the light pass after every reply. The planned batched saving
-([LLM-CALLS.md](LLM-CALLS.md), section 3.2) moves it to a server-side trigger on unsaved conversation, idle time
-or switching chats, which is closer to the "session end" row above for a chat that never formally ends.
+In the build, the memory saver (`dreaming/saver.py`) plays the "session end" role for chats that never
+formally end: it saves a chat once enough of it is unsaved, when the user moves to another chat, or when it
+goes idle. Before it, the console ran the light pass after every reply, one extraction call per reply.
 
 ### What each agent may change
 
@@ -276,8 +283,8 @@ Prompt caching is a prefix match. The API renders `tools` → `system` → `mess
 | Position | Content | Changes | Cache breakpoint |
 |---|---|---|---|
 | 1 | Tools + system prompt | Never | n/a |
-| 2 | Skills index | Rarely | **BP1** after it: the same bytes for every user |
-| 3 | Injected context | Only when dreaming runs | **BP2** after it: the same bytes for one user |
+| 2 | Built-in skills, in full (~500 tokens) | Only on deploy | **BP1** after it: the same bytes for every user |
+| 3 | Injected context + learned-skills index | Only when dreaming runs | **BP2** after it: the same bytes for one user |
 | 4 | Session history + tool results | Grows every turn | **BP3**: automatic caching, moves to the end each turn |
 | 5 | This turn: date, recalled memory, user message | Every turn | Written once, read on later turns |
 

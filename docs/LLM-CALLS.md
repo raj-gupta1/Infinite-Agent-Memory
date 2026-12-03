@@ -1,11 +1,14 @@
-# LLM calls per message: today and the chosen design
+# LLM calls per message: before, and the chosen design
 
-How many model calls one chat message causes today, and the design chosen to
-cut them with the best cost-to-quality trade-off. Counts come from the code as
-of `development` at b9ec974. Status: the **call meter (3.5) is built**; the rest
-is design, not built. Nothing here was measured with a paid run.
+How many model calls one chat message caused, and the design chosen to cut
+them with the best cost-to-quality trade-off. Counts in section 1 come from the
+code as of `development` at b9ec974, before the changes. Status: **built**: the
+call meter (3.5), the leaner answer (3.1) and batched saving (3.2); see
+[DESIGN.md section 8](../DESIGN.md#8-cost-per-message-and-when-memory-is-saved).
+Still planned: topic threads (3.3) and the batched deep pass (3.4). Nothing here
+was measured with a paid run.
 
-## 1. What runs today
+## 1. What ran before
 
 ### While you wait (the answer)
 
@@ -59,7 +62,7 @@ make everything that runs on every message free or small.
 
 ## 3. The chosen design
 
-### 3.1 While you wait: 1–2 calls
+### 3.1 While you wait: 1–2 calls (built)
 
 | Change | Before | After | Why it is safe for quality |
 |---|---|---|---|
@@ -72,7 +75,7 @@ Result: **1 answer call** (+1 only when it searches again) and **1 small
 grounding call** when the answer makes memory claims. Typical: 2 calls, one
 of them small. Today: 2–4 on the main model.
 
-### 3.2 Saving to memory: batched, not after every reply
+### 3.2 Saving to memory: batched, not after every reply (built)
 
 | Trigger | What happens |
 |---|---|
@@ -97,10 +100,10 @@ save on its own and rides along in the next batch.
 
 **Profiles.** The demo profile (Kalki) keeps saving after every reply, because
 the showcase is watching memory change. The "You" profile uses batching; the
-reply pill shows `3 exchanges waiting · saved when you pause` and offers
-"Save now".
+latest reply shows `1 exchange not saved to memory yet` with "Save now", or
+"Saving to memory…" for a save the reply started.
 
-### 3.3 Topic threads: free in the common case
+### 3.3 Topic threads: free in the common case (planned)
 
 From [CONTEXT-THREADS.md](CONTEXT-THREADS.md), with the cost choices made:
 
@@ -118,7 +121,7 @@ From [CONTEXT-THREADS.md](CONTEXT-THREADS.md), with the cost choices made:
 
 No LLM call is added for topics, in any case.
 
-### 3.4 Deep pass: fewer calls, half price when scheduled
+### 3.4 Deep pass: fewer calls, half price when scheduled (planned)
 
 | Change | Before | After |
 |---|---|---|
@@ -173,8 +176,10 @@ The API returns it as `answer.meter` and as `meter` on dreaming results
 1. **Call meter**, counting API requests. Free. **Done.**
 2. **Batched saving** (server-side triggers, "Save now", demo profile
    unchanged) and **built-in skills inlined + one search round**. Biggest
-   saving for least risk.
-3. **Small model for grounding.**
+   saving for least risk. **Done.**
+3. **Small model for grounding.** **Done** (with step 2). Also done: the
+   "already saved" marker became the last turn read (schema v7), and the
+   console warns when a chat's prompt cache has likely expired.
 4. **Deep-pass batching**, then the Batch API for scheduled runs.
 5. **Topic threads** (schema v8), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
 
