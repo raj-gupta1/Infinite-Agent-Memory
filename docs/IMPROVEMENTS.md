@@ -36,14 +36,13 @@ The biggest gap is evidence, not code: 5 questions cannot rank the systems.
 An answer from ours takes about 10 s (up to 19 s) against 3 to 5 s for the baselines, because it makes two to four
 model calls in a row.
 
-- **Put the short built-in skills in the prompt.** Loading `reasoning-about-time` or `knowing-when-to-abstain`
-  costs a full extra model call (2 to 4 s). They are a few hundred tokens each; including them in the cached
-  instructions removes that round. Check: fewer tool rounds and lower median latency, same accuracy.
-- **Run the grounding check on a smaller, faster model.** It takes 2 to 10 s and only compares sentences with
-  cited turns. Check: latency drops, and its removals agree with the current check on a saved run.
-- **Skip the check when support is obvious.** Each memory sentence already gets a lexical support score against
-  its cited turns; sentences that quote their turn closely could skip the model check. Check: same removals on a
-  saved run, fewer calls.
+- **Put the short built-in skills in the prompt.** **Built** (DESIGN.md section 8). Loading
+  `reasoning-about-time` or `knowing-when-to-abstain` cost a full extra model call (2 to 4 s); they now sit in the
+  cached instructions. Still to check on a real run: fewer tool rounds and lower median latency, same accuracy.
+- **Run the grounding check on a smaller, faster model.** **Built** (`AGENT_MEMORY_SMALL_MODEL`). Still to
+  check: latency drops, and its removals agree with the main model's on a saved run.
+- **Skip the check when support is obvious.** **Rejected.** A high lexical score does not mean support:
+  "Priya does not start in September" shares every word with "Priya starts in September".
 
 ## Cost of building memory
 

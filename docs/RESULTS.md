@@ -29,6 +29,7 @@ _Last updated 2026-11-29._
 | Benchmark | LoCoMo (`locomo10.json`, revision `cbfbc1dba6`): long two-person conversations, about 21k tokens each |
 | Questions | 5, stratified by type (one each: single-hop, multi-hop, temporal, open-domain, adversarial), seed 7 |
 | Answer model and judge | `gpt-5.5` for every system; the judge is Mem0's published LoCoMo prompt (categories 1-4) and LongMemEval's abstention prompt (adversarial) |
+| Answer path of ours | as it was then: up to two extra tool rounds, built-in skills loaded by a tool round, grounding on `gpt-5.5`. The current default (one round, skills in the prompt, grounding on the small model; DESIGN.md section 8) has not been run yet |
 | Systems | **no-memory** (question only), **full-context** (the whole conversation in the prompt), **rag-turns** (the 20 most relevant turns), **ours** (dreamed memory: notes, pages, graph, retrieval, grounding check) |
 
 ## Results

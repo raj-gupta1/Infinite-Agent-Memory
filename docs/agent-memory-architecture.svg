@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A trigger at session end, nightly or every N sessions starts the dreaming agent, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Dashed blue boxes are proposed, not built: built-in skills in full in the prompt, at most one extra memory search, a grounding check on a small model, and a memory saver that starts the light pass in batches."><style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A memory saver starts the dreaming agent when a chat has enough unsaved conversation, goes idle or is left for another chat, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Built-in skills sit in full in the prompt; the agent makes at most one extra memory search; a grounding check on a small model sits between the agent and the output; a memory saver starts the light pass in batches."><style>
 .d-grid{fill:none;stroke:#e3e6ec;stroke-width:.7}
 .m-box{fill:#fff;stroke:#141922;stroke-width:1.5}
 .m-box-a{fill:#e8ecfb;stroke:#2f48c4;stroke-width:1.8}
@@ -18,8 +18,6 @@
 .d-line-a{fill:none;stroke:#2f48c4;stroke-width:1.9}
 .d-dash{stroke-dasharray:6 4}
 .d-mk{fill:#141922}.d-mk-a{fill:#2f48c4}
-.m-prop{fill:#fff;stroke:#2f48c4;stroke-width:1.8;stroke-dasharray:6 4}
-.m-slot-p{fill:#f6f7f9;stroke:#2f48c4;stroke-width:1.6;stroke-dasharray:5 3}
 .d-sa{fill:#2f48c4;font:500 11px Inter,Helvetica,Arial,sans-serif}
 </style><rect width="1310" height="790" fill="#ffffff"/>
         <defs>
@@ -45,7 +43,7 @@
         <text x="284" y="44" class="d-h">CONTEXT WINDOW</text>
         <circle cx="452" cy="40" r="10" class="badge"/><text x="452" y="44" text-anchor="middle" class="badge-t">1</text>
         <rect x="282" y="56" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="84" class="d-t">System prompt + tools</text>
-        <rect x="282" y="114" width="176" height="46" rx="6" class="m-slot-p"/><text x="294" y="134" class="d-t2">Built-in skills (full)</text><text x="294" y="150" class="d-s">+ learned-skills index</text>
+        <rect x="282" y="114" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="134" class="d-t2">Built-in skills (full)</text><text x="294" y="150" class="d-s">+ learned-skills index</text>
         <rect x="282" y="172" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="200" class="d-t">Injected context</text>
         <rect x="282" y="230" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="258" class="d-t">Session history</text>
         <rect x="282" y="288" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="316" class="d-t">User prompt + recall</text>
@@ -66,7 +64,7 @@
         <text x="640" y="138" text-anchor="middle" class="d-sa">≤ 1 extra search</text>
         <line x1="718" y1="120" x2="866" y2="120" class="d-line" marker-end="url(#m-ah)"/>
         <text x="792" y="112" text-anchor="middle" class="d-l">answer</text>
-        <rect x="870" y="96" width="150" height="48" rx="10" class="m-prop"/>
+        <rect x="870" y="96" width="150" height="48" rx="10" class="m-box"/>
         <text x="945" y="117" text-anchor="middle" class="d-t2">Grounding check</text>
         <text x="945" y="133" text-anchor="middle" class="d-sa">small model</text>
         <line x1="1020" y1="120" x2="1106" y2="120" class="d-line" marker-end="url(#m-ah)"/>
@@ -152,7 +150,7 @@
         <!-- Trigger (your diamond) -->
         <line x1="1190" y1="564" x2="1190" y2="606" class="d-line d-dash" marker-end="url(#m-ah)"/>
         <text x="1200" y="590" class="d-l">unsaved turns</text>
-        <rect x="1080" y="610" width="210" height="160" rx="10" class="m-prop"/>
+        <rect x="1080" y="610" width="210" height="160" rx="10" class="m-box"/>
         <text x="1185" y="634" text-anchor="middle" class="d-tb">Memory saver</text>
         <text x="1185" y="650" text-anchor="middle" class="d-s">plain code, no model</text>
         <text x="1185" y="674" text-anchor="middle" class="d-t2">8 exchanges or ~3k tokens</text>
@@ -165,7 +163,4 @@
         <text x="970" y="682" text-anchor="middle" class="d-l">triggers</text>
         <text x="970" y="708" text-anchor="middle" class="d-sa">1 light pass per batch</text>
 
-        <!-- Legend -->
-        <rect x="40" y="748" width="34" height="20" rx="5" class="m-prop"/>
-        <text x="84" y="762" class="d-s">Dashed blue = proposed, not built yet (DESIGN.md §8). Everything else is built.</text>
       </svg>

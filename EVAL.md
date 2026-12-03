@@ -179,13 +179,14 @@ Measured on the first real run (`runs/openai-check`, gpt-5.5):
 |---|---|---|
 | Memory build, once per conversation | 12 to 19 minutes | Dreaming reads every session (19 to 30 per LoCoMo conversation) in order, because later sessions update earlier notes: 81 to 141 model calls, 240k to 480k input tokens per conversation. Builds run in parallel (`concurrency = 4`) and are cached in `runs/_memory/`. |
 | One answer, baselines | about 3 to 5 s | One model call. A gpt-5.5 call with reasoning takes a few seconds even for a short prompt (no-memory: 135 input tokens, 3.1 s). |
-| One answer, ours | about 5 to 19 s | Two to four model calls one after another: the answer, one more call per tool round (loading a skill such as `reasoning-about-time`, or `memory_search`), then the grounding check that reads every cited turn (2 to 10 s). Retrieval itself takes under a second. |
+| One answer, ours | about 5 to 19 s (measured before the leaner answer) | Then: two to four model calls one after another: the answer, one more call per tool round (loading a skill such as `reasoning-about-time`, or `memory_search`), then the grounding check that reads every cited turn (2 to 10 s). Now: built-in skills are in the prompt (no loading round), at most one extra tool round, and the grounding check runs on the small model, so expect one or two calls on the main model plus a small one. Retrieval itself takes under a second. |
 | Grading | seconds | One short judge call per answer, in parallel. |
 
 So a first run on new conversations is dominated by memory builds; once they are built, re-running questions takes
-seconds per question (the two-question recheck below took under a minute). Ways to cut the answer time, not
-done yet: put the short built-in skills in the prompt instead of a load_skill round, or run the grounding check
-on a smaller model.
+seconds per question (the two-question recheck below took under a minute). Both ways to cut the answer time named
+here before are now built (DESIGN.md section 8): the short built-in skills sit in the prompt instead of a
+load_skill round, and the grounding check runs on a smaller model. Results recorded before the change used the
+old path, so compare like with like.
 
 **From the console.** Open **Evaluation**. Your profile lists the real runs; the **Demo · Kalki** profile lists the
 free practice runs on the offline stub model.

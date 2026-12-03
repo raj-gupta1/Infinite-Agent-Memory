@@ -42,9 +42,9 @@ can share one database (WAL mode). The one exception is background job *status* 
 | POST | `/v1/users/{user_id}/sessions` | Start a live session |
 | GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
 | GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript, compaction state, and context usage (`context`: tokens the session adds to the next prompt, against the budget) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions; then the memory saver may start a background save (see `memory` below) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages/stream` | The same, streamed: each pipeline step as it happens (SSE) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/end` | End a session; dreaming runs (`auto` lets the scheduler decide) |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/end` | Save now: dreaming runs for the user (`auto` lets the scheduler decide). Waits for a background save of the same user that is already running |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end/stream` | The same, streamed: the scheduler's decision and each dreaming step (SSE) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary |
 | DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
@@ -143,6 +143,7 @@ the stream starts, so a wrong user or session is still a plain 404.
 | `light`, `extract`, `light_done` | the light pass: pending sessions; per session, proposed, applied and rejected operations |
 | `deep`, `verify_notes`, `verify`, `pages`, `skills`, `core`, `deep_done` | the deep pass, step by step (`core` carries the new injected context) |
 | `index` | the vector index update |
+| `saver` | after the reply: the memory saver's decision (`memory`, below) |
 | `meter` | dreaming: every model and embedding request the update made, with tokens |
 
 The answer's events are also stored: `GET /v1/users/{user_id}/answers/{answer_id}` returns them as `pipeline`.
@@ -167,8 +168,18 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
 
 **Messages** also return:
 - `user_turn_id` and `reply_turn_id`: the logged turns.
+- `memory`: what of this chat is not saved to memory yet (`unsaved_turns`, `unsaved_exchanges`,
+  `unsaved_tokens`), whether a save of the user is queued or running (`saving`, `job_id`: poll
+  `GET /v1/jobs/{id}`; a `save` job's result has the runs and their `meter`), why the saver decided what it
+  did (`reason`), the mode, and `idle_save_in_seconds` (when the idle sweep will have saved the chat). The
+  saver saves a chat after 8 unsaved exchanges or ~3,000 unsaved tokens, chats the user moved away from, and
+  chats idle for 5 minutes (`AGENT_MEMORY_SAVE_*`).
 - `compaction`: whether this message compacted the session, how many turns the summary now stands in for,
   and how many recent turns were sent verbatim.
+
+**Sessions** (`GET .../sessions/{id}`) also return `memory` (as above) and `cache`: seconds since the last turn,
+the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`), whether it has `likely_expired`, and
+`prefix_tokens`, about how many tokens precede the next message (re-cached in full once the cache expired).
 
 **Dreaming:**
 - Synchronous calls return the run stats: notes added or superseded, relations, verified or corrected

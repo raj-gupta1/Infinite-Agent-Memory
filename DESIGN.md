@@ -12,8 +12,9 @@ what was actually said.
 
 ![Architecture](docs/agent-memory-architecture.svg)
 
-Dashed blue boxes are proposed and not built yet: batched saving and a leaner answer, described in
-[section 8](#8-proposed-batched-saving-and-a-leaner-answer-awaiting-approval). Everything else is built.
+How much each message costs, and when a chat is saved to memory, is described in
+[section 8](#8-cost-per-message-and-when-memory-is-saved): the call meter, the leaner answer path, the memory
+saver and the idle notice.
 
 The design follows the four-layer memory hierarchy from Anthropic's research post
 [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). It adds a
@@ -26,16 +27,18 @@ file (`.memory/memory.db`), scoped by `user_id`.
 | **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
 | **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
 | **Memory graph** | Entities (with aliases) and dated relations such as `user --has_daughter--> Priya`. Each relation belongs to a note and copies its source turns | Dreaming (light pass, in the same call as the notes); retired when its note is superseded or retracted | Retrieval (BM25 seeds + a walk of one or two links) |
-| **Procedural memory (skills)** | Procedures for kinds of requests: built-in `SKILL.md` files, plus skills learned per user from rule and preference notes. Versioned; learned ones cite their notes | Dreaming (deep pass), gated; people via `skills approve` | The answer agent: index in the prompt, bodies via `load_skill` |
+| **Procedural memory (skills)** | Procedures for kinds of requests: built-in `SKILL.md` files, plus skills learned per user from rule and preference notes. Versioned; learned ones cite their notes | Dreaming (deep pass), gated; people via `skills approve` | The answer agent: built-in skills in full in the cached instructions; learned skills as an index in the injected block, bodies via `load_skill` |
 | **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
 
 ### Data flow
 
 1. **Ingest.** Sessions arrive as JSON or JSONL, or turn by turn in a live chat, and are appended to the
    transcripts. Re-ingesting is a no-op. A different turn under an existing id is refused.
-2. **Light dreaming (session end, or after each reply in the console).** For each unprocessed session (or
-   one that gained turns since it was processed, in which case only the new turns are read), the model reads the turns and the existing
-   notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
+2. **Light dreaming (when the memory saver saves a batch).** After each reply, the memory saver (plain code)
+   decides whether to save: a chat with 8 unsaved exchanges or ~3,000 unsaved tokens, chats the user moved
+   away from, and chats idle for 5 minutes are saved in the background; "save now" and ingestion run it at
+   once ([section 8](#8-cost-per-message-and-when-memory-is-saved)). For each chat to save, the model reads the
+   turns after the last turn saved and the existing notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
    drops any operation whose sources are not turns of that session, that contains a credential, or that
    references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
 3. **Deep dreaming (when the scheduler says it is due).**
@@ -52,16 +55,20 @@ file (`.memory/memory.db`), scoped by `user_id`.
    each pointing to its note and source turns. All rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
    cite and are merged with direct turn hits the same way, then cut to an evidence budget.
 
-   The model sees the injected context and that evidence, and may call `memory_search` for more. In a live
-   chat it may also call `memory_write`. It returns an answer plus claims, each citing turn ids.
+   The model sees the instructions (with the built-in skills in full), the injected context and that
+   evidence, and may make one more tool round: `memory_search` for more evidence, `load_skill` for a learned
+   skill, or, in a live chat, `memory_write` ("remember that…", saved at once). It returns an answer plus
+   claims, each citing turn ids.
 5. **Provenance check and record.** Code removes any claim that cites nothing, or cites a turn the model was
-   not shown. The answer is stored with its evidence, so `agent-memory trace` can show every claim next to the
+   not shown; then the grounding check, on the small model, removes claims their turns do not support. The
+   answer is stored with its evidence and its call meter, so `agent-memory trace` can show every claim next to the
    turn it rests on.
 6. **Trace.** Every step above emits a trace event as it runs: the compaction decision, each search signal's
    ranking, the fused evidence and its token budget, the prompt blocks in cache order, tool calls, the
    model's raw segments and usage, each provenance verdict, and the answer. Dreaming does the same: the
    scheduler's decision, each extracted session (proposed, applied and rejected operations), each deep-pass
-   step and the index update. The events are stored with the answer as its pipeline and can be streamed live.
+   step, the index update and the calls it made. After the reply, the memory saver's decision is the last
+   event. The events are stored with the answer as its pipeline and can be streamed live.
 
 ### Around the memory core
 
@@ -115,7 +122,7 @@ Three parts sit outside the memory layers and use them only through their public
 - A model mistake therefore cannot write an unsourced note, a credential, or a note for another user.
 
 **Dreaming is scheduled by memory debt, and the schedule learns per user.**
-- The light pass runs after every session: it costs one call and keeps notes current.
+- The light pass runs when the memory saver saves a batch (one call per chat in it) and keeps notes current.
 - The deep pass costs more, so it runs when debt reaches a threshold. Debt is sessions since the last deep
   pass, plus 0.5 × unconfirmed notes, plus 0.1 × notes changed since then.
 - After each deep pass the threshold adapts to its correction rate:
@@ -135,8 +142,9 @@ Three parts sit outside the memory layers and use them only through their public
   without it, and a judge compares the replies against the rules the skill came from, with the A/B order
   alternating to cancel position bias. This implements the "eval-gated" step the original design left
   abstract. A skill that cannot win stays out of every future prompt.
-- **Cheap in context:** only skill names and descriptions sit in the cached prompt blocks; bodies load on
-  demand.
+- **Cheap in context:** the three built-in skills (about 500 tokens) sit in full in the frozen, cached
+  instructions, so using one costs no extra round. Learned skills, which differ per user, sit as an index in
+  the injected block and load on demand.
 
 **A memory graph next to the wiki pages, inside the same SQLite file.**
 - **What it adds:** reasoning, more than speed. Per-user lookups were already milliseconds. Links let
@@ -179,6 +187,34 @@ prompts state the purpose and leave salience to the model.
   deterministic, and there is one store to persist and back up. Past a few hundred thousand items per user, an
   ANN index (`sqlite-vec`, pgvector) becomes worth its complexity.
 
+**Save to memory in batches, not after every reply.**
+- Extraction is the one step that decides memory quality, so it keeps the main model; batching makes it
+  rare (about one call per 8 exchanges instead of one per reply).
+- The chat being saved is already in the prompt, so it loses nothing while its turns wait. Extraction that
+  sees several exchanges has the whole arc ("moving to Pune… actually Bangalore") instead of fragments.
+- What the user asks to keep ("remember that…") is saved at once through `memory_write`.
+- The cost: a fact from chat A reaches chat B only once A is saved, which happens at the latest when the
+  user sends a message in B.
+
+**A small model for narrow checks only.**
+- The grounding check asks one narrow question per claim (do these turns say this?), so it runs on the small
+  model (`gpt-5.4-mini`, or `claude-haiku-5-5` on Claude). It stays a separate call: a model checking its
+  own claims in the same call is a much weaker check.
+- Answering and extraction keep the main model. The answer makes at most one extra tool round.
+- Rejected: skipping the grounding check when a claim shares most words with its turn. "Priya does *not*
+  start in September" shares every word with "Priya starts in September".
+
+**Count API requests, not steps.** An answer that searches memory again is one step but two requests, each
+resending the prompt. The call meter counts requests, so the numbers match the bill.
+
+**Mark what a save read, not when it finished.** A background save can run while the chat goes on, so the
+"already saved" marker is the last turn the save read. A turn logged during the save is picked up by the next
+one instead of being skipped.
+
+**Say when the prompt cache has likely expired.** Providers keep a prompt prefix cached for minutes after its
+last use. A chat left idle past that (`AGENT_MEMORY_CACHE_TTL_SECONDS`, 5 minutes by default) re-sends its
+whole prefix at the full input price; the console says so, like Claude Code does.
+
 **Our own agent loop behind a provider-neutral interface.** A hosted memory product would hide exactly what
 this project is meant to design and evaluate. Every model call goes through one `structured()` function with
 strict JSON-schema output and per-route usage logging (including cached tokens). That makes runs reproducible
@@ -197,7 +233,8 @@ The rule: every fact about past interactions that reaches the user is backed by 
 - **Structural check (code).** A memory segment must cite at least one turn, and only turns the model was
   shown: retrieved evidence, turns behind the injected context, turns found by `memory_search`, and the live
   session.
-- **Grounding check (one extra model call; `AGENT_MEMORY_VERIFY_CLAIMS`).** It asks whether the cited turns
+- **Grounding check (one extra call on the small model; `AGENT_MEMORY_VERIFY_CLAIMS`,
+  `AGENT_MEMORY_SMALL_MODEL`).** It asks whether the cited turns
   actually say what each memory segment says, and whether any general segment is really an uncited claim
   about the past. Failing segments are removed.
 - **Abstention.** If every fact about the past fails, the reply becomes an abstention. Removed segments and
@@ -223,7 +260,11 @@ The rule: every fact about past interactions that reaches the user is backed by 
 | Hybrid BM25 + vectors | Exact terms and paraphrase both retrieved | One embedding call per new item and per query; requires `OPENAI_API_KEY` (BM25-only mode works without it) |
 | Exact numpy scan, no ANN index | Deterministic, no extra service | Linear in items per user; fine at this scale, revisit past ~10^5 items |
 | Injected context fixed for a session | Cache hits; no mid-session drift | New facts reach it only at the next session. In-session they are reached through retrieval |
-| One strong model for every route | Best judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`); a cheaper model for dreaming is a planned experiment |
+| The main model for answering and dreaming | Best judgement for extraction and verification | Cost. The model is configurable per environment (`AGENT_MEMORY_MODEL`) |
+| The small model for the grounding check | A cheaper, faster check on every answer with memory claims | A weaker judge; set `AGENT_MEMORY_SMALL_MODEL` to the main model to undo it |
+| Save in batches | About one extraction call per 8 exchanges instead of one per reply; extraction sees the whole arc | A chat's facts reach other chats only once it is saved (at the latest when the user moves to another chat) |
+| One extra tool round | One request less per answer that searched twice | A question that needed two extra searches gets one; `AGENT_MEMORY_MAX_TOOL_ROUNDS=2` restores it |
+| Built-in skills in the instructions | No `load_skill` round; cached with the instructions | About 500 more prompt tokens, read from the cache |
 
 ## 6. Failure modes
 
@@ -256,6 +297,12 @@ The rule: every fact about past interactions that reaches the user is backed by 
   (a claim or segment cites it) is deleted; other records are kept with the forgotten ids scrubbed from their
   evidence lists and trace. Replies already logged in other sessions keep their text: transcripts are never
   rewritten, so forget those sessions too, or the whole user.
+- **A background save fails, or the server stops during one.** Nothing is half-written: each chat's
+  operations and its "saved up to" marker commit in one transaction. The turns stay unsaved, the console says
+  "Memory update failed" with the reason, and the next trigger (a reply, the idle sweep, or the sweep after a
+  restart) retries. One save per user runs at a time, so two saves never read the same turns.
+- **The idle notice is an estimate.** Providers do not report whether a prefix is still cached, and the
+  token count is estimated (about 4 characters per token). It says "likely" for that reason.
 - **The offline stub is not a model.** It exists so tests and demos run without a key. It is never used for
   reported numbers.
 
@@ -270,8 +317,11 @@ that shows every step as it runs. The evaluation pipeline on LongMemEval: no-mem
 vector-RAG baselines, five ablations, the official judge prompts with `gpt-5.5`, citation scoring against
 gold evidence, paired significance tests, resumable runs and reports rebuilt from raw outputs
 (`EVAL.md`), now also LoCoMo, with Mem0 run in the same harness as a competitor and the
-runs startable from the console. Tests: 135, all offline, plus 25 browser tests of the console
-(`tests/test_console_ui.py`, headless Chromium) that pin down what each profile shows and the main flows.
+runs startable from the console. A call meter under every reply and memory update. Batched saving through
+the memory saver, a leaner answer path (built-in skills in the instructions, one extra tool round, the
+grounding check on the small model) and an idle notice when the prompt cache has likely expired. Tests: 187,
+all offline, plus 29 browser tests of the console (`tests/test_console_ui.py`, headless Chromium) that pin
+down what each profile shows and the main flows.
 
 **Next:**
 1. **Run the evaluation with a real model** (needs an API key): LoCoMo first (about 9.7M input tokens for 200
@@ -279,113 +329,137 @@ runs startable from the console. Tests: 135, all offline, plus 25 browser tests 
    `EVAL.md`.
 2. The remaining evaluation variants: a periodic-summary baseline, and ablations for the injected context
    alone, tool search, and the fixed vs adaptive schedule.
-3. Deep dreaming through a batch API.
-4. Entity merging.
-5. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
+3. Deep pass in batches (10 notes per verify call, several pages per call), then through a batch API for
+   scheduled runs ([docs/LLM-CALLS.md](docs/LLM-CALLS.md) 3.4).
+4. Topic threads: keep unrelated earlier turns out of the prompt without an extra call
+   ([docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md)).
+5. Entity merging.
+6. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
 
-## 8. Proposed: batched saving and a leaner answer (awaiting approval)
+## 8. Cost per message and when memory is saved
 
-Status: **designed, not built.** This is the next step of the cost plan in
-[docs/LLM-CALLS.md](docs/LLM-CALLS.md) (sections 3.1 and 3.2). The call meter, built in the
-previous step, shows each saving as it lands.
+Status: **built.** Everything here runs offline in the tests; it has not yet been measured on a paid run.
+The plan behind it, with the options considered, is in [docs/LLM-CALLS.md](docs/LLM-CALLS.md).
 
-### The new flow
+![Architecture](docs/agent-memory-architecture.svg)
 
-The proposal is drawn into the architecture diagram of [section 2](#2-architecture), as the dashed blue
-boxes: built-in skills in full in the context window, at most one extra search, the grounding check on a
-small model, and the **memory saver** that replaces the old "session end, nightly, or every N sessions"
-trigger.
+The architecture diagram above shows these parts in place: the built-in skills in the context window, "≤ 1
+extra search" on the agent, the grounding check between the agent and the output, and the memory saver that
+starts the dreaming agent.
 
-![Architecture with the proposal](docs/agent-memory-architecture.svg)
+### What one message costs now
 
-Per message: log the turn → retrieve → prompt → answer (1 call, +1 only when it searches again) →
-structural check (code) → grounding check (1 small-model call) → reply. Then the memory saver, in plain
-code, counts the chat's unsaved exchanges and tokens; when a trigger fires, one light pass saves the whole
-batch in the background, and the scheduler runs the deep pass when memory debt is due.
-
-### What changes
-
-| Part | Today | Proposed |
+| | Before | Now |
 |---|---|---|
-| Built-in skills (3 `SKILL.md`, ~500 tokens) | Index in the prompt; bodies via `load_skill`, one extra round each time | Bodies in the frozen, cached instructions. `load_skill` is offered only when the user has learned skills |
-| Extra search rounds | up to 2 (`AGENT_MEMORY_MAX_TOOL_ROUNDS=2`) | up to 1 |
-| Grounding check | main model | small model (`AGENT_MEMORY_SMALL_MODEL`: `gpt-5.4-mini` on OpenAI, `claude-haiku-5-5` on Claude). Still a separate, independent call |
-| When memory is saved | the console runs dreaming after every reply | the server's **memory saver** decides; see triggers below |
-| "Already saved" marker | a timestamp taken when the save *finishes* | the index of the **last turn the save read** |
-| Console, "You" profile | "Updating memory…" after every reply | "3 exchanges not saved yet · Save now"; becomes "Remembered: … · 1 call" when a save runs |
-| Console, demo profile | saves after every reply | unchanged (the showcase is watching memory change) |
+| While you wait | 2–4 requests on the main model (worst 5) | 1–2: the answer (main model; a second request only if it searches again) and the grounding check (small model) |
+| In the background | one light pass (one extraction call) after every reply | about one extraction call per 8 exchanges, or one per chat left idle or for another chat |
+| Prompt | skills index; bodies by an extra round | ~500 more cached tokens of built-in skill text, no extra round |
 
-### Memory saver
+Each reply shows its own numbers (the call meter), so every claim above can be checked on a real run.
 
-A small component in plain code (no model), `dreaming/saver.py`, owned by the server runtime.
+### Path of one message
 
-| Trigger | Condition | Where it is checked |
+1. **Log** the user's turn (transcripts, append-only).
+2. **Retrieve:** BM25, vectors and the graph over notes, pages and turns, fused (one embedding request,
+   cached by text).
+3. **Prompt,** stable prefix first: instructions with the built-in skills in full (shared by every user,
+   cached), the user's injected context and learned-skills index (cached per user), the session (compacted
+   when long), then the evidence and the message.
+4. **Answer** on the main model, with at most one more tool round: `memory_search`, `load_skill` (learned
+   skills only) or `memory_write` ("remember that…", saved at once as an unconfirmed note).
+5. **Structural check** in code, then the **grounding check** on the small model.
+6. **Reply,** stored with its trace and call meter.
+7. **Memory saver** (plain code) decides whether to save now; a save runs as a background job.
+
+### Call meter
+
+`meter.py` collects every request made for one answer or one memory update. Backends report each call
+through `UsageLog.add` with the number of API requests it made (tool rounds included); embedding backends
+report theirs; `parallel_map` copies the caller's context into worker threads, so parallel deep-pass steps
+count. Answers store `meter`; dreaming results carry `meter` for the whole update and `calls` per run. The
+console shows `2 calls · 9.8k in / 0.5k out` under each reply, with a per-step table, and the memory pill adds
+what its update cost. Decision: count requests, not steps, because each tool round resends the prompt and is
+billed.
+
+### Leaner answer
+
+| Change | Setting | Why |
+|---|---|---|
+| Built-in skills in full in the frozen instructions; `load_skill` offered only for learned skills | `AGENT_MEMORY_INLINE_SKILLS=1` | The three skills total ~500 tokens: cheaper to cache with the instructions than to spend a round loading one. They are the same for every user, so they belong in the block every user shares |
+| At most one extra tool round (was two) | `AGENT_MEMORY_MAX_TOOL_ROUNDS=1` | The first retrieval already sees the message; a second extra search rarely adds evidence, and each round resends the prompt |
+| Grounding check on the small model | `AGENT_MEMORY_SMALL_MODEL` (default `gpt-5.4-mini`, or `claude-haiku-5-5` on Claude) | A narrow yes/no per claim. It stays a separate call, independent of the answer |
+
+Backends take a per-call `model`, so one client serves both models; each model gets its own prompt-cache key.
+
+### Memory saver (batched saving)
+
+`dreaming/saver.py` decides; the server's save runner (`api/runtime.py`) runs its decisions as background
+jobs. The saver uses no model.
+
+| Trigger | Condition | Checked |
 |---|---|---|
 | Enough conversation | ≥ 8 unsaved exchanges, or ≥ ~3,000 tokens of unsaved turns, in one chat | after each reply |
-| Idle | last turn older than 5 minutes and ≥ ~200 unsaved tokens | a sweep every 60 s |
-| Switched chats | the user sends a message in another chat; the chats they left are saved (≥ ~200 unsaved tokens) | after each reply |
-| Save now | the user asks (button, or `POST .../sessions/{id}/end`) | on request |
-| Server start | leftovers from before a restart | the first sweep |
-| "Remember that…" | saved at once by `memory_write` inside the answer | unchanged |
+| Moved to another chat | a message arrives in chat B: chats with ≥ ~200 unsaved tokens are saved | after each reply |
+| Idle | the chat's last turn is ≥ 5 minutes old and ≥ ~200 tokens are unsaved | a sweep every 60 s (also catches leftovers after a restart) |
+| Save now | the user asks: the console's button, or `POST .../sessions/{id}/end` | on request |
+| "Remember that…" | the answer model calls `memory_write` | at once, inside the answer |
 
-A save runs the existing scheduler in the background (light pass, then the deep pass when memory
-debt says it is due), so the deep pass keeps its learned schedule. One save per user runs at a time; a
-trigger that fires during a save is picked up by the next check. Small leftovers (under ~200 tokens,
-such as "thanks!") wait until they grow or the next session starts.
+- A save runs the scheduler for the chats in the batch: the light pass on those chats only, then the deep
+  pass if memory debt says it is due. The deep pass keeps its learned schedule.
+- One save per user at a time (`user_lock`): a trigger that fires during a save reports that save instead of
+  starting another; whatever it wanted is caught by the next trigger. "Save now" waits for a running save.
+- Small leftovers (under ~200 tokens, such as "thanks!") wait until they grow or the next session.
+- Modes (`AGENT_MEMORY_SAVE_MODE`): `batched` (default), `every_reply` (the old behaviour, done by the server)
+  and `manual`. Thresholds: `AGENT_MEMORY_SAVE_AFTER_EXCHANGES=8`, `AGENT_MEMORY_SAVE_AFTER_TOKENS=3000`,
+  `AGENT_MEMORY_SAVE_IDLE_SECONDS=300`, `AGENT_MEMORY_SAVE_MIN_TOKENS=200`, `AGENT_MEMORY_SAVE_SWEEP_SECONDS=60`.
+- The API reports the state: every reply carries `memory` (unsaved exchanges and tokens, whether a save is
+  running and its job id, why the saver decided what it did, and when the idle sweep will save the chat);
+  `GET .../sessions/{id}` carries the same.
+- The console's "You" profile shows `1 exchange not saved to memory yet · Save now` under the latest reply,
+  or "Saving to memory…" for a save the reply started, which becomes `Remembered: +2 notes · 1 call` when the
+  job finishes. When the idle sweep is due, it asks the server again, so the pill updates without a reload.
+  The demo profile still saves after every reply, because the showcase is watching memory change.
 
-Settings: `AGENT_MEMORY_SAVE_MODE` = `batched` (default), `every_reply` (today's behaviour, server-side)
-or `manual`; `AGENT_MEMORY_SAVE_AFTER_EXCHANGES=8`, `AGENT_MEMORY_SAVE_AFTER_TOKENS=3000`,
-`AGENT_MEMORY_SAVE_IDLE_SECONDS=300`, `AGENT_MEMORY_SAVE_MIN_TOKENS=200`.
+### The "already saved" marker (schema v7)
 
-### Why batching does not hurt answers
+`processed_sessions.upto_idx` records the last turn the light pass read. Before, the marker was the time the
+save finished, so a turn logged while a save was running was skipped for good. With saves in the background
+that became likely, so it was fixed with this change. The column is added when an older database is opened;
+rows written before it fall back to their timestamp until their next save.
 
-- The chat being saved is already in the prompt, so nothing is lost while its turns wait.
-- Extraction that sees several exchanges at once has the whole arc ("moving to Pune… actually
-  Bangalore") instead of fragments, so it writes fewer notes that later need correcting.
-- Facts the user explicitly asks to keep are saved at once.
+### Idle notice
 
-The cost: a fact from chat A is searchable from chat B only after chat A is saved, which happens at the
-latest when the user sends a message in chat B (the switched-chats trigger), so in practice before B's
-next answer after that. Explicit "remember that…" facts are available everywhere at once.
+Like Claude Code's "Idle 10h 10m. The prompt cache has likely expired, so your next message will re-cache
+about 363k tokens". `GET .../sessions/{id}` returns `cache`: seconds since the chat's last turn, the cache
+lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`, default 300: OpenAI keeps prefixes for about 5–10 minutes unused,
+Claude 5 minutes), whether it has likely expired, and about how many tokens precede the next message
+(instructions with built-in skills, injected context, session). The console shows the notice above the
+message box once the lifetime has passed, and re-checks every 30 seconds.
 
-### Data model
+### Decisions and alternatives rejected
 
-`processed_sessions` gains `upto_idx`, the last turn index the light pass read (schema v7; the column is
-added on open). Today the marker is the time the save finished, so a turn logged *while* a background
-save runs would be skipped for good. With batching, that becomes likely, so the fix is part of this
-change. Rows from before the change keep working through their timestamp until their next save.
-
-### API
-
-- `MessageResult` gains `memory`: `{unsaved_exchanges, unsaved_tokens, saving, job_id}`. `job_id` is set
-  when this reply started a save; poll `GET /v1/jobs/{id}` for its result (with its call meter).
-- `GET .../sessions/{id}` gains the same `memory` state, so a reopened chat shows it.
-- `POST .../sessions/{id}/end` stays the "save now" call; nothing is removed.
-
-### Effect
-
-| | Today | Proposed |
+| Decision | Alternative rejected | Why |
 |---|---|---|
-| Calls while you wait | 2–4 on the main model (worst 5) | 1–2: answer (main) + grounding (small) |
-| Background calls | 1 light pass per reply | about 1 per 8 exchanges, or 1 per chat left idle |
-| Prompt | skills index | + ~500 cached tokens of built-in skill text |
+| Batch saving, keep extraction on the main model | Extraction on a small model | Extraction decides memory quality; after batching it is rare, so the saving would be small and the risk real |
+| Separate grounding call on the small model | Grounding inside the answer call | A model checking itself in the same call is a weak check, and provenance rests on it |
+| Always run the grounding check when there are memory claims | Skip it when a claim shares most words with its turn | Negations and swapped details share every word |
+| Server-side saver | Console-side timers | The API and CLI get the same behaviour, and a closed browser tab still gets saved |
+| Turn-index marker | Keep the timestamp and lock the chat during a save | A lock would block replies; the index costs one column |
+| Keep the demo profile saving after every reply | Batch it too | The guided demo exists to show memory changing after each message |
 
-Evaluation note: the `ours` system answers through the same path, so its numbers will reflect one
-search round and a small-model grounding check. Earlier results (5 questions) used two rounds and the
-main model.
+### Risks to watch on the first real run
 
-### Risks
+- **Multi-hop questions** that needed two extra searches: compare with `AGENT_MEMORY_MAX_TOOL_ROUNDS=2`.
+- **Grounding on the small model**: compare its removals with the main model's on the same answers.
+- **The small model's id**: `gpt-5.4-mini` is OpenAI's published small model; confirm the API accepts the
+  id on the first real call.
 
-| Risk | Mitigation |
-|---|---|
-| A multi-hop question needed a second search | Measured with the call meter and the eval's multi-hop questions; `AGENT_MEMORY_MAX_TOOL_ROUNDS=2` restores it |
-| The small model is a weaker grounding judge | It checks one claim against its cited turns, a narrow task; `AGENT_MEMORY_SMALL_MODEL` can be set to the main model |
-| A save fails in the background | Turns stay unsaved and the next trigger retries; the console shows "Memory update failed" with the reason |
-| Server stops mid-save | Nothing is half-written (one transaction per session); the start-up sweep picks it up |
+Evaluation note: the `ours` system answers through the same path, so new results use one extra tool round and
+the small-model grounding check. Results recorded before this change (docs/RESULTS.md, 5 questions) used two
+rounds and the main model for grounding.
 
-### Tests (all offline, no API spend)
+### Tests (offline)
 
-Saver triggers (count, tokens, idle, switch, start-up, manual), one save per user, turns logged during a
-save are saved next time, the small model is used for `ground` only, built-in skills inlined and
-`load_skill` hidden without learned skills, one tool round; console: pending pill, Save now, demo
-profile unchanged.
+`tests/test_meter.py`, `tests/test_lean_answer.py`, `tests/test_saver.py` (each trigger, the modes, a turn
+logged mid-save is saved next time, migration of an older database, one save per user, the API flow), and
+browser tests for the meter, Save now and the idle notice.
