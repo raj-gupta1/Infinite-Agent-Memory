@@ -100,22 +100,31 @@ EXTRACT_SCHEMA = {
 
 VERIFY_INSTRUCTIONS = MEMORY_PURPOSE + """
 
-You check one memory note against the transcript turns it cites (and the turns around them). A note that is
+You check memory notes against the transcript turns they cite (and the turns around them). A note that is
 wrong from the start, or that drifted when it was written, would be trusted by every later session, so be
-strict: the note must say only what the transcript supports.
+strict: each note must say only what the transcript supports. Several notes come at once; judge each one on
+its own, against the turns it cites, and give exactly one verdict per note id.
 - supported: the transcript supports the note as written.
 - corrected: the transcript supports a different version; give the corrected note text (and event_date).
 - unsupported: the transcript does not support the note at all."""
 
-VERIFY_SCHEMA = {
+VERDICT_SCHEMA = {
     "type": "object",
     "properties": {
+        "note_id": {"type": "string"},
         "verdict": {"type": "string", "enum": ["supported", "corrected", "unsupported"]},
         "corrected_text": {"type": "string"},
         "event_date": {"type": "string"},
         "reason": {"type": "string"},
     },
-    "required": ["verdict", "corrected_text", "event_date", "reason"],
+    "required": ["note_id", "verdict", "corrected_text", "event_date", "reason"],
+    "additionalProperties": False,
+}
+
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {"verdicts": {"type": "array", "items": VERDICT_SCHEMA}},
+    "required": ["verdicts"],
     "additionalProperties": False,
 }
 
@@ -123,18 +132,24 @@ VERIFY_SCHEMA = {
 
 PAGE_INSTRUCTIONS = MEMORY_PURPOSE + """
 
-Write the memory page for one entity from its notes. The page is what the assistant reads to get the whole
-picture of this entity at once, so lead with the current state, then the history in date order. Use only
-the notes given. After every statement, cite the note ids it rests on in square brackets, like [N12]. When a
-note was superseded, keep its history short ("planned for Feb 28 [N3], moved to Mar 15 [N9]"). When notes
-are marked as conflicting with each other, do not choose between them: write one line that starts with
-"CONFLICT:" and gives both versions with their dates and note ids, so the reader asks instead of guessing.
-Keep the page under 300 words."""
+Write the memory page for each entity given, from that entity's notes only. A page is what the assistant reads
+to get the whole picture of one entity at once, so lead with the current state, then the history in date
+order. After every statement, cite the note ids it rests on in square brackets, like [N12]; cite only notes
+listed under that entity. When a note was superseded, keep its history short ("planned for Feb 28 [N3], moved
+to Mar 15 [N9]"). When notes are marked as conflicting with each other, do not choose between them: write one
+line that starts with "CONFLICT:" and gives both versions with their dates and note ids, so the reader asks
+instead of guessing. Keep each page under 300 words. Return one page per entity, with the entity name exactly
+as given."""
 
 PAGE_SCHEMA = {
     "type": "object",
-    "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
-    "required": ["title", "body"],
+    "properties": {"pages": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"entity": {"type": "string"}, "title": {"type": "string"}, "body": {"type": "string"}},
+        "required": ["entity", "title", "body"],
+        "additionalProperties": False,
+    }}},
+    "required": ["pages"],
     "additionalProperties": False,
 }
 

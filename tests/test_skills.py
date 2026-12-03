@@ -11,7 +11,7 @@ from agent_memory.ingestion import SessionInput, ingest_sessions
 from agent_memory.llm import OfflineLLM, OpenAILLM
 from agent_memory.storage import MemoryStore, parse_skill_file
 
-from conftest import ScriptedLLM
+from conftest import ScriptedLLM, blank_pages, verdicts
 
 REPO_SKILLS = Path(__file__).parent.parent / "skills"
 OFFLINE = Settings(llm="offline", retrieval="bm25", skills_dir=REPO_SKILLS)
@@ -45,8 +45,8 @@ def skill_op(**kw):
 
 def learn(store, skill_ops, gate):
     ingest_sessions(store, [SessionInput.model_validate(s) for s in COOKING])
-    llm = ScriptedLLM({"extract": pref_extractor, "verify": {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": ""},
-                       "page": {"title": "", "body": ""}, "core": {"body": ""}, "skill": {"operations": skill_ops}})
+    llm = ScriptedLLM({"extract": pref_extractor, "verify": verdicts("supported"),
+                       "page": blank_pages, "core": {"body": ""}, "skill": {"operations": skill_ops}})
     dreamer = Dreamer(store, llm, OFFLINE, gate)
     dreamer.light_pass("ana")
     return dreamer.deep_pass("ana")
@@ -181,8 +181,8 @@ def test_offline_end_to_end_and_cli_approve(tmp_path, capsys):
     db = tmp_path / "s.db"
     with MemoryStore(db) as store:
         ingest_sessions(store, [SessionInput.model_validate(s) for s in COOKING])
-        llm = ScriptedLLM({"extract": pref_extractor, "verify": {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": ""},
-                           "page": {"title": "", "body": ""}, "core": {"body": ""}})
+        llm = ScriptedLLM({"extract": pref_extractor, "verify": verdicts("supported"),
+                           "page": blank_pages, "core": {"body": ""}})
         llm.responses["skill"] = lambda kw: OfflineLLM().structured(route="skill", instructions="", user_content="", schema={},
                                                                      effort="", payload=kw["payload"]).data
         system = MemorySystem(Settings(llm="offline", skill_gate="manual", skills_dir=REPO_SKILLS, db_path=db), store=store, llm=llm)

@@ -52,13 +52,17 @@ def _extract(payload: dict) -> dict:
 
 @offline_route("verify")
 def _verify(payload: dict) -> dict:
-    return {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": "offline stub"}
+    return {"verdicts": [{"note_id": n["id"], "verdict": "supported", "corrected_text": "", "event_date": "",
+                          "reason": "offline stub"} for n in payload["notes"]]}
 
 
 @offline_route("page")
 def _page(payload: dict) -> dict:
-    lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in payload["notes"]]
-    return {"title": payload["entity"], "body": "\n".join(lines)}
+    pages = []
+    for e in payload["entities"]:
+        lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in e["notes"]]
+        pages.append({"entity": e["entity"], "title": e["entity"], "body": "\n".join(lines)})
+    return {"pages": pages}
 
 
 @offline_route("core")

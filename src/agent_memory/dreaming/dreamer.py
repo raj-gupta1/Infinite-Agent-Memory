@@ -68,7 +68,8 @@ class Dreamer:
     def _deep_estimate(self, user_id: str) -> dict:
         verify, pages, core = self.verify.estimate(user_id), self.pages.estimate(user_id), self.core.estimate(user_id)
         skills = self.skills.estimate(user_id) if self.skills is not None else {"input_tokens": 0}
-        return {"notes_to_verify": verify["notes"], "pages_to_rebuild": pages["pages"],
+        return {"notes_to_verify": verify["notes"], "verify_calls": verify["calls"],
+                "pages_to_rebuild": pages["pages"], "page_calls": pages["calls"],
                 "input_tokens": verify["input_tokens"] + pages["input_tokens"] + core["input_tokens"] + skills["input_tokens"]}
 
     def deep_pass(self, user_id: str, trace: Trace | None = None) -> DreamStats:

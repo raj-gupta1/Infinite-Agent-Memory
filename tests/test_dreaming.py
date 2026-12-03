@@ -4,7 +4,7 @@ from agent_memory.llm import OfflineLLM
 from agent_memory.ingestion import SessionInput, ingest_sessions
 from agent_memory.dreaming.staging import contains_secret, lexical_support
 
-from conftest import ScriptedLLM
+from conftest import ScriptedLLM, blank_pages, verdicts
 
 SETTINGS = Settings(llm="offline")
 
@@ -72,8 +72,8 @@ def test_staging_rejects_bad_operations(demo_store):
 def test_low_support_notes_stay_unconfirmed_until_verified(demo_store):
     llm = ScriptedLLM({
         "extract": {"operations": [op(text="Alice prefers aisle seats on flights.", source_turn_ids=["demo-s2:t0"])]},
-        "verify": {"verdict": "unsupported", "corrected_text": "", "event_date": "", "reason": "not in transcript"},
-        "page": {"title": "", "body": ""},
+        "verify": verdicts("unsupported"),
+        "page": blank_pages,
         "core": {"body": ""},
     })
     dreamer = Dreamer(demo_store, llm, SETTINGS)
@@ -89,9 +89,8 @@ def test_verify_can_correct_a_note(demo_store):
     llm = ScriptedLLM({
         "extract": {"operations": [op(text="The PokeCenter is on the east side.", entity="Mt Moon",
                                       source_turn_ids=["demo-s2:t0"])]},
-        "verify": {"verdict": "corrected", "corrected_text": "Atlas launch was planned for February 28.",
-                   "event_date": "2026-02-28", "reason": "the turn is about Atlas"},
-        "page": {"title": "", "body": ""},
+        "verify": verdicts("corrected", "Atlas launch was planned for February 28.", "2026-02-28", "the turn is about Atlas"),
+        "page": blank_pages,
         "core": {"body": ""},
     })
     dreamer = Dreamer(demo_store, llm, SETTINGS)
@@ -238,9 +237,9 @@ def test_deep_pass_budget_keeps_unchecked_notes_unconfirmed(demo_store):
     from dataclasses import replace
     ops = [op(text=f"Alice mentioned topic {i} once.", entity=f"Topic {i}", source_turn_ids=["demo-s2:t0"]) for i in range(3)]
     llm = _usage_llm({"extract": {"operations": ops},
-                      "verify": {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": ""},
-                      "page": {"title": "", "body": ""}, "core": {"body": ""}}, tokens_per_call=2000)
-    dreamer = Dreamer(demo_store, llm, replace(SETTINGS, dream_token_budget=1500, concurrency=1))
+                      "verify": verdicts("supported"),
+                      "page": blank_pages, "core": {"body": ""}}, tokens_per_call=2000)
+    dreamer = Dreamer(demo_store, llm, replace(SETTINGS, dream_token_budget=1500, concurrency=1, verify_batch_size=1))
     dreamer.light_pass("alice", session_ids=["demo-s2"])  # one call: the first of a run always runs
     assert demo_store.notes.count_unconfirmed("alice") == 3
     deep = dreamer.deep_pass("alice")
