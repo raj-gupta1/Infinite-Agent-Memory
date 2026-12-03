@@ -208,6 +208,8 @@ class Forgetter:
             m = _marks(session_ids)
             q(f"DELETE FROM session_compactions WHERE session_id IN ({m})", session_ids)  # summaries quote the turns
             q(f"DELETE FROM processed_sessions WHERE session_id IN ({m})", session_ids)
+            q(f"DELETE FROM thread_turns WHERE session_id IN ({m})", session_ids)  # titles quote the chat
+            q(f"DELETE FROM threads WHERE session_id IN ({m})", session_ids)
             report.sessions = q(f"DELETE FROM sessions WHERE id IN ({m})", session_ids).rowcount
         if whole_user:
             q("DELETE FROM dream_runs WHERE user_id = ?", (user_id,))
