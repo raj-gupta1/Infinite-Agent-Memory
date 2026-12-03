@@ -279,3 +279,135 @@ runs startable from the console. Tests: 135, all offline, plus 25 browser tests 
 3. Deep dreaming through a batch API.
 4. Entity merging.
 5. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
+
+## 8. Proposed: batched saving and a leaner answer (awaiting approval)
+
+Status: **designed, not built.** This is the next step of the cost plan in
+[docs/LLM-CALLS.md](docs/LLM-CALLS.md) (sections 3.1 and 3.2). The call meter, built in the
+previous step, shows each saving as it lands.
+
+### The new flow
+
+Highlighted boxes change; everything else works as it does today.
+
+```mermaid
+flowchart TB
+  MSG["User message"] --> LOG["Log turn (transcripts, append-only)"]
+
+  subgraph WAIT["While you wait: 1–2 model calls (today 2–4)"]
+    direction TB
+    LOG --> RET["Retrieve: BM25 + vectors + graph, fused<br/>(1 embedding request, cached)"]
+    RET --> PROMPT["Prompt, stable prefix first:<br/>instructions + built-in skills IN FULL (cached)<br/>+ learned-skills index + injected context<br/>+ session + evidence"]
+    PROMPT --> ANS(["Answer, main model<br/>AT MOST 1 extra memory_search round<br/>load_skill only for learned skills"])
+    ANS --> CHECK["Structural check (code)"]
+    CHECK --> GROUND(["Grounding check, SMALL MODEL"])
+    GROUND --> REPLY["Reply + call meter"]
+  end
+
+  ANS -.->|"'remember that…': memory_write, saved at once"| NOTES[("Memory notes")]
+  REPLY --> SAVER{"MEMORY SAVER (code, no model):<br/>unsaved exchanges and tokens per chat"}
+
+  subgraph BG["Background: nobody waits"]
+    direction TB
+    SAVER -->|"8 exchanges or ~3,000 tokens"| LIGHT
+    IDLE["IDLE 5 MIN (sweep every 60 s)"] --> LIGHT
+    SWITCH["MESSAGE IN ANOTHER CHAT:<br/>saves the chat you left"] --> LIGHT
+    NOW["SAVE NOW button or API;<br/>demo profile: every reply"] --> LIGHT
+    START["SERVER START: leftovers"] --> LIGHT
+    LIGHT(["Light pass, main model:<br/>1 CALL PER BATCH, one save per user at a time,<br/>reads only turns after the LAST TURN SAVED"])
+    LIGHT --> NOTES
+    LIGHT --> SCHED{"Scheduler: memory debt<br/>vs learned threshold"}
+    SCHED -->|"due"| DEEP(["Deep pass: verify, pages,<br/>skills, injected context"])
+    LIGHT --> IDX["Index new notes"]
+  end
+
+  classDef changed fill:#e8ecfb,stroke:#2f48c4,stroke-width:2px,color:#141922
+  class PROMPT,ANS,GROUND,SAVER,IDLE,SWITCH,NOW,START,LIGHT changed
+```
+
+### What changes
+
+| Part | Today | Proposed |
+|---|---|---|
+| Built-in skills (3 `SKILL.md`, ~500 tokens) | Index in the prompt; bodies via `load_skill`, one extra round each time | Bodies in the frozen, cached instructions. `load_skill` is offered only when the user has learned skills |
+| Extra search rounds | up to 2 (`AGENT_MEMORY_MAX_TOOL_ROUNDS=2`) | up to 1 |
+| Grounding check | main model | small model (`AGENT_MEMORY_SMALL_MODEL`: `gpt-5.4-mini` on OpenAI, `claude-haiku-5-5` on Claude). Still a separate, independent call |
+| When memory is saved | the console runs dreaming after every reply | the server's **memory saver** decides; see triggers below |
+| "Already saved" marker | a timestamp taken when the save *finishes* | the index of the **last turn the save read** |
+| Console, "You" profile | "Updating memory…" after every reply | "3 exchanges not saved yet · Save now"; becomes "Remembered: … · 1 call" when a save runs |
+| Console, demo profile | saves after every reply | unchanged (the showcase is watching memory change) |
+
+### Memory saver
+
+A small component in plain code (no model), `dreaming/saver.py`, owned by the server runtime.
+
+| Trigger | Condition | Where it is checked |
+|---|---|---|
+| Enough conversation | ≥ 8 unsaved exchanges, or ≥ ~3,000 tokens of unsaved turns, in one chat | after each reply |
+| Idle | last turn older than 5 minutes and ≥ ~200 unsaved tokens | a sweep every 60 s |
+| Switched chats | the user sends a message in another chat; the chats they left are saved (≥ ~200 unsaved tokens) | after each reply |
+| Save now | the user asks (button, or `POST .../sessions/{id}/end`) | on request |
+| Server start | leftovers from before a restart | the first sweep |
+| "Remember that…" | saved at once by `memory_write` inside the answer | unchanged |
+
+A save runs the existing scheduler in the background (light pass, then the deep pass when memory
+debt says it is due), so the deep pass keeps its learned schedule. One save per user runs at a time; a
+trigger that fires during a save is picked up by the next check. Small leftovers (under ~200 tokens,
+such as "thanks!") wait until they grow or the next session starts.
+
+Settings: `AGENT_MEMORY_SAVE_MODE` = `batched` (default), `every_reply` (today's behaviour, server-side)
+or `manual`; `AGENT_MEMORY_SAVE_AFTER_EXCHANGES=8`, `AGENT_MEMORY_SAVE_AFTER_TOKENS=3000`,
+`AGENT_MEMORY_SAVE_IDLE_SECONDS=300`, `AGENT_MEMORY_SAVE_MIN_TOKENS=200`.
+
+### Why batching does not hurt answers
+
+- The chat being saved is already in the prompt, so nothing is lost while its turns wait.
+- Extraction that sees several exchanges at once has the whole arc ("moving to Pune… actually
+  Bangalore") instead of fragments, so it writes fewer notes that later need correcting.
+- Facts the user explicitly asks to keep are saved at once.
+
+The cost: a fact from chat A is searchable from chat B only after chat A is saved, which happens at the
+latest when the user sends a message in chat B (the switched-chats trigger), so in practice before B's
+next answer after that. Explicit "remember that…" facts are available everywhere at once.
+
+### Data model
+
+`processed_sessions` gains `upto_idx`, the last turn index the light pass read (schema v7; the column is
+added on open). Today the marker is the time the save finished, so a turn logged *while* a background
+save runs would be skipped for good. With batching, that becomes likely, so the fix is part of this
+change. Rows from before the change keep working through their timestamp until their next save.
+
+### API
+
+- `MessageResult` gains `memory`: `{unsaved_exchanges, unsaved_tokens, saving, job_id}`. `job_id` is set
+  when this reply started a save; poll `GET /v1/jobs/{id}` for its result (with its call meter).
+- `GET .../sessions/{id}` gains the same `memory` state, so a reopened chat shows it.
+- `POST .../sessions/{id}/end` stays the "save now" call; nothing is removed.
+
+### Effect
+
+| | Today | Proposed |
+|---|---|---|
+| Calls while you wait | 2–4 on the main model (worst 5) | 1–2: answer (main) + grounding (small) |
+| Background calls | 1 light pass per reply | about 1 per 8 exchanges, or 1 per chat left idle |
+| Prompt | skills index | + ~500 cached tokens of built-in skill text |
+
+Evaluation note: the `ours` system answers through the same path, so its numbers will reflect one
+search round and a small-model grounding check. Earlier results (5 questions) used two rounds and the
+main model.
+
+### Risks
+
+| Risk | Mitigation |
+|---|---|
+| A multi-hop question needed a second search | Measured with the call meter and the eval's multi-hop questions; `AGENT_MEMORY_MAX_TOOL_ROUNDS=2` restores it |
+| The small model is a weaker grounding judge | It checks one claim against its cited turns, a narrow task; `AGENT_MEMORY_SMALL_MODEL` can be set to the main model |
+| A save fails in the background | Turns stay unsaved and the next trigger retries; the console shows "Memory update failed" with the reason |
+| Server stops mid-save | Nothing is half-written (one transaction per session); the start-up sweep picks it up |
+
+### Tests (all offline, no API spend)
+
+Saver triggers (count, tokens, idle, switch, start-up, manual), one save per user, turns logged during a
+save are saved next time, the small model is used for `ground` only, built-in skills inlined and
+`load_skill` hidden without learned skills, one tool round; console: pending pill, Save now, demo
+profile unchanged.
