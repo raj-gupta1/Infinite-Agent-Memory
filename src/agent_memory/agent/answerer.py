@@ -26,7 +26,7 @@ from ..meter import CallMeter, metered
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
-from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
+from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_in_full, skills_index
 from .provenance import apply_grounding, assemble, check_segments, checkable, grounding_request, segments_payload
 from .compaction import Compactor, SessionContext
 from .tools import MemoryTools, history_messages
@@ -99,9 +99,13 @@ class MemoryAgent:
         learned = [k for k in skills if not k.is_global]
         instructions = ANSWER_INSTRUCTIONS
         if global_skills:  # global skills change only on deploy: they belong to the frozen first block
-            instructions += "\n\nSkills index:\n" + skills_index(global_skills)
+            if self.settings.inline_skills:  # in full: no load_skill round, and cached with the instructions
+                instructions += "\n\nBuilt-in skills:\n\n" + skills_in_full(global_skills)
+            else:
+                instructions += "\n\nSkills index:\n" + skills_index(global_skills)
+        loadable = learned if self.settings.inline_skills else skills  # load_skill is offered only for these
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            session_ids if current_turn else set(), skills, trace=trace)
+                            session_ids if current_turn else set(), loadable, trace=trace)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
         injected = injected_block(self.store, user_id, learned)
@@ -196,6 +200,7 @@ class MemoryAgent:
             result = self.llm.structured(
                 route="ground", instructions=GROUND_INSTRUCTIONS, user_content=grounding_request(segments, turn_text, turn_dates),
                 schema=GROUND_SCHEMA, effort="low", payload=segments_payload(segments, turn_text),
+                model=self.settings.resolved_small_model(),  # a narrow check: the small model is enough
             )
         except LLMError as exc:
             return {"status": "error", "error": str(exc)}

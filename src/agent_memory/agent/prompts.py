@@ -28,8 +28,9 @@ exactly these segments joined together. Mark each segment:
 Every fact about the past must be in a memory segment with its citation; a memory segment that cannot be
 cited, or a past fact hidden in a general segment, is removed before the user sees the reply.
 
-Skills are procedures for kinds of requests. The skills index lists them by name with when to use each; when
-one applies, call load_skill to read it before answering, and follow it. If the evidence does not show the
+Skills are procedures for kinds of requests. Built-in skills are given in full below: when one applies,
+follow it. Skills listed only by name with when to use each (an index) must be read with load_skill before you
+follow them. If the evidence does not show the
 answer, say you don't know or don't remember instead of guessing, and set abstain to true. When something
 changed over time, give the latest state unless the question asks about the past, and use the turn dates to
 reason about when things happened. When notes are marked as conflicting, do not pick one: give both versions
@@ -145,6 +146,11 @@ LOAD_SKILL_TOOL = {
 def skills_index(skills: list) -> str:
     """One line per skill: the only part the model sees until it loads one."""
     return "\n".join(f"- {s.name}: {s.description}" for s in skills)
+
+
+def skills_in_full(skills: list) -> str:
+    """Whole skills, for the frozen instructions: no load_skill round needed."""
+    return "\n\n".join(f"### {s.name}\nUse when: {s.description}\n\n{s.body.strip()}" for s in skills)
 
 COMPACT_INSTRUCTIONS = """You compact the earlier part of a live conversation so it can continue within the
 context limit. The assistant will read your briefing instead of those turns, so keep everything needed to
