@@ -58,7 +58,7 @@ class Retriever:
             self.index.sync(user_id)
             qvec = self.index.embed_query(query)
             for kind, k in (("note", s.notes_k), ("turn", s.turns_k), ("page", s.pages_k)):
-                out[kind].append(("vector", [item for item, _ in self.index.search(user_id, kind, qvec, k)]))
+                out[kind].append(("vector", [item for item, _ in self.index.search(user_id, kind, qvec, k, s.vector_floor)]))
         return out, relations
 
     def search(self, user_id: str, query: str, *, budget_tokens: int | None = None,
@@ -66,7 +66,8 @@ class Retriever:
         s = self.settings
         budget = budget_tokens if budget_tokens is not None else s.evidence_budget_tokens
         exclude = exclude_turn_ids or set()
-        with trace.span("signals", "Search signals", mode=s.retrieval, graph=s.graph) as out:
+        with trace.span("signals", "Search signals", mode=s.retrieval, graph=s.graph, query=query,
+                        vector_floor=s.vector_floor if self.index is not None else None) as out:
             labelled, relations = self._rankings(user_id, query)
             out["rankings"] = {kind: [{"signal": sig, "ids": ids} for sig, ids in lists] for kind, lists in labelled.items()}
             out["relations"] = [{"id": r.id, "text": r.render(), "note_id": r.note_id} for r in relations]

@@ -103,6 +103,16 @@ class Settings:
     # in full, so the model never spends a round loading them; learned skills stay
     # an index with load_skill.
     inline_skills: bool = True
+    # Topic threads (agent/threads.py): once a live chat passes threads_min_tokens,
+    # each message is routed to a thread by comparing its embedding with each
+    # thread's centroid (no LLM call), and only the current thread goes into the
+    # prompt verbatim; other threads are one-line stubs (open_thread shows one).
+    # Routing is conservative: when unsure it continues the current thread.
+    threads: bool = True
+    threads_min_tokens: int = 2000
+    thread_new_below: float = 0.20  # similar to no thread above this -> new thread
+    thread_return_above: float = 0.40  # an earlier thread this similar ...
+    thread_return_margin: float = 0.10  # ... and this much closer than the current one -> go back to it
 
     # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
     retrieval: str = "hybrid"
@@ -115,6 +125,9 @@ class Settings:
     graph: bool = True
     graph_hops: int = 2
     graph_relations_k: int = 20
+    # Vector hits less similar than this are dropped, so small talk can retrieve
+    # nothing instead of the top-k of everything (BM25 and graph hits are kept).
+    vector_floor: float = 0.20
 
     # Procedural memory (skills). Built-in skills are seeded from skills_dir;
     # learned skills must pass the gate: "replay" (A/B on the user's past
@@ -181,6 +194,12 @@ class Settings:
             verify_claims=e("AGENT_MEMORY_VERIFY_CLAIMS", "1").lower() not in ("0", "false", "no"),
             small_model=e("AGENT_MEMORY_SMALL_MODEL", ""),
             inline_skills=e("AGENT_MEMORY_INLINE_SKILLS", "1").lower() not in ("0", "false", "no"),
+            threads=e("AGENT_MEMORY_THREADS", "1").lower() not in ("0", "false", "no"),
+            threads_min_tokens=_env_int("AGENT_MEMORY_THREADS_MIN_TOKENS", 2000),
+            thread_new_below=_env_float("AGENT_MEMORY_THREAD_NEW_BELOW", 0.20),
+            thread_return_above=_env_float("AGENT_MEMORY_THREAD_RETURN_ABOVE", 0.40),
+            thread_return_margin=_env_float("AGENT_MEMORY_THREAD_RETURN_MARGIN", 0.10),
+            vector_floor=_env_float("AGENT_MEMORY_VECTOR_FLOOR", 0.20),
             retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),
             embedder=e("AGENT_MEMORY_EMBEDDER", ""),
             embedding_model=e("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
