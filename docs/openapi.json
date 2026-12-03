@@ -4193,6 +4193,21 @@
             ],
             "title": "Estimate",
             "description": "rough input tokens for running both passes now, and the per-pass token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra"
+          },
+          "batches": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Batches",
+            "description": "scheduled deep passes sent to the Batch API (AGENT_MEMORY_DEEP_BATCH_API), newest first: status submitted, applying, applied or failed"
+          },
+          "batch_api": {
+            "type": "boolean",
+            "title": "Batch Api",
+            "description": "whether scheduled deep passes go through the Batch API",
+            "default": false
           }
         },
         "type": "object",
