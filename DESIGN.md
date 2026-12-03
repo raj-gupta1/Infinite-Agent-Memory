@@ -12,6 +12,9 @@ what was actually said.
 
 ![Architecture](docs/agent-memory-architecture.svg)
 
+Dashed blue boxes are proposed and not built yet: batched saving and a leaner answer, described in
+[section 8](#8-proposed-batched-saving-and-a-leaner-answer-awaiting-approval). Everything else is built.
+
 The design follows the four-layer memory hierarchy from Anthropic's research post
 [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). It adds a
 **Dreaming agent**: an offline job that maintains the layers between sessions. Everything lives in one SQLite
@@ -288,42 +291,17 @@ previous step, shows each saving as it lands.
 
 ### The new flow
 
-Highlighted boxes change; everything else works as it does today.
+The proposal is drawn into the architecture diagram of [section 2](#2-architecture), as the dashed blue
+boxes: built-in skills in full in the context window, at most one extra search, the grounding check on a
+small model, and the **memory saver** that replaces the old "session end, nightly, or every N sessions"
+trigger.
 
-```mermaid
-flowchart TB
-  MSG["User message"] --> LOG["Log turn (transcripts, append-only)"]
+![Architecture with the proposal](docs/agent-memory-architecture.svg)
 
-  subgraph WAIT["While you wait: 1–2 model calls (today 2–4)"]
-    direction TB
-    LOG --> RET["Retrieve: BM25 + vectors + graph, fused<br/>(1 embedding request, cached)"]
-    RET --> PROMPT["Prompt, stable prefix first:<br/>instructions + built-in skills IN FULL (cached)<br/>+ learned-skills index + injected context<br/>+ session + evidence"]
-    PROMPT --> ANS(["Answer, main model<br/>AT MOST 1 extra memory_search round<br/>load_skill only for learned skills"])
-    ANS --> CHECK["Structural check (code)"]
-    CHECK --> GROUND(["Grounding check, SMALL MODEL"])
-    GROUND --> REPLY["Reply + call meter"]
-  end
-
-  ANS -.->|"'remember that…': memory_write, saved at once"| NOTES[("Memory notes")]
-  REPLY --> SAVER{"MEMORY SAVER (code, no model):<br/>unsaved exchanges and tokens per chat"}
-
-  subgraph BG["Background: nobody waits"]
-    direction TB
-    SAVER -->|"8 exchanges or ~3,000 tokens"| LIGHT
-    IDLE["IDLE 5 MIN (sweep every 60 s)"] --> LIGHT
-    SWITCH["MESSAGE IN ANOTHER CHAT:<br/>saves the chat you left"] --> LIGHT
-    NOW["SAVE NOW button or API;<br/>demo profile: every reply"] --> LIGHT
-    START["SERVER START: leftovers"] --> LIGHT
-    LIGHT(["Light pass, main model:<br/>1 CALL PER BATCH, one save per user at a time,<br/>reads only turns after the LAST TURN SAVED"])
-    LIGHT --> NOTES
-    LIGHT --> SCHED{"Scheduler: memory debt<br/>vs learned threshold"}
-    SCHED -->|"due"| DEEP(["Deep pass: verify, pages,<br/>skills, injected context"])
-    LIGHT --> IDX["Index new notes"]
-  end
-
-  classDef changed fill:#e8ecfb,stroke:#2f48c4,stroke-width:2px,color:#141922
-  class PROMPT,ANS,GROUND,SAVER,IDLE,SWITCH,NOW,START,LIGHT changed
-```
+Per message: log the turn → retrieve → prompt → answer (1 call, +1 only when it searches again) →
+structural check (code) → grounding check (1 small-model call) → reply. Then the memory saver, in plain
+code, counts the chat's unsaved exchanges and tokens; when a trigger fires, one light pass saves the whole
+batch in the background, and the scheduler runs the deep pass when memory debt is due.
 
 ### What changes
 
