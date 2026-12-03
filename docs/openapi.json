@@ -1948,6 +1948,81 @@
         }
       }
     },
+    "/v1/users/{user_id}/storylines": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Storylines and their episodes",
+        "description": "Each topic thread of a session is an episode (titled by the light pass); the deep pass\nlinks episodes on the same topic across sessions into storylines, and wiki pages tell\nan entity's history storyline by storyline.",
+        "operationId": "storylines_v1_users__user_id__storylines_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorylineList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/users/{user_id}/core": {
       "get": {
         "tags": [
@@ -4298,6 +4373,63 @@
         "title": "Entity",
         "description": "A node of the memory graph: a person, pet, place, project or thing."
       },
+      "EpisodeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "E1, E2, ..."
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "thread": {
+            "type": "string",
+            "title": "Thread",
+            "description": "the topic thread of the session it covers (T1 when the chat never split)"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "named by the light pass, in the call that extracts the notes"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "note_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Note Ids",
+            "description": "active notes extracted from its turns"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "thread",
+          "title",
+          "date",
+          "note_ids",
+          "turns"
+        ],
+        "title": "EpisodeOut"
+      },
       "EvalRequest": {
         "properties": {
           "config": {
@@ -5563,6 +5695,70 @@
           "answers"
         ],
         "title": "Stats"
+      },
+      "StorylineList": {
+        "properties": {
+          "storylines": {
+            "items": {
+              "$ref": "#/components/schemas/StorylineOut"
+            },
+            "type": "array",
+            "title": "Storylines",
+            "description": "most episodes first"
+          },
+          "unlinked": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeOut"
+            },
+            "type": "array",
+            "title": "Unlinked",
+            "description": "episodes the next deep pass will link, or with nothing remembered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storylines",
+          "unlinked"
+        ],
+        "title": "StorylineList",
+        "description": "Episodes on the same topic across sessions, linked by the deep pass (no model call)."
+      },
+      "StorylineOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "S1, S2, ..."
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "the title of its first episode"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Entities"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeOut"
+            },
+            "type": "array",
+            "title": "Episodes",
+            "description": "oldest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "entities",
+          "episodes"
+        ],
+        "title": "StorylineOut"
       },
       "ThreadState": {
         "properties": {

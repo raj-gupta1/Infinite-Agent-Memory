@@ -113,6 +113,13 @@ class Settings:
     thread_new_below: float = 0.20  # similar to no thread above this -> new thread
     thread_return_above: float = 0.40  # an earlier thread this similar ...
     thread_return_margin: float = 0.10  # ... and this much closer than the current one -> go back to it
+    # Storylines (dreaming/storylines.py): each thread of a session is an episode
+    # (titled by the light pass, no extra call); the deep pass links episodes on the
+    # same topic across sessions into storylines by embedding similarity (no LLM
+    # call), and wiki pages tell an entity's history storyline by storyline.
+    storylines: bool = True
+    storyline_link_above: float = 0.55  # an episode this similar to a storyline joins it ...
+    storyline_shared_entity: float = 0.40  # ... or this similar, when they share an entity
 
     # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
     retrieval: str = "hybrid"
@@ -199,6 +206,9 @@ class Settings:
             thread_new_below=_env_float("AGENT_MEMORY_THREAD_NEW_BELOW", 0.20),
             thread_return_above=_env_float("AGENT_MEMORY_THREAD_RETURN_ABOVE", 0.40),
             thread_return_margin=_env_float("AGENT_MEMORY_THREAD_RETURN_MARGIN", 0.10),
+            storylines=e("AGENT_MEMORY_STORYLINES", "1").lower() not in ("0", "false", "no"),
+            storyline_link_above=_env_float("AGENT_MEMORY_STORYLINE_LINK_ABOVE", 0.55),
+            storyline_shared_entity=_env_float("AGENT_MEMORY_STORYLINE_SHARED_ENTITY", 0.40),
             vector_floor=_env_float("AGENT_MEMORY_VECTOR_FLOOR", 0.20),
             retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),
             embedder=e("AGENT_MEMORY_EMBEDDER", ""),

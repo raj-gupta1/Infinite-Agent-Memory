@@ -58,7 +58,12 @@ follow links between people, places and things across sessions. Subject and obje
 "user" for the user. When the object is a value rather than an entity (a date, a number, an amount), set
 object_is_entity to false. Predicates are short snake_case phrases such as has_daughter, works_at or
 launch_date. To record that two names mean the same entity (a nickname, "my mom" and her name), use the
-predicate same_as. Leave relations empty when the note is not about a relationship or attribute."""
+predicate same_as. Leave relations empty when the note is not about a relationship or attribute.
+
+Also name the episode: what this session was about, as a short title of 3 to 8 words ("Planning the Goa
+beach trip", "Fixing the Python ImportError"). When the turns are grouped by topic, give one episode per
+topic, with its topic id (T1, T2, ...); otherwise one episode, T1. Episodes about the same thing in different
+sessions are later linked into one storyline, so name the topic plainly rather than the session's mood."""
 
 RELATION_SCHEMA = {
     "type": "object",
@@ -89,10 +94,21 @@ OPERATION_SCHEMA = {
     "additionalProperties": False,
 }
 
+EPISODE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "topic": {"type": "string", "description": "T1, T2, ... as the turns are grouped; T1 when they are not"},
+        "title": {"type": "string", "description": "3 to 8 words: what this topic of the session was about"},
+    },
+    "required": ["topic", "title"],
+    "additionalProperties": False,
+}
+
 EXTRACT_SCHEMA = {
     "type": "object",
-    "properties": {"operations": {"type": "array", "items": OPERATION_SCHEMA}},
-    "required": ["operations"],
+    "properties": {"operations": {"type": "array", "items": OPERATION_SCHEMA},
+                   "episodes": {"type": "array", "items": EPISODE_SCHEMA}},
+    "required": ["operations", "episodes"],
     "additionalProperties": False,
 }
 
@@ -138,8 +154,10 @@ order. After every statement, cite the note ids it rests on in square brackets, 
 listed under that entity. When a note was superseded, keep its history short ("planned for Feb 28 [N3], moved
 to Mar 15 [N9]"). When notes are marked as conflicting with each other, do not choose between them: write one
 line that starts with "CONFLICT:" and gives both versions with their dates and note ids, so the reader asks
-instead of guessing. Keep each page under 300 words. Return one page per entity, with the entity name exactly
-as given."""
+instead of guessing. When storylines are listed (the same topic coming back across sessions, each episode with
+the note ids it holds), tell the history storyline by storyline: one short paragraph per storyline, its
+episodes in date order, so a topic that returned reads as one story; then anything else in date order. Keep
+each page under 300 words. Return one page per entity, with the entity name exactly as given."""
 
 PAGE_SCHEMA = {
     "type": "object",

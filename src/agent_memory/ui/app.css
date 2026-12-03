@@ -333,6 +333,9 @@ svg .node text { fill: var(--text); font-size: 11.5px; pointer-events: none; }
 .topic-divider { margin: 14px auto 6px; }
 .topic-divider .line { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--accent); font-size: 12.5px; font-weight: 600; }
 .topic-divider .line::before, .topic-divider .line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.episodes { list-style: none; margin: 8px 0 0; padding: 0; }
+.episodes li { padding: 6px 0; border-top: 1px solid var(--border); line-height: 1.7; }
+.episodes li:first-child { border-top: 0; }
 .end-divider { text-align: center; color: var(--muted); font-size: 12.5px; margin: 12px auto; }
 
 /* ------------------------------------------------ flow diagram (connected stages) */

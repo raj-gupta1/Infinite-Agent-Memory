@@ -405,3 +405,36 @@ def test_demo_evaluation_is_a_free_practice_run(browser, site):
     page.wait_for_timeout(1800)
     assert "Accuracy" in page.inner_text("#view-eval")
     done(page)
+
+
+def test_memory_shows_storylines_across_chats(browser, site):
+    """Episodes on the same topic in different chats are linked into one storyline, listed on the
+    Memory page with their dates, titles and notes."""
+    import urllib.request
+
+    api = site["base"].replace("/ui/", "/v1")
+
+    def post(path, body):
+        req = urllib.request.Request(api + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+
+    def chat(sid, date, messages):
+        return {"session_id": sid, "user_id": "me", "started_at": f"{date}T09:00:00",
+                "turns": [t for m in messages for t in ({"role": "user", "content": m}, {"role": "assistant", "content": "Okay."})]}
+
+    post("/ingest", {"sessions": [
+        chat("st1", "2026-03-02", ["We are planning a Goa beach trip in December with flights from Pune."]),
+        chat("st2", "2026-04-10", ["My Python script crashes with an ImportError traceback for the requests module."]),
+        chat("st3", "2026-05-20", ["For the Goa beach trip we booked a hotel near the beach with a pool."])]})
+    post("/users/me/dream", {"mode": "deep"})
+    page = open_page(browser, site, path="#/memory")
+    page.click(".tabs button:has-text('Storylines')")
+    trip = page.wait_for_selector(".storyline:has(.episode:has-text('st1 T1'))", timeout=15000)
+    episodes = trip.eval_on_selector_all(".episode", "e => e.map(x => x.textContent)")
+    # oldest first (the profile's other Goa chats, from earlier tests, may follow)
+    assert [e[:10] for e in episodes[:2]] == ["2026-03-02", "2026-05-20"] and "st3 T1" in episodes[1]
+    assert "st2" not in trip.inner_text()  # the Python chat is a storyline of its own
+    assert trip.query_selector(".chip") is not None  # each episode links its notes
+    done(page)

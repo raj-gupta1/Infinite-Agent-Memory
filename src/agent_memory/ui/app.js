@@ -265,7 +265,7 @@ const FLOWS = {
     { label: 'Schedule', steps: ['schedule', 'adapt'], desc: 'Memory debt against the learned threshold decides which passes run.' },
     { label: 'Extract', steps: ['light', 'extract', 'light_done'], desc: 'Light pass: notes and graph relations from each new session, checked by code.' },
     { label: 'Verify', steps: ['deep', 'verify_notes', 'verify', 'deep_submitted', 'deep_waiting', 'verify_batch'], desc: 'Deep pass: unconfirmed notes checked against the transcript, ten per call (scheduled passes can go through the Batch API).' },
-    { label: 'Pages', steps: ['pages'], desc: 'Wiki pages rebuilt for entities whose notes changed.' },
+    { label: 'Pages', steps: ['storylines', 'links', 'pages'], desc: 'Episodes linked into storylines across sessions (no model call), then wiki pages rebuilt for entities whose notes or storylines changed.' },
     { label: 'Skills', steps: ['skills'], desc: 'Skills learned from rules and preferences, behind a gate.' },
     { label: 'Injected', steps: ['core', 'deep_done'], desc: 'The briefing every prompt starts with, recompiled within its budget.' },
     { label: 'Index', steps: ['index'], desc: 'New notes and turns embedded for vector search.' },
@@ -495,7 +495,8 @@ function stepSummary(e) {
     case 'light_done': case 'deep_done': return statsLine(d.stats);
     case 'deep': return d.run_id + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '') + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
     case 'verify_notes': return countBy(d.notes, (n) => n.verdict || 'error');
-    case 'verify': case 'pages': case 'skills': case 'core':
+    case 'links': return `${plural(d.links.length, 'episode')}: ` + countBy(d.links, (l) => l.link);
+    case 'verify': case 'storylines': case 'pages': case 'skills': case 'core':
       return (Object.entries(d.changes || {}).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ') || 'no changes') + (d.version ? ` · injected context v${d.version}` : '') + (d.errors?.length ? ` · ${d.errors.length} errors` : '');
     case 'index': return Object.keys(d.embedded || {}).length ? `embedded ${Object.entries(d.embedded).map(([k, v]) => `${v} ${k}s`).join(', ')}` : 'up to date';
     case 'adapt': return `threshold ${d.before} → ${d.after}` + (d.correction_rate != null ? ` (correction rate ${(d.correction_rate * 100).toFixed(0)}%)` : '');
@@ -580,7 +581,8 @@ function stepDetail(e) {
       d.rejected.length ? [h('div', { class: 'label' }, 'Rejected by staging (plain code):'), table(['reason', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || '']))] : null];
     case 'verify_notes': return table(['note', 'text', 'verdict'], d.notes.map((n) => [noteChip(n.note_id), n.text,
       n.error ? h('span', { class: 'tag bad' }, n.error) : [h('span', { class: `tag ${n.verdict === 'supported' ? 'good' : 'bad'}` }, n.verdict), n.corrected_text ? ` → ${n.corrected_text}` : '']]));
-    case 'verify': case 'pages': case 'skills': case 'core': return [kv([['changes', JSON.stringify(d.changes)], ['errors', (d.errors || []).join('; ')]]),
+    case 'links': return `${plural(d.links.length, 'episode')}: ` + countBy(d.links, (l) => l.link);
+    case 'verify': case 'storylines': case 'pages': case 'skills': case 'core': return [kv([['changes', JSON.stringify(d.changes)], ['errors', (d.errors || []).join('; ')]]),
       (d.rejected || []).length ? table(['rejected', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || ''])) : null,
       d.body ? [h('div', { class: 'label' }, `Injected context v${d.version}:`), pre(d.body)] : null];
     case 'light_done': case 'deep_done': return pre(JSON.stringify(d.stats, null, 2));
@@ -1474,7 +1476,7 @@ async function runDemoStep(i) {
 
 async function renderMemory() {
   const page = $('#view-memory');
-  const tabs = [['core', 'Injected context'], ['notes', 'Notes'], ['graph', 'Graph'], ['pages', 'Pages'], ['skills', 'Skills']];
+  const tabs = [['core', 'Injected context'], ['notes', 'Notes'], ['graph', 'Graph'], ['pages', 'Pages'], ['storylines', 'Storylines'], ['skills', 'Skills']];
   const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   const stats = h('span', { class: 'muted small' });
   page.replaceChildren(h('div', { class: 'page-inner' },
@@ -1484,7 +1486,7 @@ async function renderMemory() {
   try {
     const s = await api(userPath('/stats'));
     stats.textContent = `${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${plural(s.notes, 'note')} · ${plural(s.pages, 'page')} · ${plural(s.answers, 'answer')}`;
-    const view = { core: memCore, notes: memNotes, graph: memGraph, pages: memPages, skills: memSkills }[state.memTab];
+    const view = { core: memCore, notes: memNotes, graph: memGraph, pages: memPages, storylines: memStorylines, skills: memSkills }[state.memTab];
     body.replaceChildren(...nodes(await view()));
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
@@ -1580,6 +1582,24 @@ async function memPages() {
   if (!pages.length) return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No pages yet. The deep pass writes one page per entity with two or more notes.'));
   return pages.map((p) => h('div', { class: 'card' }, h('h3', null, p.title), h('div', { class: 'muted small' }, `version ${p.version} · ${fmtTime(p.updated_at)} · from `, p.source_note_ids.map((id) => noteChip(id))),
     h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '8px' } }, linkNotes(p.body))));
+}
+
+/* Episodes (one per topic of a session) linked across sessions into storylines by the deep pass. */
+async function memStorylines() {
+  const d = await api(userPath('/storylines'));
+  const episode = (e) => h('li', { class: 'episode', 'data-episode': e.id },
+    h('span', { class: 'mono muted' }, `${(e.date || '').slice(0, 10) || 'undated'} · ${e.id} `), e.title || '(untitled)',
+    h('span', { class: 'muted small' }, ` · ${e.session_id} ${e.thread} · `), e.note_ids.length ? e.note_ids.map((id) => noteChip(id)) : h('span', { class: 'muted small' }, 'no notes'));
+  if (!d.storylines.length && !d.unlinked.length) {
+    return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No episodes yet. The light pass records one per topic of each chat (in the same call that extracts notes); the deep pass links episodes on the same topic across chats into storylines.'));
+  }
+  return [h('p', { class: 'muted' }, 'Each topic of a chat is an episode, named by the light pass. The deep pass links episodes on the same topic across chats by embedding similarity (no model call), so a topic that comes back reads as one story on its wiki page.'),
+    ...d.storylines.map((st) => h('div', { class: 'card storyline', 'data-storyline': st.id },
+      h('h3', null, `${st.id} · ${st.title}`, ' ', h('span', { class: 'tag' }, plural(st.episodes.length, 'episode'))),
+      st.entities.length ? h('div', { class: 'muted small' }, `entities: ${st.entities.join(', ')}`) : null,
+      h('ul', { class: 'episodes' }, st.episodes.map(episode)))),
+    d.unlinked.length ? h('div', { class: 'card' }, h('h3', null, 'Not in a storyline'),
+      h('p', { class: 'muted small' }, 'Linked by the next deep pass, or nothing from them was remembered.'), h('ul', { class: 'episodes' }, d.unlinked.map(episode))) : null];
 }
 
 function linkNotes(text) {
