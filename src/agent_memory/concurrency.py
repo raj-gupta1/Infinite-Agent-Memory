@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypeVar
@@ -16,5 +17,8 @@ def parallel_map(fn: Callable[[T], R], items: Iterable[T], workers: int) -> list
     items = list(items)
     if workers <= 1 or len(items) <= 1:
         return [fn(item) for item in items]
+    # Each task runs in its own copy of the caller's context, so open call meters
+    # (meter.py) see the requests made in worker threads.
+    contexts = [contextvars.copy_context() for _ in items]
     with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
-        return list(pool.map(fn, items))
+        return list(pool.map(lambda ctx, item: ctx.run(fn, item), contexts, items))

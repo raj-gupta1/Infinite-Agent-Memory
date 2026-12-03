@@ -19,7 +19,8 @@ def require_session(system: MemorySystem, user_id: str, session_id: str) -> Sess
 
 def answer_out(answer: Answer) -> AnswerOut:
     return AnswerOut(id=answer.id, answer=answer.answer, abstained=answer.abstained, claims=answer.claims,
-                     removed=answer.rejected_claims, evidence_turn_ids=answer.evidence_turn_ids)
+                     removed=answer.rejected_claims, evidence_turn_ids=answer.evidence_turn_ids,
+                     meter=answer.meter)
 
 
 def compaction_state(system: MemorySystem, session_id: str) -> CompactionState | None:

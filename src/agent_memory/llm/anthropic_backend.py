@@ -99,10 +99,10 @@ class AnthropicLLM:
             for k, v in usage.items():
                 total[k] += v
             if response.stop_reason == "refusal":
-                self.usage_log.add(route, usage)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
                 raise RefusalError(f"{route}: model declined ({getattr(response, 'stop_details', None)})")
             if response.stop_reason == "max_tokens":
-                self.usage_log.add(route, usage)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
                 raise LLMError(f"{route}: hit max_tokens before finishing")
             if response.stop_reason == "tool_use" and tools and tool_handler and rounds < max_tool_rounds:
                 rounds += 1
@@ -120,7 +120,7 @@ class AnthropicLLM:
                     tool_calls.append({"name": block.name, "input": dict(block.input)})
                 messages.append({"role": "user", "content": results})
                 continue
-            self.usage_log.add(route, dict(total))
+            self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
             text = _first_text(response.content)
             try:
                 data = json.loads(text)

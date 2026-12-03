@@ -267,6 +267,7 @@ const FLOWS = {
     { label: 'Skills', steps: ['skills'], desc: 'Skills learned from rules and preferences, behind a gate.' },
     { label: 'Injected', steps: ['core', 'deep_done'], desc: 'The briefing every prompt starts with, recompiled within its budget.' },
     { label: 'Index', steps: ['index'], desc: 'New notes and turns embedded for vector search.' },
+    { label: 'Cost', steps: ['meter'], desc: 'Every model and embedding call this update made, with its tokens.' },
   ],
 };
 const DREAM_STEPS = new Set(FLOWS.dream.flatMap((s) => s.steps));
@@ -418,6 +419,33 @@ function usageText(u) {
   return parts.join(' · ');
 }
 
+/* Call meter: what an answer or a memory update cost. `requests` counts API requests
+   (each tool round is one), which is what is billed. */
+const ROUTE_NAMES = {
+  answer: 'Answer', ground: 'Grounding check', compact: 'Compaction', extract: 'Save to memory (extract notes)',
+  verify: 'Verify notes', page: 'Wiki page', core: 'Injected context', skill: 'Skill proposal', skill_judge: 'Skill A/B judge',
+};
+function kTokens(n) {
+  n = n || 0;
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+}
+function meterText(m) {
+  if (!m || m.requests == null) return '';
+  const calls = plural(m.requests, 'call');
+  return m.input_tokens || m.output_tokens ? `${calls} · ${kTokens(m.input_tokens)} in / ${kTokens(m.output_tokens)} out` : `${calls} · no tokens (offline)`;
+}
+function meterView(m) {
+  const rows = (m.calls || []).map((c) => [ROUTE_NAMES[c.route] || c.route, c.model || '',
+    c.requests, kTokens(c.input_tokens + c.cache_read_input_tokens + c.cache_creation_input_tokens),
+    kTokens(c.cache_read_input_tokens), kTokens(c.output_tokens)]);
+  if (m.embedding_requests) rows.push(['Embeddings', '', m.embedding_requests, kTokens(m.embedding_tokens), '', '']);
+  return [
+    rows.length ? table(['step', 'model', 'calls', 'in', 'cached', 'out'], rows) : h('p', { class: 'muted small' }, 'No model calls.'),
+    h('p', { class: 'muted small' }, `Total: ${meterText(m)}${m.cached_input_tokens ? ` (${kTokens(m.cached_input_tokens)} of the input from the prompt cache)` : ''}`
+      + (m.reasoning_tokens ? ` · ${kTokens(m.reasoning_tokens)} of the output was reasoning` : '')
+      + '. A step that searches memory again makes one more call, and each call resends the prompt.')];
+}
+
 function countBy(items, key) {
   const counts = {};
   for (const item of items || []) counts[key(item)] = (counts[key(item)] || 0) + 1;
@@ -430,7 +458,7 @@ function statsLine(s) {
   const line = keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
   const sum = s.summary;
   if (!sum) return line;
-  const extra = [sum.failures && plural(sum.failures, 'failure'), sum.tokens_used && `${sum.tokens_used.toLocaleString()} tokens`
+  const extra = [sum.model_requests && plural(sum.model_requests, 'model call'), sum.failures && plural(sum.failures, 'failure'), sum.tokens_used && `${sum.tokens_used.toLocaleString()} tokens`
     + (sum.token_budget ? ` of ${sum.token_budget.toLocaleString()}` : ''), sum.budget_exhausted && `budget reached, ${sum.skipped_for_budget} left for next run`].filter(Boolean);
   return extra.length ? `${line} · ${extra.join(' · ')}` : line;
 }
@@ -453,7 +481,9 @@ function stepSummary(e) {
     case 'model': return `${d.model} · ${plural((d.segments || []).length, 'segment')}${d.abstain ? ' · abstain' : ''} · ${plural(d.tool_calls || 0, 'tool call')} · ${usageText(d.usage)}`;
     case 'check': return `${plural(d.segments.length, 'segment')} · ${d.removed ? d.removed + ' removed' : 'all citations valid'}`;
     case 'ground': return d.status === 'off' ? 'off' : `${d.status}${d.error ? ': ' + d.error : ''} · ${(d.removed || []).length ? d.removed.length + ' removed' : 'nothing removed'}`;
-    case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · ${usageText(d.usage)}`;
+    case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · `
+      + (d.meter ? meterText(d.meter) : usageText(d.usage));
+    case 'meter': return meterText(d);
     case 'schedule': return d.signals ? `${d.policy}: debt ${d.signals.debt} vs threshold ${d.threshold} → light ${d.light ? 'yes' : 'no'}, deep ${d.deep ? 'yes' : 'no'}` : `deep ${d.deep ? 'yes' : 'no'}: ${d.reason}`;
     case 'light': return `${plural(d.pending_sessions.length, 'session')} to process` + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '')
       + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
@@ -532,7 +562,9 @@ function stepDetail(e) {
       (d.removed || []).length ? [h('div', { class: 'label' }, 'Removed:'), h('ul', null, d.removed.map((r) => h('li', null, r.text, h('div', { class: 'muted' }, r.reason))))] : null];
     case 'answer': return [pre(d.answer),
       d.claims.length ? table(['claim', 'cites'], d.claims.map((c) => [c.text, h('div', null, c.turn_ids.map((t) => turnChip(t)))])) : null,
-      d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null];
+      d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null,
+      d.meter ? [h('div', { class: 'label' }, 'Calls and tokens for this answer:'), meterView(d.meter)] : null];
+    case 'meter': return meterView(d);
     case 'logged': return kv([['turn', d.turn_id], ['answer record', d.answer_id], ['layer', d.layer]]);
     case 'schedule': return [kv([['policy', d.policy], ['threshold', d.threshold], ['decision', d.reason]]),
       d.signals ? table(['signal', 'value'], Object.entries(d.signals).filter(([k]) => k !== 'user_id').map(([k, v]) => [k.replaceAll('_', ' '), v])) : null];
@@ -819,7 +851,8 @@ async function openDocument(summary) {
 
 function fromTrace(t) {
   return { id: t.id, answer: t.answer, abstained: !!t.record?.abstained, claims: t.claims.map((c) => ({ text: c.text, turn_ids: c.turn_ids })),
-    removed: t.removed, sources: Object.fromEntries(t.claims.flatMap((c) => c.sources.map((s) => [s.id, s]))), pipeline: t.pipeline };
+    removed: t.removed, sources: Object.fromEntries(t.claims.flatMap((c) => c.sources.map((s) => [s.id, s]))), pipeline: t.pipeline,
+    meter: t.record?.meter };
 }
 
 function userTurn(text) {
@@ -853,6 +886,7 @@ function answerView(a, user = state.user) {
   for (const c of a.claims || []) c.turn_ids.forEach(num);
   const sources = h('div', { class: 'sources', hidden: true });
   const removed = h('div', { class: 'removed-list', hidden: true }, (a.removed || []).map((c) => h('div', { class: 'removed-item' }, h('s', null, c.text), h('span', { class: 'why' }, c.reason || 'no supporting turn'))));
+  const cost = a.meter?.requests != null ? h('div', { class: 'meter-list', hidden: true }, meterView(a.meter)) : null;
   const loadSources = async () => {
     if (sources.dataset.loaded) return;
     sources.dataset.loaded = '1';
@@ -880,8 +914,10 @@ function answerView(a, user = state.user) {
       refs.length ? h('button', { class: 'pill', onclick: () => { sources.hidden = !sources.hidden; loadSources(); } }, icon('book'), plural(refs.length, 'source')) : null,
       (a.removed || []).length ? h('button', { class: 'pill bad', onclick: () => { removed.hidden = !removed.hidden; } }, `${a.removed.length} removed by provenance check`) : null,
       h('button', { class: 'pill', onclick: showPipeline, title: 'Every step this answer went through' }, icon('flow'), 'Pipeline'),
+      cost ? h('button', { class: 'pill meter-pill', title: 'Model calls and tokens for this answer (what you waited for). Click for each step.',
+        onclick: () => { cost.hidden = !cost.hidden; } }, icon('chart'), meterText(a.meter)) : null,
       h('button', { class: 'pill', title: 'Copy', 'aria-label': 'Copy answer', onclick: () => { navigator.clipboard?.writeText(a.answer); toast('Copied'); } }, icon('copy'))),
-    sources, removed];
+    sources, removed, cost];
 }
 
 function newChat() {
@@ -963,8 +999,10 @@ function rememberAfterReply(sessionId, where, user = state.user) {
     const events = [];
     try {
       const r = await streamPost(userPath(`/sessions/${enc(sessionId)}/end/stream`, user), { dream: 'auto' }, (e) => events.push(e));
-      pill.replaceChildren(icon('brain'), memoryLine(r.runs));
-      pill.title = 'What memory learned from this exchange. Click to see the dreaming pipeline.';
+      const spent = (r.meter?.input_tokens || 0) + (r.meter?.output_tokens || 0);
+      const cost = r.meter?.requests ? ` · ${plural(r.meter.requests, 'call')}${spent ? `, ${kTokens(spent)} tokens` : ''}` : '';
+      pill.replaceChildren(icon('brain'), memoryLine(r.runs) + cost);
+      pill.title = `What memory learned from this exchange${cost ? `, and what the update cost (${meterText(r.meter)})` : ''}. Click to see the dreaming pipeline.`;
       pill.onclick = () => { setDrawer(true); $('#pipeline-title').textContent = 'Memory update'; drawerTimeline.showAll(events, 'memory updated'); };
     } catch (err) {
       pill.replaceChildren(icon('alert'), 'Memory update failed');

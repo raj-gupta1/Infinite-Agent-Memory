@@ -123,6 +123,8 @@ class AnswerOut(BaseModel):
     claims: list[Claim] = Field(description="facts about past interactions, each with its source turn ids")
     removed: list[Claim] = Field(description="statements the provenance check removed, with reasons")
     evidence_turn_ids: list[str]
+    meter: dict = Field(default_factory=dict, description="model and embedding requests and tokens made for this answer: "
+                        "`requests` counts API requests (tool rounds included), `calls` lists each step")
 
 
 class MessageResult(BaseModel):
@@ -249,6 +251,8 @@ class DreamResult(BaseModel):
     mode: str
     decision: dict | None = None
     runs: list[dict]
+    meter: dict = Field(default_factory=dict, description="model and embedding requests and tokens of this whole update "
+                        "(passes and vector index); each run also carries its own model calls in `calls`")
 
 
 class DreamRuns(BaseModel):

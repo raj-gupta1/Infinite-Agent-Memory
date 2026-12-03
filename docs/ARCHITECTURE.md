@@ -57,7 +57,7 @@ and the alternatives rejected: [LLM-CALLS.md](LLM-CALLS.md) and [CONTEXT-THREADS
 
 | Change | What it adds | Effect on the memory design |
 |---|---|---|
-| **Call meter** | Calls and tokens under every reply, split into answer and memory update; the counter counts API requests, including tool rounds | None: reporting only |
+| **Call meter** (built) | Calls and tokens under every reply, split into answer and memory update; the counter counts API requests, including tool rounds | None: reporting only. `meter.py` collects calls per answer or update through a context variable, which `parallel_map` copies into worker threads |
 | **Batched saving** | The light pass runs on a server-side trigger (8 unsaved exchanges or ~3,000 unsaved tokens, 5 minutes idle, switching chats, next session, "Save now") instead of after every reply. "Remember that…" still saves at once through `memory_write`. The demo profile keeps saving after every reply | **Dreaming cadence:** light pass per batch of exchanges, not per reply. Background calls drop from 1 per reply to about 1 per 8 exchanges |
 | **Leaner answer** | The 3 built-in skills (~500 tokens) move into the frozen instructions; at most 1 `memory_search` round; grounding on a small model, still a separate call | Answer path: 1–2 calls instead of 2–4. Provenance unchanged |
 | **Batched deep pass** | Verify 10 notes per call, pages up to 5 entities per call; scheduled runs through the OpenAI Batch API | Up to ~50 verify calls become up to ~5; scheduled runs at about half price |

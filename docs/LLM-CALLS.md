@@ -2,8 +2,8 @@
 
 How many model calls one chat message causes today, and the design chosen to
 cut them with the best cost-to-quality trade-off. Counts come from the code as
-of `development` at b9ec974. Status: **design, not built**; nothing here was
-measured with a paid run.
+of `development` at b9ec974. Status: the **call meter (3.5) is built**; the rest
+is design, not built. Nothing here was measured with a paid run.
 
 ## 1. What runs today
 
@@ -37,13 +37,11 @@ after each reply:
 So a normal message costs about **3–5 calls**, and the message that trips a
 deep pass can cost **dozens**, mostly `verify`.
 
-### Measurement gaps
+### Measurement (fixed by the call meter)
 
-- `UsageLog` adds **one "call" per `structured()` call**, so an answer with two
-  tool rounds (3 API requests) is counted as 1
-  ([openai_backend.py:157](../src/agent_memory/llm/openai_backend.py#L157)).
-- Per-answer traces hold usage, but only the demo profile's "How it works"
-  page shows them. The "You" profile has no per-message view.
+Before the meter, `UsageLog` added one "call" per `structured()` call, so an
+answer with two tool rounds (3 API requests) counted as 1, and only the demo
+profile's "How it works" page showed usage. Both are fixed: see 3.5.
 
 ## 2. The principle
 
@@ -132,12 +130,23 @@ No LLM call is added for topics, in any case.
 A batch that fails is retried as a batch; notes stay unconfirmed until it
 succeeds, as today with the token budget.
 
-### 3.5 Call meter
+### 3.5 Call meter (built)
 
-Every reply shows `2 calls · 9.8k in / 0.5k out`, split into *answer* (what
-you waited for) and *memory update* (background, when it ran), with a
-click-through to each call. The counter counts API requests, including tool
-rounds. It is built first, so every other change shows its saving.
+Every reply shows a pill such as `2 calls · 9.8k in / 0.5k out`; clicking it
+opens a table with each step (answer, grounding check, compaction,
+embeddings), its model, calls, input (and how much was cached) and output.
+The memory pill next to it adds what the background update cost
+(`Remembered: +1 note · 1 call, 3.1k tokens`), and the dreaming pipeline ends
+with a **Cost** stage. Reopened chats show the same numbers, because the meter
+is stored with each answer.
+
+How it works ([meter.py](../src/agent_memory/meter.py)): an answer, or a memory
+update, opens a meter; every backend reports each call to the open meters
+through `UsageLog.add`, with the number of API requests it made (tool rounds
+included); embedding backends report their requests; `parallel_map` copies the
+caller's context into worker threads, so parallel deep-pass steps are counted.
+The API returns it as `answer.meter` and as `meter` on dreaming results
+([API.md](API.md#responses-worth-knowing)). It costs no API calls.
 
 ## 4. Result
 
@@ -161,7 +170,7 @@ rounds. It is built first, so every other change shows its saving.
 
 ## 6. Build order
 
-1. **Call meter**, counting API requests. Free.
+1. **Call meter**, counting API requests. Free. **Done.**
 2. **Batched saving** (server-side triggers, "Save now", demo profile
    unchanged) and **built-in skills inlined + one search round**. Biggest
    saving for least risk.

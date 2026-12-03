@@ -3623,6 +3623,12 @@
             },
             "type": "array",
             "title": "Evidence Turn Ids"
+          },
+          "meter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Meter",
+            "description": "model and embedding requests and tokens made for this answer: `requests` counts API requests (tool rounds included), `calls` lists each step"
           }
         },
         "type": "object",
@@ -3987,6 +3993,12 @@
             },
             "type": "array",
             "title": "Runs"
+          },
+          "meter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Meter",
+            "description": "model and embedding requests and tokens of this whole update (passes and vector index); each run also carries its own model calls in `calls`"
           }
         },
         "type": "object",

@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from ..config import Settings, estimate_tokens
 from ..domain import Answer, Skill, Turn
 from ..llm import LLM, LLMError
+from ..meter import CallMeter, metered
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
@@ -65,7 +66,12 @@ class MemoryAgent:
         both are citable, and memory_write is offered. Pass a Trace with a
         sink to watch the pipeline as it runs; without one, the events are
         still recorded and stored with the answer."""
-        trace = trace if trace is not None else Trace()
+        with metered() as meter:  # every request made for this answer: compaction, embeddings, answer, grounding
+            return self._answer(user_id, question, now=now, history=history, current_turn=current_turn, save=save,
+                                skills=skills, trace=trace if trace is not None else Trace(), meter=meter)
+
+    def _answer(self, user_id: str, question: str, *, now: str | None, history: list[Turn] | None,
+                current_turn: Turn | None, save: bool, skills: list[Skill] | None, trace: Trace, meter: CallMeter) -> Answer:
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         full_history = history or []
         trace.emit("message", "Message received", user_id=user_id, question=question, now=now,
@@ -155,9 +161,10 @@ class MemoryAgent:
             usage[k] = usage.get(k, 0) + v
         answer = Answer(user_id=user_id, question=question, answer=text, claims=supported, abstained=abstained,
                         rejected_claims=rejected, evidence_turn_ids=sorted(evidence.turn_ids), asked_at=now,
-                        usage=usage)
+                        usage=usage, meter=meter.summary())
         trace.emit("answer", "Answer", answer=text, abstained=abstained,
-                   claims=[c.model_dump() for c in supported], removed=[c.model_dump() for c in rejected], usage=usage)
+                   claims=[c.model_dump() for c in supported], removed=[c.model_dump() for c in rejected], usage=usage,
+                   meter=answer.meter)
         if save:
             record = answer.model_dump()
             record.update({

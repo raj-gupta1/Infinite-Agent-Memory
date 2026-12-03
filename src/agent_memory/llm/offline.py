@@ -53,5 +53,5 @@ class OfflineLLM:
         if handler is None:
             raise LLMError(f"offline model has no behaviour for route {route!r}")
         data = handler(payload or {})
-        self.usage_log.add(route, {"input_tokens": 0, "output_tokens": 0})
+        self.usage_log.add(route, {"input_tokens": 0, "output_tokens": 0}, model="offline-stub")  # one simulated request
         return LLMResult(data=data, usage={}, model="offline-stub", stop_reason="end_turn")

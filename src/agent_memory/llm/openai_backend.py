@@ -135,11 +135,11 @@ class OpenAILLM:
             reason = getattr(details, "reason", None) if details else None
             refusals = _parts(output, "refusal")
             if refusals or reason == "content_filter":
-                self.usage_log.add(route, dict(total))
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
                 said = getattr(refusals[0], "refusal", None) if refusals else None
                 raise RefusalError(f"{route}: model declined ({said or reason})")
             if getattr(response, "status", None) == "incomplete":
-                self.usage_log.add(route, dict(total))
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
                 raise LLMError(f"{route}: response incomplete ({reason or 'unknown reason'}) before finishing")
             calls = [item for item in output if getattr(item, "type", None) == "function_call"]
             if calls and tools and tool_handler and rounds < max_tool_rounds:
@@ -154,7 +154,7 @@ class OpenAILLM:
                     tool_calls_log.append({"name": c.name, "input": args})
                     items.append({"type": "function_call_output", "call_id": c.call_id, "output": result})
                 continue
-            self.usage_log.add(route, dict(total))
+            self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or self.model)
             text = "".join(getattr(part, "text", "") for part in _parts(output, "output_text"))
             if not text:
                 raise LLMError(f"{route}: response had no content")
