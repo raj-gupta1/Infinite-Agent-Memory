@@ -14,6 +14,7 @@ Persistent, provenance-first memory for LLM agents:
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Dreaming agent explainer (open in a browser): [docs/dreaming-agent.html](docs/dreaming-agent.html)
+- Planned: [topic threads](docs/CONTEXT-THREADS.md) (keep unrelated turns out of the answer) and [LLM calls per message](docs/LLM-CALLS.md) (what runs, how to cut it)
 - Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge), [how many questions to run, and when](#evaluating-how-many-questions-and-when), current results in [docs/RESULTS.md](docs/RESULTS.md), next steps in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md)
 
 ## Run it locally
