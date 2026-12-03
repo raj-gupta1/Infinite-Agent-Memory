@@ -8,6 +8,7 @@ from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
 
 from ...app import MemorySystem
+from ...meter import metered
 from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..errors import NotFound
@@ -20,7 +21,7 @@ router = APIRouter(tags=["dreaming"])
 def dream_work(user_id: str, mode: str, trace: Trace | None = None,
                session_ids: list[str] | None = None) -> Callable[[MemorySystem], dict]:
     """One dreaming use case: `none`, `light`, `deep` (light then deep) or `auto` (the scheduler decides)."""
-    def work(system: MemorySystem) -> dict:
+    def run(system: MemorySystem) -> dict:
         if mode == "none":
             return {"user_id": user_id, "mode": "none", "decision": None, "runs": []}
         if mode == "auto":
@@ -32,6 +33,14 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None,
         else:
             runs = system.dream(user_id, deep=True, trace=trace)
         return {"user_id": user_id, "mode": mode, "decision": None, "runs": [r.as_dict() for r in runs]}
+
+    def work(system: MemorySystem) -> dict:
+        with metered() as meter:  # the whole memory update: passes and the vector index
+            out = run(system)
+        out["meter"] = meter.summary()
+        if trace is not None:
+            trace.emit("meter", "Calls and tokens", **out["meter"])
+        return out
     return work
 
 

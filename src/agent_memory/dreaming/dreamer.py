@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 from ..config import Settings
 from ..llm import LLM
+from ..meter import metered
 from ..storage import MemoryStore
 from ..tracing import NULL, Trace
 from .context import DreamContext, DreamStats
@@ -86,7 +87,7 @@ class Dreamer:
             steps.append(("core", "Recompile injected context", self.core.run))
             for name, title, step in steps:
                 before, rejected_before, errors_before = stats.counts(), len(stats.rejected), len(stats.errors)
-                with t.span(name, title) as out:
+                with t.span(name, title) as out, metered(stats.meter):  # also the skill gate's own calls
                     step(user_id, stats)
                     out["changes"] = stats.delta(before)
                     out["rejected"] = stats.rejected[rejected_before:]

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from ..config import Settings, estimate_tokens
 from ..domain import Note, Turn
 from ..llm import LLM, LLMResult
+from ..meter import CallMeter, metered
 from ..storage import MemoryStore
 from ..tracing import NULL, Trace
 
@@ -59,6 +60,7 @@ class DreamStats:
     budget_exhausted: bool = False
     rejected: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    meter: CallMeter = field(default_factory=CallMeter, repr=False)  # this run's model calls
 
     def reject(self, reason: str, op: dict) -> None:
         self.rejected.append({"reason": reason, "op": op.get("op"), "note_id": op.get("note_id"),
@@ -70,7 +72,8 @@ class DreamStats:
         return (self.corrected + self.unsupported) / self.checked if self.checked else None
 
     def as_dict(self) -> dict:
-        return {**self.__dict__, "summary": self.summary()}
+        fields = {k: v for k, v in self.__dict__.items() if k != "meter"}
+        return {**fields, "calls": self.meter.summary(), "summary": self.summary()}
 
     def counts(self) -> dict[str, int]:
         return {k: v for k, v in self.__dict__.items()
@@ -85,6 +88,7 @@ class DreamStats:
             "failures": len(self.errors), "rejected": len(self.rejected),
             "skipped_for_budget": self.skipped_for_budget, "budget_exhausted": self.budget_exhausted,
             "estimated_tokens": self.estimated_tokens, "tokens_used": self.tokens_used, "token_budget": self.token_budget,
+            "model_requests": self.meter.summary()["requests"],
             "core_version": self.core_version,
             "changes": {k: v for k, v in self.counts().items() if v and k not in ("skipped_for_budget", "core_version")},
         }
@@ -129,7 +133,8 @@ class DreamContext:
         estimate = estimate_tokens(instructions) + estimate_tokens(user_content)
         if not self.reserve(stats, estimate):
             return None
-        result = self.llm.structured(route=route, instructions=instructions, user_content=user_content, **kwargs)
+        with metered(stats.meter):
+            result = self.llm.structured(route=route, instructions=instructions, user_content=user_content, **kwargs)
         billed = usage_tokens(result.usage or {})
         if billed:
             with self._lock:
