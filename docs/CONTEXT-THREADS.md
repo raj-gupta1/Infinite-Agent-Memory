@@ -66,7 +66,7 @@ exchange, so it cannot stop a topic leaking into the *current* answer.
 Every turn gets a `thread_id`. A thread is a run of turns about one topic
 inside a session; a session can have several, and a thread can be resumed.
 Schema change: `turns.thread_id` plus a small `threads` table
-(`id, session_id, title, centroid vector, first_idx, last_idx`) — schema v7.
+(`id, session_id, title, centroid vector, first_idx, last_idx`) — schema v8.
 
 ### 4.2 Routing each message (no LLM call)
 
@@ -174,7 +174,7 @@ If a paid check is wanted later, a small suite would show the effect:
 
 ## 8. Build order
 
-1. Schema v7 (`thread_id`, `threads`), routing by embeddings, the answer's
+1. Schema v8 (`thread_id`, `threads`), routing by embeddings, the answer's
    `topic` field, prompt assembly with stubs, `open_thread` tool, trace step,
    offline tests.
 2. Standalone search query; relevance floor.

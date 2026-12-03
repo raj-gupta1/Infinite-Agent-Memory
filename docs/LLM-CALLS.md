@@ -176,7 +176,7 @@ The API returns it as `answer.meter` and as `meter` on dreaming results
    saving for least risk.
 3. **Small model for grounding.**
 4. **Deep-pass batching**, then the Batch API for scheduled runs.
-5. **Topic threads** (schema v7), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
+5. **Topic threads** (schema v8), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
 
 Each step is checked with the free offline backend and the existing tests; a
 paid comparison runs only if you approve the spend.
