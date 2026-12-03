@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A memory saver starts the dreaming agent when a chat has enough unsaved conversation, goes idle or is left for another chat, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Built-in skills sit in full in the prompt; the agent makes at most one extra memory search; a grounding check on a small model sits between the agent and the output; a memory saver starts the light pass in batches."><style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A memory saver starts the dreaming agent when a chat has enough unsaved conversation, goes idle or is left for another chat, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Built-in skills sit in full in the prompt; the agent makes at most one extra memory search; a grounding check on a small model sits between the agent and the output; a memory saver starts the light pass in batches. In a long chat with several topics, only the current topic thread goes into the prompt verbatim, with one line per other topic. The deep pass verifies ten notes and writes five pages per call, and a scheduled deep pass can verify through the Batch API."><style>
 .d-grid{fill:none;stroke:#e3e6ec;stroke-width:.7}
 .m-box{fill:#fff;stroke:#141922;stroke-width:1.5}
 .m-box-a{fill:#e8ecfb;stroke:#2f48c4;stroke-width:1.8}
@@ -45,7 +45,7 @@
         <rect x="282" y="56" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="84" class="d-t">System prompt + tools</text>
         <rect x="282" y="114" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="134" class="d-t2">Built-in skills (full)</text><text x="294" y="150" class="d-s">+ learned-skills index</text>
         <rect x="282" y="172" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="200" class="d-t">Injected context</text>
-        <rect x="282" y="230" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="258" class="d-t">Session history</text>
+        <rect x="282" y="230" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="250" class="d-t2">Current topic thread</text><text x="294" y="266" class="d-s">+ one line per other topic</text>
         <rect x="282" y="288" width="176" height="46" rx="6" class="m-slot"/><text x="294" y="316" class="d-t">User prompt + recall</text>
         <line x1="278" y1="166" x2="466" y2="166" class="d-line-a d-dash"/>
         <line x1="278" y1="224" x2="466" y2="224" class="d-line-a d-dash"/>
@@ -53,7 +53,7 @@
         <text x="476" y="170" class="d-la">BP1</text>
         <text x="476" y="228" class="d-la">BP2</text>
         <text x="476" y="344" class="d-la">BP3</text>
-        <text x="350" y="368" text-anchor="middle" class="d-s">compaction happens here:</text>
+        <text x="350" y="368" text-anchor="middle" class="d-s">topic threads, compaction here:</text>
         <text x="350" y="382" text-anchor="middle" class="d-s">in-session, not memory</text>
 
         <!-- Agent and Output -->
@@ -140,7 +140,8 @@
         <circle cx="858" cy="662" r="10" class="badge"/><text x="858" y="666" text-anchor="middle" class="badge-t">2</text>
         <line x1="730" y1="651" x2="730" y2="614" class="d-line-a" marker-start="url(#m-ah-a)" marker-end="url(#m-ah-a)"/>
         <text x="720" y="637" text-anchor="end" class="d-la">reads logs · rewrites layers</text>
-        <text x="730" y="750" text-anchor="middle" class="d-s">offline · Batch API (50% off)</text>
+        <text x="730" y="748" text-anchor="middle" class="d-s">offline · verify 10 notes, write 5 pages per call</text>
+        <text x="730" y="763" text-anchor="middle" class="d-s">scheduled deep pass: Batch API (opt-in, ~50% off)</text>
 
         <!-- Dreaming → procedural (eval-gated) -->
         <polyline points="604,690 140,690 140,534" class="d-line-a d-dash" marker-end="url(#m-ah-a)"/>

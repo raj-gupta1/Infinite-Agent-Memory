@@ -130,18 +130,21 @@ the stream starts, so a wrong user or session is still a plain 404.
 |---|---|
 | `logged` | the user's turn, and later the reply, were appended to the transcript |
 | `message` | the question and the date used |
+| `thread` | topic routing: the message's thread and the previous one, the decision (`first`, `off`, `continue`, `new`, `return`) and why, similarity to each thread, the search query |
 | `session` | session context: turns, budget, whether this message compacted the session, the summary |
 | `signals` | each search signal's ranked ids per layer (BM25, vectors, graph) and the graph relations found |
 | `fusion` | the fused evidence with scores, and the token budget used |
 | `context` | the prompt blocks in cache order with sizes, skills and tools offered, citable turns |
-| `tool` | a tool call (`memory_search`, `load_skill`, `memory_write`) with its result, as it happens |
+| `tool` | a tool call (`memory_search`, `load_skill`, `open_thread`, `memory_write`) with its result, as it happens |
 | `model` | the model's raw segments, usage (including cache reads), stop reason, duration |
+| `topic` | the answer's topic label: the thread it named, whether it moved the message, the title |
 | `check` | the structural check: each segment kept or removed, with the reason |
 | `ground` | the grounding check's verdicts and removals |
 | `answer` | the final answer, claims and removed statements, and its `meter` (calls and tokens) |
 | `schedule`, `adapt` | dreaming: the scheduler's signals and decision; the learned threshold after a deep pass |
 | `light`, `extract`, `light_done` | the light pass: pending sessions; per session, proposed, applied and rejected operations |
 | `deep`, `verify_notes`, `verify`, `pages`, `skills`, `core`, `deep_done` | the deep pass, step by step (`core` carries the new injected context) |
+| `deep_submitted`, `deep_waiting`, `verify_batch`, `deep_batch_failed` | a scheduled deep pass through the Batch API: sent, still out, its results applied, or failed |
 | `index` | the vector index update |
 | `saver` | after the reply: the memory saver's decision (`memory`, below) |
 | `meter` | dreaming: every model and embedding request the update made, with tokens |
@@ -176,8 +179,13 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
   chats idle for 5 minutes (`AGENT_MEMORY_SAVE_*`).
 - `compaction`: whether this message compacted the session, how many turns the summary now stands in for,
   and how many recent turns were sent verbatim.
+- `thread`: the message's topic routing (as in the `thread` step, above), the answer's `label` (which may
+  have moved the message to another thread), whether the prompt showed only the current thread
+  (`threads_in_prompt`), which threads were left out (`hidden`) and which the model opened (`opened`). `null`
+  with `AGENT_MEMORY_THREADS=0`.
 
-**Sessions** (`GET .../sessions/{id}`) also return `memory` (as above) and `cache`: seconds since the last turn,
+**Sessions** (`GET .../sessions/{id}`) also return `threads` (each thread's id `T1`…, title and turn ids; one
+until the chat is long enough to route), `memory` (as above) and `cache`: seconds since the last turn,
 the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`), whether it has `likely_expired`, and
 `prefix_tokens`, about how many tokens precede the next message (re-cached in full once the cache expired).
 
@@ -188,6 +196,9 @@ the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`), whether it has `
 - `meter`: the same totals as an answer's, for the whole update (passes and vector index). Each run also
   carries its own model calls in `calls`, and `summary.model_requests`.
 - `background: true` returns a `Job`. Poll `GET /v1/jobs/{id}` until `status` is `succeeded` or `failed`.
+- `auto` mode with `AGENT_MEMORY_DEEP_BATCH_API=1` may return `decision.batch`: the deep pass was sent to the
+  Batch API (`state: sent`) or one is still out (`state: waiting`). `GET .../dream/runs` lists `batches`
+  (newest first: `submitted`, `applying`, `applied` or `failed`) and `batch_api`.
 - Job status is held in memory and lost on restart. The work itself is not lost, because it is written to
   the database, and an interrupted run is picked up by the next one.
 

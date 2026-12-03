@@ -1,6 +1,10 @@
 # Topic threads: keeping unrelated turns out of the answer
 
-Status: **design, not built.** Nothing here has been run against a paid API.
+Status: **built** (steps 1 and 2 of section 8), offline-tested, not yet run against a paid API. Step 3,
+thread-aware dreaming, is not built. How it was built and where it differs from this design:
+[DESIGN.md section 9](../DESIGN.md#topic-threads). In short: schema v9 with a `thread_turns` mapping table
+instead of a `turns.thread_id` column (transcripts stay append-only); no per-thread compaction yet; the
+message is embedded on its own for routing (one embedding request, only once a chat is long).
 
 ## 1. The problem
 
@@ -66,7 +70,8 @@ exchange, so it cannot stop a topic leaking into the *current* answer.
 Every turn gets a `thread_id`. A thread is a run of turns about one topic
 inside a session; a session can have several, and a thread can be resumed.
 Schema change: `turns.thread_id` plus a small `threads` table
-(`id, session_id, title, centroid vector, first_idx, last_idx`) — schema v8.
+(`id, session_id, title, centroid vector, first_idx, last_idx`) — schema v8. *(Built as schema v9:
+`threads` keeps the centroid as a running sum, and a `thread_turns` table maps user turns to threads.)*
 
 ### 4.2 Routing each message (no LLM call)
 
@@ -176,9 +181,9 @@ If a paid check is wanted later, a small suite would show the effect:
 
 1. Schema v8 (`thread_id`, `threads`), routing by embeddings, the answer's
    `topic` field, prompt assembly with stubs, `open_thread` tool, trace step,
-   offline tests.
-2. Standalone search query; relevance floor.
-3. Thread-aware dreaming (episodes, cross-session links).
+   offline tests. **Done** (schema v9).
+2. Standalone search query; relevance floor. **Done.**
+3. Thread-aware dreaming (episodes, cross-session links). Not built.
 
 Threads come last in the overall order in [LLM-CALLS.md](LLM-CALLS.md)
 section 6, after the cheaper cost changes.

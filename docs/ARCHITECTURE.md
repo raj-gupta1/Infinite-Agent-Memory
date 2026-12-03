@@ -64,12 +64,23 @@ and [LLM-CALLS.md](LLM-CALLS.md).
 | **Leaner answer** | The 3 built-in skills (~500 tokens) in the frozen instructions; `load_skill` only for learned skills; at most 1 extra tool round; the grounding check on the small model (`AGENT_MEMORY_SMALL_MODEL`), still a separate call | Answer path: 1–2 requests instead of 2–4. Provenance unchanged |
 | **Idle notice** | Each chat reports how long it has been idle, the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`) and the tokens before the next message; the console says when the cache has likely expired, like Claude Code | None: reporting only |
 
+### Topic threads and the batched deep pass (built)
+
+Details, settings and the alternatives rejected: [DESIGN.md section 9](../DESIGN.md#9-topic-threads-and-the-batched-deep-pass).
+
+| Change | What it adds | Effect on the memory design |
+|---|---|---|
+| **Topic threads** | Each message of a live chat is routed to a thread of its session by embeddings and cue words (no LLM call), and corrected by a `topic` field in the answer's output. With several threads, only the current one goes into the prompt word for word; other threads appear as one-line stubs, reopened with an `open_thread` tool. Off in chats under ~2,000 tokens | **Working memory:** the session block holds a topic, not a time window. **Data model:** schema v9 (`threads`, `thread_turns`; `turns` untouched). **New per-message step:** routing, a trace step of its own |
+| **Standalone query and relevance floor** | Search uses the message plus the previous message of its thread; vector hits below cosine 0.20 are dropped | Retrieval: follow-ups carry their antecedent, and small talk can retrieve nothing |
+| **Batched deep pass** | Verify 10 notes per call, pages 5 entities per call | Up to ~50 verify calls become up to ~5 |
+| **Batch API for scheduled deep passes** (opt-in) | A deep pass the scheduler starts sends its verify calls to the OpenAI Batch API; when results are back, a deep run applies them and finishes the pass directly | **Dreaming cadence:** a scheduled deep pass completes in two halves, up to 24 hours apart. **Data model:** schema v8 (`deferred_batches`). Verdicts apply only to notes unchanged since they were sent |
+
 ### Planned changes (designed, not built)
 
 | Change | What it adds | Effect on the memory design |
 |---|---|---|
-| **Batched deep pass** | Verify 10 notes per call, pages up to 5 entities per call; scheduled runs through the OpenAI Batch API | Up to ~50 verify calls become up to ~5; scheduled runs at about half price |
-| **Topic threads** | Each turn gets a `thread_id`, routed by the retrieval embedding (no LLM call) and corrected by a `topic` field in the answer's output. Only the active thread goes into the prompt word for word; other threads appear as one-line stubs, reopened with an `open_thread` tool. Search uses the message plus the previous turn of the thread. Off in chats under ~2,000 tokens | **Data model:** schema v8 (`turns.thread_id`, `threads` table). **Working memory:** the session block holds a topic, not a time window. **Dreaming:** episodes per thread, linked across sessions |
+| **Thread-aware dreaming** | The light pass extracts per thread, so each thread becomes one episode with a title, its notes and its turns; the deep pass links episodes on the same topic across sessions | **Dreaming:** episodes as a unit of memory ([CONTEXT-THREADS.md](CONTEXT-THREADS.md) 4.6) |
+| **Compaction per thread** | One cited summary per thread instead of one per session | Long single-topic threads keep their early turns as a summary instead of dropping them from the prompt |
 
 ## 2. Architecture at a glance
 
@@ -252,7 +263,8 @@ To keep cost bounded:
 - **Prioritize volatile and frequently accessed facts** when choosing what to re-check.
 - **Cap each user's dreaming tokens per night** in the work picker. Built: `AGENT_MEMORY_DREAM_TOKEN_BUDGET` caps each pass, and `agent-memory dream --user <id> --plan` estimates a run's input tokens before it runs. The estimate is rough, at about 4 characters per token, and output and reasoning tokens come on top.
 - **Run the light pass as a cache fork.** In our example it costs about $0.01 instead of $0.23.
-- **Run deep passes on the Batch API.**
+- **Run deep passes on the Batch API.** Built for the verify step of scheduled deep passes, opt-in
+  (`AGENT_MEMORY_DEEP_BATCH_API=1`); the rest of the pass runs directly once the verdicts are back.
 
 ### Worked example (illustrative)
 

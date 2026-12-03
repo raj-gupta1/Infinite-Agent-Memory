@@ -15,7 +15,7 @@ Persistent, provenance-first memory for LLM agents:
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Dreaming agent explainer (open in a browser): [docs/dreaming-agent.html](docs/dreaming-agent.html)
 - What a message costs and when memory is saved: [DESIGN.md section 8](DESIGN.md#8-cost-per-message-and-when-memory-is-saved) (call meter, leaner answer, batched saving, idle notice) and [LLM calls per message](docs/LLM-CALLS.md)
-- Planned: [topic threads](docs/CONTEXT-THREADS.md) (keep unrelated turns out of the answer) and [LLM calls per message](docs/LLM-CALLS.md) (what runs, how to cut it)
+- Topic threads (keep unrelated turns of a long chat out of the answer) and the batched deep pass: [DESIGN.md section 9](DESIGN.md#9-topic-threads-and-the-batched-deep-pass), designed in [docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md)
 - Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge), [how many questions to run, and when](#evaluating-how-many-questions-and-when), current results in [docs/RESULTS.md](docs/RESULTS.md), next steps in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md)
 
 ## Run it locally
@@ -92,6 +92,9 @@ Then switch to **You** and chat:
   **Save now**, or "Saving to memory…" that turns into what was remembered. "Remember that…" is saved at once.
   Only the turns after the last save are read again. The demo profile still saves after every reply.
 - **Calls and tokens** show under every reply (`2 calls · 9.8k in / 0.5k out`); click for each step.
+- **Topics:** once a chat is long, a message on another topic starts a new thread, and the chat shows a
+  divider ("New topic T2 · Laptop battery", "Back to T1 · Goa beach trip"). The model then sees the current
+  topic in full and one line per other topic, which it can open again. No extra model call.
 - **Idle notice:** a chat left longer than the prompt cache lives says so above the message box, like Claude
   Code: "Idle 2h 10m. The prompt cache has likely expired, so your next message will re-cache about 1.1k
   tokens."
@@ -120,9 +123,9 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 187 tests, offline, a few seconds
+uv run pytest          # 213 tests, offline, a few seconds
 uv run --group ui playwright install chromium   # once, for the browser tests
-uv run --group ui pytest tests/test_console_ui.py   # 29 browser tests of the console (both profiles, every page)
+uv run --group ui pytest tests/test_console_ui.py   # 31 browser tests of the console (both profiles, every page)
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -229,6 +232,10 @@ recent turns.
     The threshold is stored in the database, so what is learned survives restarts. The starting threshold
     is `AGENT_MEMORY_DREAM_EVERY_N`. The full rules are in
     [dreaming/scheduler.py](src/agent_memory/dreaming/scheduler.py).
+- **Batches:** the deep pass verifies ten notes per call and writes five pages per call. With
+  `AGENT_MEMORY_DEEP_BATCH_API=1` (OpenAI, opt-in), a deep pass the scheduler starts sends its verify calls to
+  the Batch API at about half price; the server collects the results when they are back (or run
+  `agent-memory dream --all-users --collect`), then finishes the pass. "Dream now" stays direct.
 - **Cost:** `agent-memory dream --user <id> --plan` estimates the work and input tokens of a run without
   calling the model. `AGENT_MEMORY_DREAM_TOKEN_BUDGET` caps the tokens each pass may spend. Work that does not
   fit waits for the next run. Each run stores a one-line summary (inputs expected and processed, failures,
@@ -495,7 +502,7 @@ with MemorySystem(Settings.from_env()) as memory:
 |---|---|
 | `ingest PATH` | Load sessions (JSON list or JSONL) into transcripts. Idempotent |
 | `index [--user U]` | Embed new or changed turns, notes and pages for vector search (also runs lazily before each search) |
-| `dream --user U \| --all-users [--light-only \| --auto]` | Run the Dreaming agent (`--auto`: the scheduler decides). Prints per-run stats and token usage, including cache reads |
+| `dream --user U \| --all-users [--light-only \| --auto \| --plan \| --collect]` | Run the Dreaming agent (`--auto`: the scheduler decides; `--plan`: estimate only; `--collect`: finish deep passes whose Batch API results are back). Prints per-run stats and token usage, including cache reads |
 | `ask --user U "question" [--now DATE] [--json]` | Answer from memory with claim-level citations |
 | `chat --user U [--message M ...] [--dream auto\|none\|light\|deep]` | A live session. Every turn is logged; dreaming is scheduled at the end |
 | `trace [ANSWER_ID] [--pipeline]` | Each claim with its source turns, session dates and derived notes; `--pipeline` adds every step with its timing |
@@ -523,13 +530,20 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
   `gpt-5.4-mini`, or `claude-haiku-5-5` on Claude), `AGENT_MEMORY_INLINE_SKILLS` (1 or 0) and
   `AGENT_MEMORY_HISTORY_BUDGET` (a live session's turns are compacted when they pass this; default 6000 tokens),
   `AGENT_MEMORY_COMPACTION` (1 or 0) and `AGENT_MEMORY_COMPACT_KEEP` (recent turns kept verbatim; default 2000);
+- `AGENT_MEMORY_THREADS` (topic threads and the standalone search query, 1 or 0), `AGENT_MEMORY_THREADS_MIN_TOKENS`
+  (2000: shorter chats stay one thread), `AGENT_MEMORY_THREAD_NEW_BELOW` (0.20), `AGENT_MEMORY_THREAD_RETURN_ABOVE`
+  (0.40) and `AGENT_MEMORY_THREAD_RETURN_MARGIN` (0.10): routing thresholds, not tuned yet;
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
+- `AGENT_MEMORY_VECTOR_FLOOR` (0.20): vector hits less similar than this are dropped;
 - `AGENT_MEMORY_GRAPH` (1 or 0) and `AGENT_MEMORY_GRAPH_HOPS` (default 2);
 - `AGENT_MEMORY_SKILLS` (1 or 0), `AGENT_MEMORY_SKILLS_DIR` (default `skills`), `AGENT_MEMORY_SKILL_GATE`
   (`replay`, `manual` or `auto`) and `AGENT_MEMORY_SKILL_GATE_CASES`;
 - `AGENT_MEMORY_DREAM_POLICY`, `AGENT_MEMORY_DREAM_EVERY_N` and `AGENT_MEMORY_DREAM_TOKEN_BUDGET` (tokens per
   dreaming pass; 0 = no limit);
+- `AGENT_MEMORY_VERIFY_BATCH` (10 notes per verify call) and `AGENT_MEMORY_PAGE_BATCH` (5 entities per page call);
+  `AGENT_MEMORY_DEEP_BATCH_API` (0; 1 sends scheduled deep passes' verify calls to the OpenAI Batch API) and
+  `AGENT_MEMORY_BATCH_POLL_SECONDS` (300: how often the server asks whether a batch is done);
 - `AGENT_MEMORY_SAVE_MODE` (`batched`, `every_reply` or `manual`), `AGENT_MEMORY_SAVE_AFTER_EXCHANGES` (8),
   `AGENT_MEMORY_SAVE_AFTER_TOKENS` (3000), `AGENT_MEMORY_SAVE_IDLE_SECONDS` (300), `AGENT_MEMORY_SAVE_MIN_TOKENS`
   (200) and `AGENT_MEMORY_SAVE_SWEEP_SECONDS` (60; 0 = no idle sweep): when chats are saved to memory;
@@ -582,24 +596,29 @@ src/agent_memory/
     skills.py            procedural memory: versioned skills (built-in and learned)
     vectors.py           embedding cache + per-user vector index
     runs.py              dreaming runs, processed sessions, scheduler state
+    batches.py           deep-pass work waiting on the Batch API (schema v8)
+    threads.py           topic threads per chat, and which thread each message is in (schema v9)
     compactions.py       running summaries of long live sessions (versioned)
     answers.py           answer records for provenance tracing
     forgetting.py        delete a session or user with a full cascade (dry-run capable)
   ingestion/           sessions in (idempotent), live turn logging
-  llm/                 LLM interface (base.py) + OpenAI, Claude and offline backends
+  llm/                 LLM interface (base.py) + OpenAI, Claude and offline backends; batch.py: deferred calls
   embeddings/          Embedder interface + OpenAI (text-embedding-3-small) and offline embedders; VectorIndex
   retrieval/           hybrid BM25 + vector retrieval, RRF fusion, evidence rendering
   dreaming/            the Dreaming agent
     extraction.py        light pass: extract + reconcile notes per session
-    verification.py      deep pass: verify unconfirmed notes against transcripts
-    representations.py   deep pass: rebuild wiki pages
+    verification.py      deep pass: verify unconfirmed notes against transcripts (10 per call)
+    representations.py   deep pass: rebuild wiki pages (5 per call)
     skills.py            deep pass: learn skills from rule and preference notes
     skill_gate.py        replay A/B gate (or manual / auto) before a learned skill goes live
     injected.py          deep pass: recompile the injected context within budget
     staging.py           plain-code checks on everything the model proposes
     scheduler.py         when to dream: fixed or adaptive (learned) policy
+    deferred.py          a scheduled deep pass through the Batch API: submit, then collect
+    saver.py             memory saver: when a live chat is saved (batched)
     dreamer.py           orchestrates the passes
-  agent/               answering: answerer, tools, provenance (segments + grounding), compaction
+  agent/               answering: answerer, tools, provenance (segments + grounding), compaction,
+                       topic threads (threads.py)
   tracing.py           pipeline trace: one event per step, stored with each answer, streamable
   api/                 HTTP API (FastAPI): schemas, routers per resource, problem+json errors, auth, jobs,
                        server-sent events (streaming.py)

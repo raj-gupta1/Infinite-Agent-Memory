@@ -185,8 +185,10 @@ Measured on the first real run (`runs/openai-check`, gpt-5.5):
 So a first run on new conversations is dominated by memory builds; once they are built, re-running questions takes
 seconds per question (the two-question recheck below took under a minute). Both ways to cut the answer time named
 here before are now built (DESIGN.md section 8): the short built-in skills sit in the prompt instead of a
-load_skill round, and the grounding check runs on a smaller model. Results recorded before the change used the
-old path, so compare like with like.
+load_skill round, and the grounding check runs on a smaller model. Memory builds also verify ten notes per call
+now (DESIGN.md section 9), so a build makes fewer calls than the figures above. Evaluation answers have no live
+chat, so topic threads do not apply to them, but the vector relevance floor does. Results recorded before these
+changes used the old path, so compare like with like.
 
 **From the console.** Open **Evaluation**. Your profile lists the real runs; the **Demo · Kalki** profile lists the
 free practice runs on the offline stub model.

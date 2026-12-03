@@ -2,10 +2,11 @@
 
 How many model calls one chat message caused, and the design chosen to cut
 them with the best cost-to-quality trade-off. Counts in section 1 come from the
-code as of `development` at b9ec974, before the changes. Status: **built**: the
-call meter (3.5), the leaner answer (3.1) and batched saving (3.2); see
-[DESIGN.md section 8](../DESIGN.md#8-cost-per-message-and-when-memory-is-saved).
-Still planned: topic threads (3.3) and the batched deep pass (3.4). Nothing here
+code as of `development` at b9ec974, before the changes. Status: **all built**:
+the call meter (3.5), the leaner answer (3.1) and batched saving (3.2), see
+[DESIGN.md section 8](../DESIGN.md#8-cost-per-message-and-when-memory-is-saved); topic threads
+(3.3) and the batched deep pass (3.4), see
+[DESIGN.md section 9](../DESIGN.md#9-topic-threads-and-the-batched-deep-pass). Nothing here
 was measured with a paid run.
 
 ## 1. What ran before
@@ -103,7 +104,7 @@ the showcase is watching memory change. The "You" profile uses batching; the
 latest reply shows `1 exchange not saved to memory yet` with "Save now", or
 "Saving to memory…" for a save the reply started.
 
-### 3.3 Topic threads: free in the common case (planned)
+### 3.3 Topic threads: free in the common case (built)
 
 From [CONTEXT-THREADS.md](CONTEXT-THREADS.md), with the cost choices made:
 
@@ -121,7 +122,11 @@ From [CONTEXT-THREADS.md](CONTEXT-THREADS.md), with the cost choices made:
 
 No LLM call is added for topics, in any case.
 
-### 3.4 Deep pass: fewer calls, half price when scheduled (planned)
+As built: routing embeds the message on its own (one embedding request, cached by text), since retrieval now
+embeds the standalone query instead; in short chats nothing is embedded. The thresholds are starting values,
+not tuned. Details and what differs from the design: [DESIGN.md section 9](../DESIGN.md#topic-threads).
+
+### 3.4 Deep pass: fewer calls, half price when scheduled (built)
 
 | Change | Before | After |
 |---|---|---|
@@ -132,6 +137,12 @@ No LLM call is added for topics, in any case.
 
 A batch that fails is retried as a batch; notes stay unconfirmed until it
 succeeds, as today with the token budget.
+
+As built: verify and pages are batched (`AGENT_MEMORY_VERIFY_BATCH`, `AGENT_MEMORY_PAGE_BATCH`). The Batch API
+carries the **verify step** of a scheduled deep pass; pages, skills and injected context run directly once the
+verdicts are back, because they depend on them. It is **opt-in** (`AGENT_MEMORY_DEEP_BATCH_API=1`) until it
+has run once against the real API, and OpenAI only. See
+[DESIGN.md section 9](../DESIGN.md#scheduled-deep-passes-through-the-batch-api-opt-in).
 
 ### 3.5 Call meter (built)
 
@@ -153,12 +164,12 @@ The API returns it as `answer.meter` and as `meter` on dreaming results
 
 ## 4. Result
 
-| | Today | Chosen design |
+| | Before | Now (built) |
 |---|---|---|
 | Calls while you wait | 2–4, main model, worst 5 | 1–2: answer (main) + grounding (small) |
 | Background calls | 1 per reply | ~1 per 8 exchanges |
 | Topic handling | none | no LLM call |
-| Deep pass | up to ~50 `verify` + 1 per page + skills + core | up to ~5 `verify` + a few pages + skills + core, half price when scheduled |
+| Deep pass | up to ~50 `verify` + 1 per page + skills + core | up to ~5 `verify` + up to ~6 page calls + skills + core; scheduled verify at batch price (opt-in) |
 
 ## 5. Alternatives considered and not chosen
 
@@ -180,8 +191,10 @@ The API returns it as `answer.meter` and as `meter` on dreaming results
 3. **Small model for grounding.** **Done** (with step 2). Also done: the
    "already saved" marker became the last turn read (schema v7), and the
    console warns when a chat's prompt cache has likely expired.
-4. **Deep-pass batching**, then the Batch API for scheduled runs.
-5. **Topic threads** (schema v8), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
+4. **Deep-pass batching**, then the Batch API for scheduled runs. **Done**
+   (Batch API opt-in; its table is schema v8).
+5. **Topic threads** (schema v9), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md). **Done**, except
+   thread-aware dreaming (4.6 there).
 
 Each step is checked with the free offline backend and the existing tests; a
 paid comparison runs only if you approve the spend.
