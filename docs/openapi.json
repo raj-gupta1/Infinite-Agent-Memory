@@ -3734,6 +3734,45 @@
         ],
         "title": "AskRequest"
       },
+      "CacheState": {
+        "properties": {
+          "idle_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Seconds",
+            "description": "seconds since the chat's last turn (None: no turns yet)"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds",
+            "description": "how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)"
+          },
+          "likely_expired": {
+            "type": "boolean",
+            "title": "Likely Expired"
+          },
+          "prefix_tokens": {
+            "type": "integer",
+            "title": "Prefix Tokens",
+            "description": "about how many tokens precede the next message (instructions, built-in skills, injected context, session): re-cached in full when the cache has expired"
+          }
+        },
+        "type": "object",
+        "required": [
+          "idle_seconds",
+          "ttl_seconds",
+          "likely_expired",
+          "prefix_tokens"
+        ],
+        "title": "CacheState",
+        "description": "Whether the provider's prompt cache is likely still warm for this chat."
+      },
       "ChatMemoryState": {
         "properties": {
           "session_id": {
@@ -3797,6 +3836,18 @@
             "type": "string",
             "title": "Mode",
             "description": "AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual"
+          },
+          "idle_save_in_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Save In Seconds",
+            "description": "if nothing else happens, the idle sweep will have saved this chat within about this many seconds (None: it will not, e.g. too little to save)"
           }
         },
         "type": "object",
@@ -5130,6 +5181,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheState"
               },
               {
                 "type": "null"

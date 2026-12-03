@@ -58,6 +58,25 @@ class MemoryAgent:
     def skills_for(self, user_id: str) -> list[Skill]:
         return self.store.skills.active_for(user_id) if self.settings.skills else []
 
+    def instructions(self, skills: list[Skill]) -> str:
+        """The frozen first prompt block: answer instructions plus the built-in skills.
+        Global skills change only on deploy, so they belong here, shared by every user."""
+        global_skills = [k for k in skills if k.is_global]
+        text = ANSWER_INSTRUCTIONS
+        if global_skills:
+            if self.settings.inline_skills:  # in full: no load_skill round, and cached with the instructions
+                text += "\n\nBuilt-in skills:\n\n" + skills_in_full(global_skills)
+            else:
+                text += "\n\nSkills index:\n" + skills_index(global_skills)
+        return text
+
+    def cached_prefix_tokens(self, user_id: str, session_tokens: int) -> int:
+        """About how many tokens of the next prompt sit before the new message: the part the
+        prompt cache serves while warm, and that is sent again in full once it has expired."""
+        skills = self.skills_for(user_id)
+        injected = injected_block(self.store, user_id, [k for k in skills if not k.is_global]) or ""
+        return estimate_tokens(self.instructions(skills)) + estimate_tokens(injected) + session_tokens
+
     def answer(self, user_id: str, question: str, *, now: str | None = None, history: list[Turn] | None = None,
                current_turn: Turn | None = None, save: bool = True, skills: list[Skill] | None = None,
                trace: Trace | None = None) -> Answer:
@@ -95,14 +114,8 @@ class MemoryAgent:
             evidence.merge(Evidence(turns=self.store.transcripts.get_turns(context.summary_turn_ids)))
 
         skills = self.skills_for(user_id) if skills is None else skills  # an override lets the gate compare
-        global_skills = [k for k in skills if k.is_global]
         learned = [k for k in skills if not k.is_global]
-        instructions = ANSWER_INSTRUCTIONS
-        if global_skills:  # global skills change only on deploy: they belong to the frozen first block
-            if self.settings.inline_skills:  # in full: no load_skill round, and cached with the instructions
-                instructions += "\n\nBuilt-in skills:\n\n" + skills_in_full(global_skills)
-            else:
-                instructions += "\n\nSkills index:\n" + skills_index(global_skills)
+        instructions = self.instructions(skills)
         loadable = learned if self.settings.inline_skills else skills  # load_skill is offered only for these
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
                             session_ids if current_turn else set(), loadable, trace=trace)

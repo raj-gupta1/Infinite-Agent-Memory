@@ -16,6 +16,7 @@ from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..streaming import SSE_RESPONSES, stream
 from ..schemas import (
+    CacheState,
     CompactRequest,
     CompactResult,
     DreamResult,
@@ -89,8 +90,17 @@ def get_session(user_id: str, session_id: str, system: System, runtime: RuntimeD
     session = require_session(system, user_id, session_id)
     turns = system.store.transcripts.session_turns(session_id)
     summary = session_summary(system, session)
+    context = context_state(system, session_id)
+    memory = runtime.saves.state(system, user_id, session_id)
     return SessionDetail(**summary.model_dump(), transcript=turns, compaction=compaction_state(system, session_id),
-                         context=context_state(system, session_id), memory=runtime.saves.state(system, user_id, session_id))
+                         context=context, memory=memory, cache=cache_state(system, user_id, memory["last_turn_at"], context.tokens))
+
+
+def cache_state(system: MemorySystem, user_id: str, last_turn_at: str | None, session_tokens: int) -> CacheState:
+    ttl = system.settings.cache_ttl_seconds
+    idle = int((datetime.now(timezone.utc) - datetime.fromisoformat(last_turn_at)).total_seconds()) if last_turn_at else None
+    return CacheState(idle_seconds=idle, ttl_seconds=ttl, likely_expired=idle is not None and idle >= ttl,
+                      prefix_tokens=system.agent.cached_prefix_tokens(user_id, session_tokens))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/compact", response_model=CompactResult,

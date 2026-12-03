@@ -148,6 +148,11 @@ class Settings:
     save_min_tokens: int = 200  # idle and switched-away chats with less wait for more
     save_sweep_seconds: int = 60  # how often the server looks for idle chats (0 = never)
 
+    # How long the provider keeps a prompt prefix cached after its last use. After
+    # that, the console warns that the next message re-sends (re-caches) the prefix.
+    # OpenAI keeps prefixes for about 5-10 minutes of inactivity, Claude 5 minutes.
+    cache_ttl_seconds: int = 300
+
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
         e = os.environ.get
@@ -187,6 +192,7 @@ class Settings:
             save_idle_seconds=_env_int("AGENT_MEMORY_SAVE_IDLE_SECONDS", 300),
             save_min_tokens=_env_int("AGENT_MEMORY_SAVE_MIN_TOKENS", 200),
             save_sweep_seconds=_env_int("AGENT_MEMORY_SAVE_SWEEP_SECONDS", 60),
+            cache_ttl_seconds=_env_int("AGENT_MEMORY_CACHE_TTL_SECONDS", 300),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         for key in ("db_path", "skills_dir"):

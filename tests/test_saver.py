@@ -149,3 +149,14 @@ def test_one_save_per_user_at_a_time(tmp_path):
             again = runtime.saves.start("sam", ["s1"], "test")
             assert again["id"] == first["id"]
         assert wait_for(c, first["id"])["status"] == "succeeded"
+
+
+def test_session_reports_when_the_idle_sweep_will_save_it(tmp_path):
+    with TestClient(create_app(runtime=Runtime(api_settings(tmp_path, save_min_tokens=1)))) as c:
+        c.post("/v1/users/sam/sessions", json={"session_id": "s1"})
+        reply = c.post("/v1/users/sam/sessions/s1/messages", json={"content": "Biscuit has a vet visit on Friday."}).json()
+        assert 300 < reply["memory"]["idle_save_in_seconds"] <= 360  # idle time + one sweep interval
+        detail = c.get("/v1/users/sam/sessions/s1").json()
+        assert detail["cache"]["likely_expired"] is False and detail["cache"]["prefix_tokens"] > 500
+    with TestClient(create_app(runtime=Runtime(api_settings(tmp_path, save_mode="manual")))) as c:
+        assert c.get("/v1/users/sam/sessions/s1").json()["memory"]["idle_save_in_seconds"] is None

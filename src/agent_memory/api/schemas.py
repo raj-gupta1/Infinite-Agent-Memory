@@ -98,6 +98,17 @@ class ChatMemoryState(BaseModel):
     job_id: str | None = Field(None, description="that save's job: poll GET /v1/jobs/{id} for its result and call meter")
     reason: str | None = Field(None, description="after a reply: why the saver did or did not start a save")
     mode: str = Field(description="AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual")
+    idle_save_in_seconds: int | None = Field(None, description="if nothing else happens, the idle sweep will have saved "
+                                             "this chat within about this many seconds (None: it will not, e.g. too little to save)")
+
+
+class CacheState(BaseModel):
+    """Whether the provider's prompt cache is likely still warm for this chat."""
+    idle_seconds: int | None = Field(description="seconds since the chat's last turn (None: no turns yet)")
+    ttl_seconds: int = Field(description="how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)")
+    likely_expired: bool
+    prefix_tokens: int = Field(description="about how many tokens precede the next message (instructions, built-in "
+                               "skills, injected context, session): re-cached in full when the cache has expired")
 
 
 class SessionDetail(SessionSummary):
@@ -105,6 +116,7 @@ class SessionDetail(SessionSummary):
     compaction: CompactionState | None = None
     context: ContextState | None = None
     memory: ChatMemoryState | None = None
+    cache: CacheState | None = None
 
 
 class CompactRequest(BaseModel):

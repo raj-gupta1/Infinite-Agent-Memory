@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -213,10 +214,16 @@ class SaveRunner:
 
     def state(self, system: MemorySystem, user_id: str, session_id: str, *, job: dict | None = None,
               reason: str | None = None) -> dict:
+        s = self._runtime.settings
         job = job or self.active(user_id)
-        chat = MemorySaver(system.store, self._runtime.settings).state(session_id)
+        chat = MemorySaver(system.store, s).state(session_id)
+        idle_save_in = None  # when the idle sweep will have saved this chat, if it will
+        if (s.save_mode != "manual" and s.save_sweep_seconds > 0 and chat.unsaved_tokens >= s.save_min_tokens
+                and chat.last_turn_at and job is None):
+            since = (datetime.now(timezone.utc) - datetime.fromisoformat(chat.last_turn_at)).total_seconds()
+            idle_save_in = max(0, int(s.save_idle_seconds + s.save_sweep_seconds - since))
         return {**chat.as_dict(), "saving": job is not None, "job_id": job["id"] if job else None,
-                "reason": reason, "mode": self._runtime.settings.save_mode}
+                "reason": reason, "mode": s.save_mode, "idle_save_in_seconds": idle_save_in}
 
     def sweep(self) -> list[dict]:
         """Save chats that went idle with enough unsaved conversation (also leftovers after a restart)."""
