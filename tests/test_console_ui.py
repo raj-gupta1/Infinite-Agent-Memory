@@ -264,7 +264,8 @@ def test_dreaming_shows_a_deep_pass_waiting_for_the_batch_api(browser, site):
 
 def test_a_long_chat_marks_where_the_topic_changes(browser, site):
     """Once a chat is long, a message on another topic starts a thread: the chat shows a divider
-    there, live and after reopening, and the pipeline has a Topic stage."""
+    there, live and after reopening, and the pipeline has a Topic stage. Each topic is compacted
+    on its own, so a reopened chat shows one compaction divider per topic."""
     trip = ("We are planning a Goa beach trip in December with flights from Pune, a hotel near the beach "
             "with a pool, and a day on a boat to see dolphins. ") * 30
     page = open_page(browser, site)
@@ -284,6 +285,21 @@ def test_a_long_chat_marks_where_the_topic_changes(browser, site):
     page.wait_for_selector("#messages .bot-turn", timeout=15000)
     page.wait_for_selector(".topic-divider[data-thread='T2']", timeout=15000)
     assert page.locator(".topic-divider").count() == 1
+    from agent_memory.storage import MemoryStore
+    # each topic is compacted on its own: after reopening, one divider per topic's summary
+    with MemoryStore(site["db"]) as store:
+        (sid,) = [r[0] for r in store.db.execute("SELECT session_id FROM threads GROUP BY session_id HAVING COUNT(*) = 2")]
+        turns = store.transcripts.session_turns(sid)
+        of_turn = store.threads.of_turns(sid, turns)
+        for num in (1, 2):
+            first = next(t for t in turns if of_turn.get(t.id) == num and t.role == "assistant")
+            store.compactions.save(sid, first.idx, f"- summary of topic {num}", [first.id], thread=num)
+    page.reload()
+    page.wait_for_selector("#messages .bot-turn", timeout=15000)
+    one = page.wait_for_selector(".compact-divider[data-thread='T1']", timeout=15000)
+    assert one.inner_text().startswith("Topic T1 compacted")
+    assert page.locator(".compact-divider[data-thread='T2']").count() == 1
+    assert "T2" in page.get_attribute("#context-meter", "title")
     done(page)
 
 

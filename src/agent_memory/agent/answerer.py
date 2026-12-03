@@ -31,7 +31,7 @@ from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
 from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_in_full, skills_index
 from .provenance import apply_grounding, assemble, check_segments, checkable, grounding_request, segments_payload
-from .compaction import Compactor, SessionContext, _tokens
+from .compaction import Compactor, SessionContext
 from .threads import Routing, ThreadContext, ThreadRouter
 from .tools import MemoryTools, history_messages
 
@@ -104,10 +104,11 @@ class MemoryAgent:
         routing = (self.threads.route(user_id, full_history, current_turn, trace)
                    if current_turn is not None and self.settings.threads else None)
         view = self.threads.context(full_history, routing) if routing else None
-        if view is not None:  # several threads: the current one verbatim, the others as one line each
+        if view is not None:  # several threads: the current one (compacted on its own), the others as one line each
             context = self._thread_session(full_history, view, routing, trace)
         else:  # in-session compaction: older turns of a long session become a cited running summary
-            context = (self.compactor.prepare(full_history[0].session_id, full_history, trace) if full_history
+            context = (self.compactor.prepare(full_history[0].session_id, full_history, trace,
+                                              thread=routing.num if routing else 0) if full_history
                        else SessionContext(window=[]))
         history = context.window
         live = [*history, current_turn] if current_turn else list(history)
@@ -225,14 +226,13 @@ class MemoryAgent:
         return answer
 
     def _thread_session(self, history: list[Turn], view: ThreadContext, routing: Routing, trace: Trace) -> SessionContext:
-        """The session context when the chat has several threads (instead of compaction)."""
-        note = (f"topic threads: {routing.as_dict()['thread']} verbatim, {len(view.hidden)} other topic(s) as one line each"
-                + (f"; {view.dropped} older turns of this topic over the budget" if view.dropped else ""))
-        with trace.span("session", "Session context", session_id=routing.session_id, history_turns=len(history),
-                        history_tokens=_tokens(history), budget_tokens=self.settings.history_budget_tokens) as out:
-            context = SessionContext(window=view.window, note=note)
-            out.update(context.as_record())
-            out.update(summary=None, window_turn_ids=[t.id for t in view.window], threads=view.stubs)
+        """The session context when the chat has several threads: the current thread is
+        compacted on its own (its own cited summary), the others are one line each."""
+        context = self.compactor.prepare(routing.session_id, view.turns, trace, thread=routing.num,
+                                         extra={"thread": routing.as_dict()["thread"], "session_turns": len(history),
+                                                "threads": view.stubs})
+        note = f"topic threads: {routing.as_dict()['thread']} only, {len(view.hidden)} other topic(s) as one line each"
+        context.note = f"{note}; {context.note}" if context.note else note
         return context
 
     def _ground(self, segments, turn_text: dict[str, str], turn_dates: dict[str, str | None]) -> dict:
@@ -254,18 +254,18 @@ class MemoryAgent:
 
 
 def _with_summary(context: SessionContext, stubs: str | None = None) -> list[dict]:
-    """The session as the model sees it: the compacted summary (or, with several topic
-    threads, one line per other thread) first, then recent turns verbatim."""
+    """The session as the model sees it: with several topic threads, one line per other
+    thread first; then the compacted summary (of this thread, when there are threads);
+    then recent turns verbatim."""
     messages = history_messages(context.window)
+    head: list[dict] = []
     if stubs:
-        if messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
-            messages = messages[1:]
-        return [{"role": "user", "content": stubs}, {"role": "assistant", "content": "(noted)"}, *messages]
+        head += [{"role": "user", "content": stubs}, {"role": "assistant", "content": "(noted)"}]
     if context.summary:
-        head = [{"role": "user", "content": "[Earlier in this session, compacted. Each line cites its turns.]\n"
-                                            + context.summary},
-                {"role": "assistant", "content": "(noted)"}]
-        if messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
-            messages = messages[1:]
-        messages = head + messages
-    return messages
+        what = "this topic" if stubs else "this session"
+        head += [{"role": "user", "content": f"[Earlier in {what}, compacted. Each line cites its turns.]\n"
+                                             + context.summary},
+                 {"role": "assistant", "content": "(noted)"}]
+    if head and messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
+        messages = messages[1:]
+    return head + messages
