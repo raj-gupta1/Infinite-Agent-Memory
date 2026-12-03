@@ -68,24 +68,29 @@ inside a session; a session can have several, and a thread can be resumed.
 Schema change: `turns.thread_id` plus a small `threads` table
 (`id, session_id, title, centroid vector, first_idx, last_idx`) — schema v7.
 
-### 4.2 Routing each message (cheap first)
+### 4.2 Routing each message (no LLM call)
 
 For each new user message, decide one of: **continue** the active thread,
-**start** a new one, or **return** to an earlier one.
+**start** a new one, or **return** to an earlier one. This runs on every
+message, so it must cost nothing:
 
-1. **Embedding check, no LLM call.** We already embed the message for
-   retrieval. Compare it with each thread's centroid (mean of its turn
-   vectors).
+0. **Off in short chats.** Threads switch on once the session passes ~2,000
+   tokens. Below that, everything fits and old turns barely distract.
+1. **Embedding check.** We already embed the message for retrieval. Compare
+   it with each thread's centroid (mean of its turn vectors).
    - Clearly similar to the active thread → continue.
    - Clearly similar to an earlier thread and not the active one → return.
    - Clearly unlike all of them → new thread.
-2. **Small LLM call only in the grey zone.** When the scores are close, one
-   call on a small model returns
-   `{relation: continue|new|return, thread_id, standalone_query}`.
-   The same call also does the query rewrite (4.4), so the grey zone costs one
-   call, not two.
-3. **Cue words.** "As I said before", "back to…", or a pronoun with no
+   - Unsure → continue (today's behaviour).
+2. **Cue words.** "As I said before", "back to…", or a pronoun with no
    antecedent in the message push towards continue/return.
+3. **Free correction from the answer call.** The answer's structured output
+   gets a `topic` field (`same` / `new` / `return:<thread>`, plus a short
+   title). It costs a few output tokens, names new threads, and corrects a
+   wrong embedding decision from the next message on.
+
+An earlier draft added a small LLM call for unsure cases; it was dropped for
+cost (see [LLM-CALLS.md](LLM-CALLS.md), section 5).
 
 **Bias towards continue.** A wrong split loses context the answer needs; a
 wrong merge only adds some noise — which is today's behaviour. The thresholds
@@ -109,12 +114,11 @@ instructions and injected-context blocks before it are unaffected.
 
 ### 4.4 Searching with a standalone query
 
-Retrieval searches with a query that stands on its own:
-
-- **No-LLM default:** the message plus the previous user turn of the active
-  thread (enough for most "what about her?" follow-ups, and BM25 and vectors
-  both benefit).
-- **Grey zone:** the `standalone_query` from the routing call.
+Retrieval searches with a query that stands on its own: the message plus the
+previous user turn of the active thread. That is enough for most "what about
+her?" follow-ups, BM25 and vectors both benefit, and it needs no LLM call. If
+the first evidence still misses, the answer model's one `memory_search` round
+can search with its own, fully resolved query.
 
 The raw message is still what the answer model sees; only the search query
 changes.
@@ -135,11 +139,12 @@ filling the evidence block with the top-k.
 
 ## 5. What it costs
 
-- **LLM calls:** zero extra in the common case (embedding routing reuses the
-  retrieval embedding). One small-model call only when routing is unsure.
-- **Latency:** embedding routing is milliseconds; the grey-zone call adds
-  about 1–2 s.
-- **Tokens:** fewer per answer, since off-topic turns leave the prompt.
+- **LLM calls:** none added, in any case. Routing reuses the retrieval
+  embedding; the topic label rides on the answer call.
+- **Latency:** milliseconds.
+- **Tokens:** a few more output tokens for the `topic` field; fewer input
+  tokens per answer in long, mixed chats, since off-topic turns leave the
+  prompt.
 
 See [LLM-CALLS.md](LLM-CALLS.md) for the full call budget per message.
 
@@ -169,11 +174,14 @@ If a paid check is wanted later, a small suite would show the effect:
 
 ## 8. Build order
 
-1. Schema v7 (`thread_id`, `threads`), routing by embeddings, prompt
-   assembly with stubs, `open_thread` tool, trace step, offline tests.
+1. Schema v7 (`thread_id`, `threads`), routing by embeddings, the answer's
+   `topic` field, prompt assembly with stubs, `open_thread` tool, trace step,
+   offline tests.
 2. Standalone search query; relevance floor.
-3. Grey-zone routing call (small model).
-4. Thread-aware dreaming (episodes, cross-session links).
+3. Thread-aware dreaming (episodes, cross-session links).
+
+Threads come last in the overall order in [LLM-CALLS.md](LLM-CALLS.md)
+section 6, after the cheaper cost changes.
 
 This is an architecture change (new per-message step, schema change, new
 prompt layout); it gets an entry in ARCHITECTURE.md's "Architecture changes

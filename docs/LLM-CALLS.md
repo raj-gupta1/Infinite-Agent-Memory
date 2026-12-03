@@ -1,8 +1,9 @@
-# LLM calls per message
+# LLM calls per message: today and the chosen design
 
-How many model calls one chat message causes today, how to see them, and
-which of them could be merged or cut. Counts come from the code as of
-`development` at b9ec974; nothing here was measured with a paid run.
+How many model calls one chat message causes today, and the design chosen to
+cut them with the best cost-to-quality trade-off. Counts come from the code as
+of `development` at b9ec974. Status: **design, not built**; nothing here was
+measured with a paid run.
 
 ## 1. What runs today
 
@@ -36,72 +37,137 @@ after each reply:
 So a normal message costs about **3–5 calls**, and the message that trips a
 deep pass can cost **dozens**, mostly `verify`.
 
-## 2. How to see the count
+### Measurement gaps
 
-What exists now:
+- `UsageLog` adds **one "call" per `structured()` call**, so an answer with two
+  tool rounds (3 API requests) is counted as 1
+  ([openai_backend.py:157](../src/agent_memory/llm/openai_backend.py#L157)).
+- Per-answer traces hold usage, but only the demo profile's "How it works"
+  page shows them. The "You" profile has no per-message view.
 
-- **Trace per answer.** Each answer stores its pipeline (`answers.pipeline`):
-  the `model` span has usage and the tool calls, `ground` has its usage. The
-  "How it works" page shows it — but only in the demo profile.
-- **Usage per route.** `UsageLog` sums tokens and calls per route; the CLI
-  prints it after `dream` and `index`.
+## 2. The principle
 
-Gaps:
+Spend the expensive model where it decides memory quality, and only rarely;
+make everything that runs on every message free or small.
 
-1. `UsageLog` adds **one "call" per `structured()` call**, so an answer with two
-   tool rounds (3 API requests) is counted as 1
-   ([openai_backend.py:157](../src/agent_memory/llm/openai_backend.py#L157)).
-   It should count requests.
-2. The "You" profile has no per-message view.
+- **Extraction decides memory quality.** It keeps the main model, but runs in
+  batches, so it is rare.
+- **Checks are narrow.** Grounding ("does this turn support this claim?") and
+  topic routing get a small model or no model.
+- **Nothing extra while the user waits**, beyond the answer and its
+  independent check.
+- **Background work nobody waits for** is batched and, when scheduled, sent
+  at the discounted batch price.
 
-Proposed **call meter**: under each reply, a small pill
-`4 calls · 11.2k in / 0.6k out` with two parts — *answer* (what you waited
-for) and *memory update* (background) — and a click-through to the per-step
-list. Counting happens in the backend's request loop; the answer record and
-the dream run each store their own totals. No extra API cost.
+## 3. The chosen design
 
-## 3. Can several things be done in one call?
+### 3.1 While you wait: 1–2 calls
 
-Yes, but only some. The rule:
-
-- **Merge** when two steps need the same input and the same model, and
-  neither one judges the other.
-- **Keep separate** when one step checks the other (a model checking its own
-  claims in the same breath is a weaker check), when they suit different
-  models, or when one is in the user's wait and the other is not.
-
-### Options, best first
-
-| # | Change | Calls saved | Trade-off |
+| Change | Before | After | Why it is safe for quality |
 |---|---|---|---|
-| A | **Debounce the light pass**: extract after N exchanges, a quiet minute, or leaving the chat — one call covers several exchanges | ~1 per message → ~1 per N | Long-term memory lags a few turns. The current session is already in the prompt, so the chat itself loses nothing |
-| B | **Batch the deep pass**: verify ~10 notes per call; several wiki pages per call | verify up to 50 → up to 5 | Bigger prompts; one bad response affects a batch (retry the batch) |
-| C | **Deep pass via the OpenAI Batch API** | none, but about half the price | Results within 24 h instead of minutes; fine for background work nobody waits on |
-| D | **Fewer tool rounds**: put the 3 built-in skills in the cached instructions (no `load_skill` round); better first-pass evidence; `max_tool_rounds` 2 → 1 | 0–2 per message | Slightly larger cached prefix; rare questions that needed a second search lose it |
-| E | **Grounding on a smaller model**, and skipped when every memory claim quotes its turn word for word (a code check) | 0–1 per message, and cheaper when it runs | None worth noting; it stays a separate, independent check |
-| F | Topic threads ([CONTEXT-THREADS.md](CONTEXT-THREADS.md)): route by embeddings, LLM only when unsure, and the same call rewrites the query | adds 0 normally, 1 when unsure | — |
+| **Built-in skills in the instructions** | 3 skills behind `load_skill` (an extra round when used) | Their ~500 tokens join the frozen, cached first block; `load_skill` stays for learned skills only | The model sees the same text, earlier and cheaper. Cached, so the extra prefix costs little per message |
+| **One search round** | up to 2 `memory_search` rounds | up to 1 (`AGENT_MEMORY_MAX_TOOL_ROUNDS=1`) | The standalone search query (3.3) makes the first-pass evidence better, so a second round is rarely needed. Multi-hop questions still get one follow-up search |
+| **Grounding on a small model** | main model | `AGENT_MEMORY_SMALL_MODEL` (a small model from the same provider) | It stays a separate, independent check; it is a narrow yes/no task per claim, which small models do well |
+| **Topic routing without an LLM call** | — (not built) | Embedding arithmetic on the vector already computed for retrieval; the answer call labels the topic in a `topic` field of its output | No call added. See 3.3 |
 
-Not recommended now:
+Result: **1 answer call** (+1 only when it searches again) and **1 small
+grounding call** when the answer makes memory claims. Typical: 2 calls, one
+of them small. Today: 2–4 on the main model.
 
-- **Merging grounding into the answer call.** Saves a call but removes the
-  independent check that the provenance story rests on.
-- **Extraction inside the answer call** (the answer returns memory
-  candidates too). Saves the background call but makes the answer you wait for
-  longer and mixes two jobs; option A gets most of the saving without that.
+### 3.2 Saving to memory: batched, not after every reply
 
-### Effect if A–E are done
+| Trigger | What happens |
+|---|---|
+| "Remember that…" | Saved at once by `memory_write` inside the answer call (exists today). No extra call |
+| Enough unsaved conversation (8 exchanges, or ~3,000 tokens of unsaved turns) | Light pass on the unsaved turns: **1 extraction call** for all of them |
+| Chat idle for 5 minutes, or you switch to another chat | Same, if at least ~200 tokens are unsaved. Smaller leftovers wait for the next trigger |
+| Next session start / nightly sweep | Catches anything still unsaved, so nothing is lost |
+| "Save now" button | Runs the light pass immediately |
 
-| | Today | After A–E |
+The decision ("is there enough unsaved conversation?") is a token count on the
+server, after each reply. It is free. The trigger moves from the console to
+the server, so the API and CLI behave the same.
+
+Why batching is not worse for memory, and often better: the current chat is
+already in the prompt, so the conversation loses nothing while turns wait; and
+extraction that sees several exchanges at once has the whole arc ("I'm moving
+to Pune… actually Bangalore") instead of fragments, which means fewer notes
+to correct later.
+
+Small talk needs no filter: it adds almost no tokens, so it never triggers a
+save on its own and rides along in the next batch.
+
+**Profiles.** The demo profile (Kalki) keeps saving after every reply, because
+the showcase is watching memory change. The "You" profile uses batching; the
+reply pill shows `3 exchanges waiting · saved when you pause` and offers
+"Save now".
+
+### 3.3 Topic threads: free in the common case
+
+From [CONTEXT-THREADS.md](CONTEXT-THREADS.md), with the cost choices made:
+
+- **Off in short chats.** Threads switch on once the session passes ~2,000
+  tokens. Below that, everything fits and old turns barely distract.
+- **Routing by embeddings only.** Compare the message's retrieval vector with
+  each thread's centroid. When unsure, continue the current thread (today's
+  behaviour).
+- **Free correction from the answer call.** The answer's output gets a
+  `topic` field (`same` / `new` / `return:<thread>`, plus a short title). It
+  costs a few output tokens and fixes any wrong embedding decision from the
+  next message on.
+- **Standalone search query without an LLM:** the message plus the previous
+  user turn of the active thread.
+
+No LLM call is added for topics, in any case.
+
+### 3.4 Deep pass: fewer calls, half price when scheduled
+
+| Change | Before | After |
 |---|---|---|
-| While you wait | 2–4 (up to 5) | 1–2 (answer + small-model grounding) |
-| Background per message | 1 | ~1 per N messages |
-| Deep pass | up to ~50 `verify` + pages + skills + core | ~10 calls, at about half price |
+| Verify in batches | 1 call per unconfirmed note, up to 50 | 10 notes per call, up to 5 calls |
+| Wiki pages in batches | 1 call per changed entity | up to 5 entities per call |
+| Scheduled deep pass | direct API | OpenAI Batch API (about half price, results within 24 h) |
+| "Dream now" from the console | direct API | unchanged (someone is watching) |
 
-## 4. Suggested order
+A batch that fails is retried as a batch; notes stay unconfirmed until it
+succeeds, as today with the token budget.
 
-1. Call meter, with the counter fixed to count requests — so every later
-   change shows its saving. Free (no API spend).
-2. A (debounce) and D (inline skills, one tool round) — biggest saving for
-   least risk.
-3. B and C for the deep pass.
-4. E (small-model grounding).
+### 3.5 Call meter
+
+Every reply shows `2 calls · 9.8k in / 0.5k out`, split into *answer* (what
+you waited for) and *memory update* (background, when it ran), with a
+click-through to each call. The counter counts API requests, including tool
+rounds. It is built first, so every other change shows its saving.
+
+## 4. Result
+
+| | Today | Chosen design |
+|---|---|---|
+| Calls while you wait | 2–4, main model, worst 5 | 1–2: answer (main) + grounding (small) |
+| Background calls | 1 per reply | ~1 per 8 exchanges |
+| Topic handling | none | no LLM call |
+| Deep pass | up to ~50 `verify` + 1 per page + skills + core | up to ~5 `verify` + a few pages + skills + core, half price when scheduled |
+
+## 5. Alternatives considered and not chosen
+
+| Alternative | Why not |
+|---|---|
+| Small LLM call to classify each message's topic | A call on every message for a decision embeddings and the answer's own `topic` field already make |
+| Grounding merged into the answer call | Saves a call but removes the independent check that the provenance story rests on |
+| Extraction inside the answer call (the answer also returns memory candidates) | Makes the answer you wait for longer and mixes two jobs; batching saves more |
+| Extraction on a small model | Extraction decides memory quality, and after batching it is rare; the saving is small and the risk is wrong or missing notes |
+| A heuristic filter that skips "unimportant" messages | Risky ("I'm vegetarian" is short and important); batching makes it unnecessary |
+| Saving only at session end | The chat has no end button, and a long-open chat would never save; the token and idle triggers cover it |
+
+## 6. Build order
+
+1. **Call meter**, counting API requests. Free.
+2. **Batched saving** (server-side triggers, "Save now", demo profile
+   unchanged) and **built-in skills inlined + one search round**. Biggest
+   saving for least risk.
+3. **Small model for grounding.**
+4. **Deep-pass batching**, then the Batch API for scheduled runs.
+5. **Topic threads** (schema v7), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
+
+Each step is checked with the free offline backend and the existing tests; a
+paid comparison runs only if you approve the spend.

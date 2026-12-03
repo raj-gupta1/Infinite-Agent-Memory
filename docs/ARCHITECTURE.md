@@ -49,6 +49,20 @@ our own runtime and store and adopted four of its ideas:
 One fix came out of this work: the API's per-request SQLite connection may now move between threads, but is
 never used by two threads at once. The console's parallel requests exposed it.
 
+### Planned changes: cost and working memory (designed, not built)
+
+Chosen for the best cost-to-quality trade-off: spend the main model where it decides memory quality
+(extraction, answering), make what runs on every message free or small, and batch background work. Details
+and the alternatives rejected: [LLM-CALLS.md](LLM-CALLS.md) and [CONTEXT-THREADS.md](CONTEXT-THREADS.md).
+
+| Change | What it adds | Effect on the memory design |
+|---|---|---|
+| **Call meter** | Calls and tokens under every reply, split into answer and memory update; the counter counts API requests, including tool rounds | None: reporting only |
+| **Batched saving** | The light pass runs on a server-side trigger (8 unsaved exchanges or ~3,000 unsaved tokens, 5 minutes idle, switching chats, next session, "Save now") instead of after every reply. "Remember that…" still saves at once through `memory_write`. The demo profile keeps saving after every reply | **Dreaming cadence:** light pass per batch of exchanges, not per reply. Background calls drop from 1 per reply to about 1 per 8 exchanges |
+| **Leaner answer** | The 3 built-in skills (~500 tokens) move into the frozen instructions; at most 1 `memory_search` round; grounding on a small model, still a separate call | Answer path: 1–2 calls instead of 2–4. Provenance unchanged |
+| **Batched deep pass** | Verify 10 notes per call, pages up to 5 entities per call; scheduled runs through the OpenAI Batch API | Up to ~50 verify calls become up to ~5; scheduled runs at about half price |
+| **Topic threads** | Each turn gets a `thread_id`, routed by the retrieval embedding (no LLM call) and corrected by a `topic` field in the answer's output. Only the active thread goes into the prompt word for word; other threads appear as one-line stubs, reopened with an `open_thread` tool. Search uses the message plus the previous turn of the thread. Off in chats under ~2,000 tokens | **Data model:** schema v7 (`turns.thread_id`, `threads` table). **Working memory:** the session block holds a topic, not a time window. **Dreaming:** episodes per thread, linked across sessions |
+
 ## 2. Architecture at a glance
 
 ![Updated architecture](agent-memory-architecture.svg)
@@ -193,6 +207,10 @@ Steps 1 and 4 are deliberately plain code, not AI. One decides what to work on a
 | **Never** | During a live session | None | Keeping injected context fixed for the whole session keeps its cache entry valid. In-session learning goes through `memory_write` |
 
 The article gives no schedule. It only suggests tuning "the cadence of dreaming (e.g., based on how often memories are accessed)." The triggers above are our design choice.
+
+In the build, the console runs the light pass after every reply. The planned batched saving
+([LLM-CALLS.md](LLM-CALLS.md), section 3.2) moves it to a server-side trigger on unsaved conversation, idle time
+or switching chats, which is closer to the "session end" row above for a chat that never formally ends.
 
 ### What each agent may change
 
