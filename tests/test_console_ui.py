@@ -192,6 +192,26 @@ def test_chat_answers_remembers_and_reopens(browser, site):
     done(page)
 
 
+def test_every_reply_shows_its_calls_and_tokens(browser, site):
+    """The call meter: a pill under the reply with the number of model calls, a per-step
+    breakdown on click, the memory update's own count, and the same pill after a reopen."""
+    page = open_page(browser, site, "me")
+    page.fill("#message-input", "We are moving to Bangalore in March.")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
+    pill = page.inner_text("#messages .meter-pill")
+    assert "call" in pill and "offline" in pill  # offline backend: calls but no tokens
+    assert not page.is_visible("#messages .meter-list")
+    page.click("#messages .meter-pill")
+    steps = page.eval_on_selector_all("#messages .meter-list tbody tr td:first-child", "e => e.map(x => x.textContent)")
+    assert "Answer" in steps
+    assert "call" in page.inner_text("#messages .pill.mem")  # what the memory update cost
+    page.reload()
+    page.wait_for_selector("#messages .meter-pill", timeout=10000)
+    assert page.inner_text("#messages .meter-pill") == pill
+    done(page)
+
+
 def test_add_to_memory_in_your_profile_has_no_samples(browser, site):
     page = open_page(browser, site, "me")
     page.click("#add-memory")

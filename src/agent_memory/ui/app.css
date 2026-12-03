@@ -145,7 +145,7 @@ button.pill:hover { color: var(--text); background: var(--panel-2); }
 .pill.warn { color: var(--warn); border-color: transparent; background: var(--warn-soft); }
 .pill.bad { color: var(--bad); border-color: transparent; background: var(--bad-soft); }
 .pill .icon { width: 14px; height: 14px; }
-.sources, .removed-list { margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 4px 12px; font-size: 13.5px; }
+.sources, .removed-list, .meter-list { margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 4px 12px; font-size: 13.5px; }
 .source { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .source:last-child { border-bottom: 0; }
 .source .num { font-weight: 700; color: var(--memory); min-width: 18px; }
@@ -519,3 +519,9 @@ a.side-link { text-decoration: none; font-size: 15px; }
 .eval-method ul { margin: 6px 0; padding-left: 20px; font-size: 13.5px; }
 .plan { margin-top: 8px; }
 .job-log { max-height: 260px; }
+
+/* call meter under each reply */
+.meter-list { padding: 8px 12px; }
+.meter-list table.grid { width: 100%; }
+.meter-list td:nth-child(n+2) { white-space: nowrap; }
+.meter-list p { margin: 6px 0 0; }
