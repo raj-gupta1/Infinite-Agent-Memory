@@ -72,6 +72,16 @@ class _LazyLLM:
     def structured(self, **kwargs):
         return self._runtime.llm.structured(**kwargs)
 
+    @property
+    def supports_batch(self) -> bool:
+        return bool(getattr(self._runtime.llm, "supports_batch", False))
+
+    def submit_batch(self, requests):
+        return self._runtime.llm.submit_batch(requests)
+
+    def batch_state(self, batch_id: str):
+        return self._runtime.llm.batch_state(batch_id)
+
 
 class _LazyEmbedder:
     def __init__(self, runtime: Runtime):
@@ -173,6 +183,10 @@ class JobManager:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 
+def _age(iso: str) -> float:
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(iso)).total_seconds()
+
+
 class SaveRunner:
     """Runs the memory saver's decisions (dreaming/saver.py) as background jobs.
 
@@ -226,14 +240,31 @@ class SaveRunner:
                 "reason": reason, "mode": s.save_mode, "idle_save_in_seconds": idle_save_in}
 
     def sweep(self) -> list[dict]:
-        """Save chats that went idle with enough unsaved conversation (also leftovers after a restart)."""
+        """Save chats that went idle with enough unsaved conversation (also leftovers after a restart),
+        and finish scheduled deep passes whose Batch API results may be back."""
+        s = self._runtime.settings
         with self._runtime.system() as system:
-            due = MemorySaver(system.store, self._runtime.settings).idle()
-        return [self.start(user_id, ids, "idle") for user_id, ids in due.items()]
+            due = MemorySaver(system.store, s).idle()
+            batch_users = sorted({b.user_id for b in system.store.batches.pending()
+                                  if not b.checked_at or _age(b.checked_at) >= s.batch_poll_seconds})
+        jobs = [self.start(user_id, ids, "idle") for user_id, ids in due.items()]
+        return jobs + [self.start_collect(user_id) for user_id in batch_users]
+
+    def start_collect(self, user_id: str) -> dict:
+        """A background job that applies finished Batch API results (shares the user's save slot)."""
+        from .routes.dreaming import collect_work
+
+        with self._lock:
+            busy = self.active(user_id)
+            if busy:
+                return busy
+            job = self._runtime.jobs.submit("collect", user_id, collect_work(user_id, self._runtime.settings.batch_poll_seconds))
+            self._active[user_id] = job["id"]
+        return job
 
     def start_sweeper(self) -> None:
         s = self._runtime.settings
-        if s.save_sweep_seconds <= 0 or s.save_mode == "manual" or self._thread is not None:
+        if s.save_sweep_seconds <= 0 or (s.save_mode == "manual" and not s.deep_batch_api) or self._thread is not None:
             return
 
         def loop() -> None:
