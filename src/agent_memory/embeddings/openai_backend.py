@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 
+from ..meter import record_embedding
 from .base import normalise, prepare
 
 BATCH_ITEMS = 128
@@ -45,5 +46,7 @@ class OpenAIEmbedder:
         response = self.client.embeddings.create(**kwargs)
         self.usage["calls"] += 1
         self.usage["texts"] += len(batch)
-        self.usage["input_tokens"] += int(getattr(response.usage, "prompt_tokens", 0) or 0)
+        tokens = int(getattr(response.usage, "prompt_tokens", 0) or 0)
+        self.usage["input_tokens"] += tokens
+        record_embedding(requests=1, texts=len(batch), input_tokens=tokens)
         return [normalise(np.array(d.embedding, dtype=np.float32)) for d in sorted(response.data, key=lambda d: d.index)]
