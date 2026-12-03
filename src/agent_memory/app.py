@@ -125,6 +125,13 @@ class MemorySystem:
             self.sync_index(user_id, trace)
         return outcome
 
+    def collect_batches(self, user_id: str, trace: Trace | None = None, min_interval: float = 0) -> list[DreamStats]:
+        """Finish scheduled deep passes whose Batch API results are back (see dreaming/deferred.py)."""
+        runs = self.scheduler.collect(user_id, trace if trace is not None else NULL, min_interval)
+        if runs:
+            self.sync_index(user_id, trace)
+        return runs
+
     def sync_index(self, user_id: str, trace: Trace | None = None) -> dict[str, int]:
         if self.index is None:
             return {}

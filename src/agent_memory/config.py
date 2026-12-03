@@ -137,6 +137,15 @@ class Settings:
     # Tokens one dreaming pass may spend (0 = no limit). Work that does not fit
     # waits for the next run: sessions stay unprocessed, notes stay unconfirmed.
     dream_token_budget: int = 0
+    # Deep pass batching: notes checked per verify call, entities written per page call.
+    # 1 = one call per note / entity (the old behaviour).
+    verify_batch_size: int = 10
+    page_batch_size: int = 5
+    # Scheduled deep passes send their verify calls through the provider's Batch API
+    # (about half price, results within 24 h; dreaming/deferred.py). Off by default
+    # until checked on a real run. "Dream now" and `agent-memory dream` stay direct.
+    deep_batch_api: bool = False
+    batch_poll_seconds: int = 300  # how often the server asks whether a batch is done
 
     # Saving to memory (see dreaming/saver.py). "batched": the light pass runs when
     # a chat has enough unsaved conversation, goes idle, or the user moves to another
@@ -186,6 +195,10 @@ class Settings:
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
             dream_token_budget=_env_int("AGENT_MEMORY_DREAM_TOKEN_BUDGET", 0),
+            verify_batch_size=max(1, _env_int("AGENT_MEMORY_VERIFY_BATCH", 10)),
+            page_batch_size=max(1, _env_int("AGENT_MEMORY_PAGE_BATCH", 5)),
+            deep_batch_api=e("AGENT_MEMORY_DEEP_BATCH_API", "0").lower() in ("1", "true", "yes"),
+            batch_poll_seconds=_env_int("AGENT_MEMORY_BATCH_POLL_SECONDS", 300),
             save_mode=e("AGENT_MEMORY_SAVE_MODE", "batched"),
             save_after_exchanges=_env_int("AGENT_MEMORY_SAVE_AFTER_EXCHANGES", 8),
             save_after_tokens=_env_int("AGENT_MEMORY_SAVE_AFTER_TOKENS", 3000),

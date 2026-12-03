@@ -7,7 +7,7 @@ from agent_memory.ingestion import SessionInput, ingest_sessions, load_sessions
 from agent_memory.llm import OfflineLLM
 from agent_memory.storage import MemoryStore
 
-from conftest import EXAMPLE, ScriptedLLM
+from conftest import EXAMPLE, ScriptedLLM, blank_pages, verdicts
 
 OFFLINE = Settings(llm="offline")
 
@@ -62,8 +62,8 @@ def test_adaptive_threshold_learns_and_persists(tmp_path):
                                                 "text": f"Unrelated claim {i} about Mars.", "event_date": "",
                                                 "source_turn_ids": [line.split("]")[0][1:]], "reason": ""}
                                                for i, line in enumerate(l for l in kw["user_content"].splitlines() if l.startswith("[u-s"))]},
-        "verify": {"verdict": "unsupported", "corrected_text": "", "event_date": "", "reason": "no"},
-        "page": {"title": "", "body": ""}, "core": {"body": ""},
+        "verify": verdicts("unsupported"),
+        "page": blank_pages, "core": {"body": ""},
     })
     with MemoryStore(db) as store:
         system = MemorySystem(settings, store=store, llm=drifting)

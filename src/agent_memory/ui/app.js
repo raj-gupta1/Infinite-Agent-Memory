@@ -1584,6 +1584,22 @@ async function memSkills() {
 
 /* ================================================================== dreaming page */
 
+/* A scheduled deep pass sent to the Batch API (AGENT_MEMORY_DEEP_BATCH_API): waiting, or the latest outcome. */
+function batchNote(d) {
+  const latest = (d.batches || [])[0];
+  if (!d.batch_api && !latest) return '';
+  if (latest && latest.status === 'submitted') {
+    return h('p', { class: 'small batch-note', 'data-batch': latest.status },
+      h('span', { class: 'tag warn' }, 'waiting'), ` Deep pass sent to the Batch API ${fmtTime(latest.submitted_at)}: `
+      + `${plural(latest.notes, 'note')} to verify at batch price. It finishes when the results are back (within 24 h)`
+      + (latest.checked_at ? `; last checked ${fmtTime(latest.checked_at)} (${latest.detail || 'pending'}).` : '.'));
+  }
+  const last = latest ? ` Last batch: ${latest.status}${latest.finished_at ? ' ' + fmtTime(latest.finished_at) : ''}`
+    + (latest.status === 'failed' && latest.detail ? ` (${latest.detail})` : '') + '.' : '';
+  return h('p', { class: 'muted small batch-note', 'data-batch': latest ? latest.status : 'none' },
+    'Scheduled deep passes verify notes through the Batch API (about half price, results within 24 h).' + last);
+}
+
 async function renderDreaming() {
   const page = $('#view-dreaming');
   const pipeEl = h('div', { class: 'pipe' });
@@ -1603,7 +1619,8 @@ async function renderDreaming() {
         h('p', { class: 'muted small' }, `If a session ended now: light ${d.next_decision.light ? 'yes' : 'no'}, deep ${d.next_decision.deep ? 'yes' : 'no'} (${d.next_decision.reason}).`),
         d.estimate ? h('p', { class: 'muted small' }, `Running both passes now would send about ${d.estimate.input_tokens.toLocaleString()} input tokens`
           + ` (${plural(d.estimate.light.sessions, 'session')} to extract, ${plural(d.estimate.deep.notes_to_verify, 'note')} to verify, ${plural(d.estimate.deep.pages_to_rebuild, 'page')} to rebuild; outputs extra). `
-          + (d.estimate.token_budget_per_pass ? `Budget: ${d.estimate.token_budget_per_pass.toLocaleString()} tokens per pass.` : 'No token budget set.')) : ''));
+          + (d.estimate.token_budget_per_pass ? `Budget: ${d.estimate.token_budget_per_pass.toLocaleString()} tokens per pass.` : 'No token budget set.')) : '',
+        batchNote(d)));
       history.replaceChildren(d.runs.length ? table(['run', 'finished', 'result'], d.runs.map((r) => [h('span', { class: 'mono' }, r.id), r.finished_at ? fmtTime(r.finished_at) : h('span', { class: 'tag warn' }, 'interrupted'), statsLine(r.stats)]))
         : h('p', { class: 'muted' }, 'No runs yet.'));
     } catch (err) { schedCard.replaceChildren(h('p', { class: 'muted' }, err.message)); }

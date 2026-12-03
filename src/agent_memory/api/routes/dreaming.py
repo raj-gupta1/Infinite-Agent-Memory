@@ -46,6 +46,16 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None,
     return work
 
 
+def collect_work(user_id: str, min_interval: float = 0) -> Callable[[MemorySystem], dict]:
+    """Finish the user's scheduled deep passes whose Batch API results are back."""
+    def work(system: MemorySystem) -> dict:
+        with user_lock(user_id), metered() as meter:
+            runs = system.collect_batches(user_id, min_interval=min_interval)
+        return {"user_id": user_id, "mode": "collect", "decision": None, "runs": [r.as_dict() for r in runs],
+                "meter": meter.summary()}
+    return work
+
+
 @router.post("/users/{user_id}/dream", response_model=DreamResult | Job,
              responses={202: {"model": Job, "description": "queued as a background job"}},
              summary="Run dreaming for a user")
@@ -82,7 +92,9 @@ def dream_runs(user_id: str, system: System) -> DreamRuns:
                      threshold=scheduler.threshold(user_id), state=system.store.runs.scheduler_state(user_id),
                      signals={**signals.__dict__, "debt": round(signals.debt, 2)},
                      next_decision={"light": decision.light, "deep": decision.deep, "reason": decision.reason},
-                     estimate=system.dreamer.estimate(user_id))
+                     estimate=system.dreamer.estimate(user_id),
+                     batches=[b.as_dict() for b in system.store.batches.for_user(user_id)],
+                     batch_api=system.settings.deep_batch_api)
 
 
 @router.get("/jobs/{job_id}", response_model=Job, summary="Background job status")

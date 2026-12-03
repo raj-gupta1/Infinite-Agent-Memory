@@ -292,6 +292,9 @@ class DreamRuns(BaseModel):
     next_decision: dict = Field(description="what the scheduler would run if the session ended now")
     estimate: dict | None = Field(None, description="rough input tokens for running both passes now, and the per-pass "
                                   "token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra")
+    batches: list[dict] = Field(default_factory=list, description="scheduled deep passes sent to the Batch API "
+                                "(AGENT_MEMORY_DEEP_BATCH_API), newest first: status submitted, applying, applied or failed")
+    batch_api: bool = Field(False, description="whether scheduled deep passes go through the Batch API")
 
 
 class Job(BaseModel):

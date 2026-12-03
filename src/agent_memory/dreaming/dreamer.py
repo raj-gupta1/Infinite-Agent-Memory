@@ -68,18 +68,25 @@ class Dreamer:
     def _deep_estimate(self, user_id: str) -> dict:
         verify, pages, core = self.verify.estimate(user_id), self.pages.estimate(user_id), self.core.estimate(user_id)
         skills = self.skills.estimate(user_id) if self.skills is not None else {"input_tokens": 0}
-        return {"notes_to_verify": verify["notes"], "pages_to_rebuild": pages["pages"],
+        return {"notes_to_verify": verify["notes"], "verify_calls": verify["calls"], "verify_tokens": verify["input_tokens"],
+                "pages_to_rebuild": pages["pages"], "page_calls": pages["calls"],
                 "input_tokens": verify["input_tokens"] + pages["input_tokens"] + core["input_tokens"] + skills["input_tokens"]}
 
-    def deep_pass(self, user_id: str, trace: Trace | None = None) -> DreamStats:
-        """Verify unconfirmed notes, rebuild pages, learn skills, recompile injected context."""
+    def deep_pass(self, user_id: str, trace: Trace | None = None, *,
+                  verify: Callable[[str, DreamStats], None] | None = None,
+                  verify_title: str = "Verify unconfirmed notes") -> DreamStats:
+        """Verify unconfirmed notes, rebuild pages, learn skills, recompile injected context.
+
+        `verify` replaces the verify step: the deferred deep pass (deferred.py) passes
+        one that applies verdicts already returned by the Batch API."""
         with self._traced(trace) as t:
             stats = self.ctx.start(user_id, "deep")
-            stats.estimated_tokens = self._deep_estimate(user_id)["input_tokens"]
+            deep = self._deep_estimate(user_id)
+            stats.estimated_tokens = deep["input_tokens"] - (deep["verify_tokens"] if verify else 0)
             t.emit("deep", "Deep pass", run_id=stats.run_id, estimated_tokens=stats.estimated_tokens,
                    token_budget=stats.token_budget)
             steps: list[tuple[str, str, Callable[[str, DreamStats], None]]] = [
-                ("verify", "Verify unconfirmed notes", self.verify.run),
+                ("verify", verify_title, verify or self.verify.run),
                 ("pages", "Rebuild wiki pages", self.pages.run),
             ]
             if self.skills is not None:

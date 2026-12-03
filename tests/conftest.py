@@ -45,6 +45,17 @@ def demo_store(store):
     return store
 
 
+def verdicts(verdict: str = "supported", corrected_text: str = "", event_date: str = "", reason: str = ""):
+    """A scripted deep-pass "verify" reply: the same verdict for every note in the batch."""
+    return lambda kw: {"verdicts": [{"note_id": n["id"], "verdict": verdict, "corrected_text": corrected_text,
+                                     "event_date": event_date, "reason": reason} for n in kw["payload"]["notes"]]}
+
+
+def blank_pages(kw):
+    """A scripted deep-pass "page" reply: an empty page for every entity in the batch."""
+    return {"pages": [{"entity": e["entity"], "title": "", "body": ""} for e in kw["payload"]["entities"]]}
+
+
 class ScriptedLLM:
     """Returns canned JSON per route; records what it was asked."""
 

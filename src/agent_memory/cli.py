@@ -46,6 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--light-only", action="store_true", help="extract notes only")
     mode.add_argument("--auto", action="store_true", help="let the scheduler decide whether a deep pass is due")
     mode.add_argument("--plan", action="store_true", help="estimate the work and input tokens of a run now, without running it")
+    mode.add_argument("--collect", action="store_true",
+                      help="finish scheduled deep passes whose Batch API results are back (AGENT_MEMORY_DEEP_BATCH_API)")
 
     p = sub.add_parser("index", help="embed new or changed turns, notes and pages for vector search")
     p.add_argument("--user", help="one user (default: every user)")
@@ -243,6 +245,10 @@ def _dream_one(system: MemorySystem, user: str, args: argparse.Namespace) -> dic
     if args.auto:
         outcome = system.end_session(user)
         return {"user": user, "schedule": outcome.as_dict()}
+    if args.collect:
+        runs = system.collect_batches(user)
+        return {"user": user, "runs": [r.as_dict() for r in runs],
+                "waiting": [b.as_dict() for b in system.store.batches.pending(user)]}
     runs = system.dream(user, deep=not args.light_only)
     return {"user": user, "runs": [r.as_dict() for r in runs]}
 

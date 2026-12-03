@@ -66,7 +66,8 @@ def site(tmp_path_factory):
         if server.started:
             break
         time.sleep(0.05)
-    yield {"base": f"http://127.0.0.1:{port}/ui/", "evals": evals, "runs": tmp / "runs", "data": data}
+    yield {"base": f"http://127.0.0.1:{port}/ui/", "evals": evals, "runs": tmp / "runs", "data": data,
+           "db": settings.db_path}
     server.should_exit = True
     thread.join(timeout=5)
 
@@ -240,6 +241,24 @@ def test_idle_chat_warns_that_the_prompt_cache_expired(browser, site):
     page.wait_for_selector("#idle-notice:not([hidden])", timeout=5000)
     text = page.inner_text("#idle-notice")
     assert text.startswith("Idle 2h 10m. The prompt cache has likely expired") and "re-cache about" in text
+    done(page)
+
+
+def test_dreaming_shows_a_deep_pass_waiting_for_the_batch_api(browser, site):
+    """A scheduled deep pass sent to the Batch API is visible until its results are applied."""
+    from agent_memory.storage import MemoryStore
+
+    with MemoryStore(site["db"]) as store:
+        store.batches.add("batch_ui_test", "me", "verify", {"verify-0": {"N1": 1, "N2": 1}, "verify-1": {"N3": 1}})
+    page = open_page(browser, site, path="#/dreaming")
+    note = page.wait_for_selector(".batch-note[data-batch='submitted']", timeout=10000)
+    text = note.inner_text()
+    assert "Deep pass sent to the Batch API" in text and "3 notes to verify" in text
+    with MemoryStore(site["db"]) as store:
+        store.batches.finish("batch_ui_test", "failed", "expired with no results")
+    page.reload()
+    note = page.wait_for_selector(".batch-note[data-batch='failed']", timeout=10000)
+    assert "Last batch: failed" in note.inner_text() and "expired with no results" in note.inner_text()
     done(page)
 
 
