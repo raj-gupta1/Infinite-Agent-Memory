@@ -138,11 +138,12 @@ the stream starts, so a wrong user or session is still a plain 404.
 | `model` | the model's raw segments, usage (including cache reads), stop reason, duration |
 | `check` | the structural check: each segment kept or removed, with the reason |
 | `ground` | the grounding check's verdicts and removals |
-| `answer` | the final answer, claims and removed statements |
+| `answer` | the final answer, claims and removed statements, and its `meter` (calls and tokens) |
 | `schedule`, `adapt` | dreaming: the scheduler's signals and decision; the learned threshold after a deep pass |
 | `light`, `extract`, `light_done` | the light pass: pending sessions; per session, proposed, applied and rejected operations |
 | `deep`, `verify_notes`, `verify`, `pages`, `skills`, `core`, `deep_done` | the deep pass, step by step (`core` carries the new injected context) |
 | `index` | the vector index update |
+| `meter` | dreaming: every model and embedding request the update made, with tokens |
 
 The answer's events are also stored: `GET /v1/users/{user_id}/answers/{answer_id}` returns them as `pipeline`.
 
@@ -158,6 +159,11 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
 - `removed`: statements the provenance check dropped, with a `reason` (for example "cited turns do not
   support it" or "uncited claim about the past").
 - `abstained`: true when memory did not support an answer.
+- `meter`: what the answer cost. `requests` counts chat-model API requests, so an answer that searched
+  memory again counts twice; `input_tokens` is the whole prompt, of which `cached_input_tokens` came from the
+  prompt cache; `output_tokens` includes `reasoning_tokens`; `embedding_requests` and `embedding_tokens`
+  cover embeddings. `calls` lists each step (`answer`, `ground`, `compact`) with its model, requests and
+  tokens. Stored with the answer, so `GET .../answers/{answer_id}` returns it in `record.meter`.
 
 **Messages** also return:
 - `user_turn_id` and `reply_turn_id`: the logged turns.
@@ -168,6 +174,8 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
 - Synchronous calls return the run stats: notes added or superseded, relations, verified or corrected
   notes, pages, skills proposed or activated, and the injected-context version. `auto` mode also returns
   the scheduler's decision and its learned threshold.
+- `meter`: the same totals as an answer's, for the whole update (passes and vector index). Each run also
+  carries its own model calls in `calls`, and `summary.model_requests`.
 - `background: true` returns a `Job`. Poll `GET /v1/jobs/{id}` until `status` is `succeeded` or `failed`.
 - Job status is held in memory and lost on restart. The work itself is not lost, because it is written to
   the database, and an interrupted run is picked up by the next one.
