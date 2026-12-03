@@ -210,8 +210,19 @@ class Forgetter:
             q(f"DELETE FROM processed_sessions WHERE session_id IN ({m})", session_ids)
             q(f"DELETE FROM thread_turns WHERE session_id IN ({m})", session_ids)  # titles quote the chat
             q(f"DELETE FROM threads WHERE session_id IN ({m})", session_ids)
+            # episodes quote the chat; a storyline it was in is dissolved (its title and vectors
+            # came from it too), and the other episodes are linked again on the next deep pass
+            touched = [r[0] for r in q(f"SELECT DISTINCT storyline FROM episodes WHERE session_id IN ({m})"
+                                       " AND storyline IS NOT NULL", session_ids)]
+            q(f"DELETE FROM episodes WHERE session_id IN ({m})", session_ids)
+            if touched:
+                t = _marks(touched)
+                q(f"UPDATE episodes SET storyline = NULL, vec = NULL, linked_at = NULL WHERE storyline IN ({t})", touched)
+                q(f"DELETE FROM storylines WHERE seq IN ({t})", touched)
             report.sessions = q(f"DELETE FROM sessions WHERE id IN ({m})", session_ids).rowcount
         if whole_user:
             q("DELETE FROM dream_runs WHERE user_id = ?", (user_id,))
             q("DELETE FROM scheduler_state WHERE user_id = ?", (user_id,))
             q("DELETE FROM deferred_batches WHERE user_id = ?", (user_id,))
+            q("DELETE FROM episodes WHERE user_id = ?", (user_id,))
+            q("DELETE FROM storylines WHERE user_id = ?", (user_id,))

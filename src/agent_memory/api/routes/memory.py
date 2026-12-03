@@ -1,4 +1,4 @@
-"""Read what memory holds: notes, graph, pages, injected context, stats; forget a user."""
+"""Read what memory holds: notes, graph, pages, storylines, injected context, stats; forget a user."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from fastapi import APIRouter, Query
 
 from ..deps import System
 from ..errors import NotFound
-from ..schemas import CoreMemory, ForgetResult, GraphView, NoteDetail, NoteList, Page, Stats, Turn, UserSummary
+from ..schemas import (CoreMemory, EpisodeOut, ForgetResult, GraphView, NoteDetail, NoteList, Page, Stats, StorylineList,
+                       StorylineOut, Turn, UserSummary)
 
 router = APIRouter(tags=["memory"])
 
@@ -61,6 +62,28 @@ def graph(user_id: str, system: System, query: str | None = None,
 @router.get("/users/{user_id}/pages", response_model=list[Page], summary="Wiki pages")
 def pages(user_id: str, system: System) -> list[Page]:
     return system.store.pages.for_user(user_id)
+
+
+@router.get("/users/{user_id}/storylines", response_model=StorylineList, summary="Storylines and their episodes")
+def storylines(user_id: str, system: System) -> StorylineList:
+    """Each topic thread of a session is an episode (titled by the light pass); the deep pass
+    links episodes on the same topic across sessions into storylines, and wiki pages tell
+    an entity's history storyline by storyline."""
+    store = system.store
+    out: dict[int, list[EpisodeOut]] = {}
+    unlinked = []
+    for e in store.episodes.for_user(user_id):
+        notes = [n.id for n in store.notes.from_turns(e.turn_ids) if n.user_id == user_id and n.status == "active"]
+        item = EpisodeOut(id=e.id, session_id=e.session_id, thread=f"T{e.thread}", title=e.title, date=e.date,
+                          note_ids=notes, turns=len(e.turn_ids))
+        if e.storyline is None:
+            unlinked.append(item)
+        else:
+            out.setdefault(e.storyline, []).append(item)
+    stories = [StorylineOut(id=s.id, title=s.title, entities=sorted(s.entities), episodes=out[s.seq])
+               for s in store.episodes.storylines(user_id) if s.seq in out]
+    stories.sort(key=lambda s: (-len(s.episodes), s.episodes[0].date or ""))
+    return StorylineList(storylines=stories, unlinked=unlinked)
 
 
 @router.get("/users/{user_id}/core", response_model=CoreMemory, summary="The injected context")

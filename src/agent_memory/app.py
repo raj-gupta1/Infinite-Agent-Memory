@@ -88,7 +88,8 @@ class MemorySystem:
 
     @cached_property
     def dreamer(self) -> Dreamer:
-        return Dreamer(self.store, self.llm, self.settings, self.skill_gate if self.settings.skills else None)
+        return Dreamer(self.store, self.llm, self.settings, self.skill_gate if self.settings.skills else None,
+                       index=lambda: self.index)
 
     @cached_property
     def scheduler(self) -> DreamScheduler:

@@ -44,6 +44,9 @@ class DreamStats:
     corrected: int = 0
     unsupported: int = 0
     pages: int = 0
+    episodes: int = 0  # light: episodes recorded (one per topic thread of a session)
+    linked: int = 0  # deep: episodes linked into storylines
+    storylines: int = 0  # deep: storylines started
     skills_proposed: int = 0
     skills_activated: int = 0
     skills_rejected: int = 0

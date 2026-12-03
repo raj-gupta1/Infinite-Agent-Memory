@@ -187,8 +187,9 @@ seconds per question (the two-question recheck below took under a minute). Both 
 here before are now built (DESIGN.md section 8): the short built-in skills sit in the prompt instead of a
 load_skill round, and the grounding check runs on a smaller model. Memory builds also verify ten notes per call
 now (DESIGN.md section 9), so a build makes fewer calls than the figures above. Evaluation answers have no live
-chat, so topic threads do not apply to them, but the vector relevance floor does. Results recorded before these
-changes used the old path, so compare like with like.
+chat, so topic threads do not apply to them, but the vector relevance floor does. Memory builds also record
+an episode per session and link episodes into storylines, which wiki pages now follow (DESIGN.md section 10; no
+model call added). Results recorded before these changes used the old path, so compare like with like.
 
 **From the console.** Open **Evaluation**. Your profile lists the real runs; the **Demo · Kalki** profile lists the
 free practice runs on the offline stub model.

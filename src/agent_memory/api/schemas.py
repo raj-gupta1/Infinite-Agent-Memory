@@ -121,6 +121,29 @@ class ThreadState(BaseModel):
     turn_ids: list[str] = Field(description="the thread's turns (a reply is in the thread of its message)")
 
 
+class EpisodeOut(BaseModel):
+    id: str = Field(description="E1, E2, ...")
+    session_id: str
+    thread: str = Field(description="the topic thread of the session it covers (T1 when the chat never split)")
+    title: str = Field(description="named by the light pass, in the call that extracts the notes")
+    date: str | None
+    note_ids: list[str] = Field(description="active notes extracted from its turns")
+    turns: int
+
+
+class StorylineOut(BaseModel):
+    id: str = Field(description="S1, S2, ...")
+    title: str = Field(description="the title of its first episode")
+    entities: list[str]
+    episodes: list[EpisodeOut] = Field(description="oldest first")
+
+
+class StorylineList(BaseModel):
+    """Episodes on the same topic across sessions, linked by the deep pass (no model call)."""
+    storylines: list[StorylineOut] = Field(description="most episodes first")
+    unlinked: list[EpisodeOut] = Field(description="episodes the next deep pass will link, or with nothing remembered")
+
+
 class SessionDetail(SessionSummary):
     transcript: list[Turn]
     threads: list[ThreadState] = Field(default_factory=list, description="topic threads of this chat (one, until the "

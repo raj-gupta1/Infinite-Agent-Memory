@@ -4,9 +4,10 @@ It holds no data of its own. Each pass reads the store, asks the model for
 proposed changes, checks them in plain code (staging.py) and commits the
 survivors as new versions. Transcripts are read-only to it.
 
-    light pass  (after each session)  extraction.LightPass
-    deep pass   (when the scheduler   verification.VerifyStep -> representations.PageStep
-                 says so)             -> skills.SkillStep (gated) -> injected.CoreStep
+    light pass  (after each session)  extraction.LightPass (notes, and an episode per topic thread)
+    deep pass   (when the scheduler   verification.VerifyStep -> storylines.StorylineStep
+                 says so)             -> representations.PageStep -> skills.SkillStep (gated)
+                                      -> injected.CoreStep
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from ..config import Settings
+from ..embeddings.index import VectorIndex
 from ..llm import LLM
 from ..meter import metered
 from ..storage import MemoryStore
@@ -25,14 +27,17 @@ from .injected import CoreStep
 from .representations import PageStep
 from .skill_gate import SkillGate
 from .skills import SkillStep
+from .storylines import StorylineStep
 from .verification import VerifyStep
 
 
 class Dreamer:
-    def __init__(self, store: MemoryStore, llm: LLM, settings: Settings, skill_gate: SkillGate | None = None):
+    def __init__(self, store: MemoryStore, llm: LLM, settings: Settings, skill_gate: SkillGate | None = None,
+                 index: Callable[[], VectorIndex | None] | None = None):
         self.ctx = DreamContext(store=store, llm=llm, settings=settings)
         self.light = LightPass(self.ctx)
         self.verify = VerifyStep(self.ctx)
+        self.storylines = StorylineStep(self.ctx, index)  # `index` is called only when linking
         self.pages = PageStep(self.ctx)
         self.skills = SkillStep(self.ctx, skill_gate) if settings.skills else None
         self.core = CoreStep(self.ctx)
@@ -69,6 +74,7 @@ class Dreamer:
         verify, pages, core = self.verify.estimate(user_id), self.pages.estimate(user_id), self.core.estimate(user_id)
         skills = self.skills.estimate(user_id) if self.skills is not None else {"input_tokens": 0}
         return {"notes_to_verify": verify["notes"], "verify_calls": verify["calls"], "verify_tokens": verify["input_tokens"],
+                "episodes_to_link": self.storylines.estimate(user_id)["episodes"],
                 "pages_to_rebuild": pages["pages"], "page_calls": pages["calls"],
                 "input_tokens": verify["input_tokens"] + pages["input_tokens"] + core["input_tokens"] + skills["input_tokens"]}
 
@@ -87,6 +93,7 @@ class Dreamer:
                    token_budget=stats.token_budget)
             steps: list[tuple[str, str, Callable[[str, DreamStats], None]]] = [
                 ("verify", verify_title, verify or self.verify.run),
+                ("storylines", "Link episodes into storylines", self.storylines.run),
                 ("pages", "Rebuild wiki pages", self.pages.run),
             ]
             if self.skills is not None:

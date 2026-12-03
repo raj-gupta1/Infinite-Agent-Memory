@@ -47,7 +47,13 @@ def _extract(payload: dict) -> dict:
             "relations": ([] if entity == "user" else
                           [{"subject": "user", "predicate": "mentioned", "object": entity, "object_is_entity": True}]),
         })
-    return {"operations": ops}
+    # one episode per topic, titled by its first user message's first words
+    text = {t["id"]: t["content"] for t in payload.get("turns", []) if t["role"] == "user"}
+    episodes = []
+    for topic in payload.get("topics") or [{"topic": "T1", "turn_ids": list(text)}]:
+        first = next((text[i] for i in topic["turn_ids"] if i in text), "")
+        episodes.append({"topic": topic["topic"], "title": " ".join(first.split()[:6])})
+    return {"operations": ops, "episodes": episodes}
 
 
 @offline_route("verify")
@@ -61,6 +67,8 @@ def _page(payload: dict) -> dict:
     pages = []
     for e in payload["entities"]:
         lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in e["notes"]]
+        if e.get("storylines"):
+            lines += ["", "Storylines:", e["storylines"]]
         pages.append({"entity": e["entity"], "title": e["entity"], "body": "\n".join(lines)})
     return {"pages": pages}
 

@@ -1,10 +1,11 @@
 # Topic threads: keeping unrelated turns out of the answer
 
-Status: **built** (steps 1 and 2 of section 8), offline-tested, not yet run against a paid API. Step 3,
-thread-aware dreaming, is not built. How it was built and where it differs from this design:
-[DESIGN.md section 9](../DESIGN.md#topic-threads). In short: schema v9 with a `thread_turns` mapping table
-instead of a `turns.thread_id` column (transcripts stay append-only); no per-thread compaction yet; the
-message is embedded on its own for routing (one embedding request, only once a chat is long).
+Status: **built** (all three steps of section 8), offline-tested, not yet run against a paid API. How it
+was built and where it differs from this design: [DESIGN.md section 9](../DESIGN.md#topic-threads) and
+[section 10](../DESIGN.md#10-compaction-per-topic-and-storylines). In short: schema v9 with a `thread_turns`
+mapping table instead of a `turns.thread_id` column (transcripts stay append-only); the message is embedded on
+its own for routing (one embedding request, only once a chat is long); compaction runs per thread (schema v10);
+episodes and storylines are tables of their own (schema v11), and episodes are titled by the extract call.
 
 ## 1. The problem
 
@@ -142,6 +143,11 @@ filling the evidence block with the top-k.
   "topic continuity"), so "the trip" in March and "the trip" in May become one
   storyline on the entity's wiki page.
 
+*(Built: the extract call sees a split chat's turns grouped by thread and returns
+a title per thread in the same call; the deep pass links episodes by embedding
+similarity, with a lower bar when they share an entity, and no model call. See
+[DESIGN.md section 10](../DESIGN.md#episodes-and-storylines-thread-aware-dreaming).)*
+
 ## 5. What it costs
 
 - **LLM calls:** none added, in any case. Routing reuses the retrieval
@@ -183,14 +189,15 @@ If a paid check is wanted later, a small suite would show the effect:
    `topic` field, prompt assembly with stubs, `open_thread` tool, trace step,
    offline tests. **Done** (schema v9).
 2. Standalone search query; relevance floor. **Done.**
-3. Thread-aware dreaming (episodes, cross-session links). Not built.
+3. Thread-aware dreaming (episodes, cross-session links), and compaction per
+   thread. **Done** (schemas v10 and v11).
 
 Threads come last in the overall order in [LLM-CALLS.md](LLM-CALLS.md)
 section 6, after the cheaper cost changes.
 
 This is an architecture change (new per-message step, schema change, new
-prompt layout); it gets an entry in ARCHITECTURE.md's "Architecture changes
-since the first build" when it is built.
+prompt layout); it has entries in ARCHITECTURE.md's "Architecture changes
+since the first build".
 
 ## 9. A note on benchmarks
 

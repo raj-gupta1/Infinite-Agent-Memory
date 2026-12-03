@@ -46,7 +46,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages/stream` | The same, streamed: each pipeline step as it happens (SSE) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end` | Save now: dreaming runs for the user (`auto` lets the scheduler decide). Waits for a background save of the same user that is already running |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end/stream` | The same, streamed: the scheduler's decision and each dreaming step (SSE) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary (of the current topic thread, when the chat has several) |
 | DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
 | POST | `/v1/users/{user_id}/ask` | One-shot question from memory |
 | POST | `/v1/users/{user_id}/ask/stream` | The same, streamed (SSE) |
@@ -58,6 +58,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/users/{user_id}/notes/{note_id}` | A note with its source turns and version history |
 | GET | `/v1/users/{user_id}/graph` | Memory graph, or the neighbourhood of `?query=` |
 | GET | `/v1/users/{user_id}/pages` | Wiki pages |
+| GET | `/v1/users/{user_id}/storylines` | Storylines: episodes (one per topic of a chat, titled by dreaming) on the same topic across chats, oldest first, each with its notes; plus `unlinked` episodes |
 | GET | `/v1/users/{user_id}/core` | The injected context (404 before the first deep pass) |
 | GET | `/v1/users/{user_id}/stats` | Counts per layer |
 | GET | `/v1/users/{user_id}/activity` | What memory did, newest first: answers (evidence used, prompt sizes, injected-context version), dreaming runs with the notes they changed, notes the agent saved, injected-context versions with the previous one |
@@ -185,7 +186,9 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
   with `AGENT_MEMORY_THREADS=0`.
 
 **Sessions** (`GET .../sessions/{id}`) also return `threads` (each thread's id `T1`…, title and turn ids; one
-until the chat is long enough to route), `memory` (as above) and `cache`: seconds since the last turn,
+until the chat is long enough to route), `compactions` (with several threads, the latest summary of each:
+every thread is compacted on its own; `compaction` and `context` are the current thread's, and say which in
+`thread`), `memory` (as above) and `cache`: seconds since the last turn,
 the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`), whether it has `likely_expired`, and
 `prefix_tokens`, about how many tokens precede the next message (re-cached in full once the cache expired).
 

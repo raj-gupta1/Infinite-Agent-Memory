@@ -73,6 +73,14 @@ class VectorIndex:
         for key in [k for k in self._matrices if k[0] == user_id]:
             del self._matrices[key]
 
+    def embed_texts(self, texts: list[str]) -> list[np.ndarray]:
+        """Vectors for any texts, in one batched request for those not cached yet."""
+        prepared = [prepare(t) for t in texts]
+        digests = [text_hash(t) for t in prepared]
+        self._ensure_vectors(dict(zip(digests, prepared)))
+        cached = self.store.vectors.cached(self.model, digests)
+        return [np.frombuffer(cached[d], dtype=np.float32) for d in digests]
+
     def embed_query(self, text: str) -> np.ndarray:
         text = prepare(text)
         digest = text_hash(text)
