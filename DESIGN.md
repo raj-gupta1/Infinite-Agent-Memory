@@ -15,7 +15,9 @@ what was actually said.
 How much each message costs, and when a chat is saved to memory, is described in
 [section 8](#8-cost-per-message-and-when-memory-is-saved): the call meter, the leaner answer path, the memory
 saver and the idle notice. How a long chat keeps unrelated topics out of the prompt, and how the deep pass got
-cheaper, is in [section 9](#9-topic-threads-and-the-batched-deep-pass).
+cheaper, is in [section 9](#9-topic-threads-and-the-batched-deep-pass). How each topic is compacted on its own,
+and how dreaming turns topics into episodes and links them across chats into storylines, is in
+[section 10](#10-compaction-per-topic-and-storylines).
 
 The design follows the four-layer memory hierarchy from Anthropic's research post
 [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). It adds a
@@ -26,7 +28,8 @@ file (`.memory/memory.db`), scoped by `user_id`.
 |---|---|---|---|
 | **Transcripts** | Every turn, append-only, with session dates. Ground truth | Ingestion, live chat | Retrieval (BM25 + vectors), dreaming |
 | **Memory notes** | Atomic facts, preferences, events, plans. Each cites its source turns and carries a validity window, a confidence flag and a version history | Dreaming (add, supersede, confirm, retract); the agent via `memory_write` (unconfirmed) | Retrieval (BM25 + vectors), page and core compilation |
-| **Wiki pages** | One page per entity with at least two notes, citing note ids | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
+| **Wiki pages** | One page per entity with at least two notes, citing note ids; its history told storyline by storyline | Dreaming (deep pass) | Retrieval (BM25 + vectors) |
+| **Episodes and storylines** | An episode per topic thread of each chat (a title, its turns, through them its notes); storylines link episodes on the same topic across chats | Dreaming: the light pass names episodes in the call that extracts notes; the deep pass links them (no model call) | Wiki page compilation; the console's Memory page |
 | **Memory graph** | Entities (with aliases) and dated relations such as `user --has_daughter--> Priya`. Each relation belongs to a note and copies its source turns | Dreaming (light pass, in the same call as the notes); retired when its note is superseded or retracted | Retrieval (BM25 seeds + a walk of one or two links) |
 | **Procedural memory (skills)** | Procedures for kinds of requests: built-in `SKILL.md` files, plus skills learned per user from rule and preference notes. Versioned; learned ones cite their notes | Dreaming (deep pass), gated; people via `skills approve` | The answer agent: built-in skills in full in the cached instructions; learned skills as an index in the injected block, bodies via `load_skill` |
 | **Injected context** | A briefing of about 2K tokens: profile, standing preferences, ongoing state, an index of pages. Versioned | Dreaming only, between sessions | Every answer, as a cached prompt block |
@@ -42,15 +45,19 @@ file (`.memory/memory.db`), scoped by `user_id`.
    turns after the last turn saved and the existing notes they may touch. It proposes operations: `add`, `supersede`, `confirm`, `retract`. Plain-code staging
    drops any operation whose sources are not turns of that session, that contains a credential, or that
    references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
+   The same call names the chat's episodes: one per topic thread, each with a short title
+   ([section 10](#10-compaction-per-topic-and-storylines)).
 3. **Deep dreaming (when the scheduler says it is due).**
    - Notes marked unconfirmed (weak lexical support, or written in-session) are verified against their source
      turns, ten notes per call. Each is confirmed, corrected or retracted. A deep pass the scheduler starts can
      send these calls through the OpenAI Batch API instead (opt-in; [section 9](#9-topic-threads-and-the-batched-deep-pass)).
-   - Wiki pages are rebuilt for entities whose notes changed, five entities per call.
+   - New episodes are linked into storylines across chats by embedding similarity (no model call).
+   - Wiki pages are rebuilt for entities whose notes or storylines changed, five entities per call; each page
+     tells its history storyline by storyline.
    - The injected context is recompiled within its budget. It is rewritten only if the text changes.
 4. **Answer (retrieval-augmented generation).** In a live chat, the message is first put into a topic thread
    of the chat (no model call): once a chat is long and has several topics, only the current topic's turns go
-   into the prompt verbatim, and the search query is the message plus the previous message of its thread
+   into the prompt (a long topic compacted on its own), and the search query is the message plus the previous message of its thread
    ([section 9](#9-topic-threads-and-the-batched-deep-pass)). Hybrid retrieval then searches notes, pages and
    turns, each two ways:
    - BM25 keyword search (SQLite FTS5);
@@ -331,7 +338,8 @@ runs startable from the console. A call meter under every reply and memory updat
 the memory saver, a leaner answer path (built-in skills in the instructions, one extra tool round, the
 grounding check on the small model) and an idle notice when the prompt cache has likely expired. Topic
 threads in long chats, a relevance floor for vector search, and a batched deep pass with an opt-in Batch API
-path for scheduled runs. Tests: 213, all offline, plus 31 browser tests of the console
+path for scheduled runs. Compaction per topic thread, and thread-aware dreaming: an episode per topic, linked
+across chats into storylines that wiki pages tell in order. Tests: 231, all offline, plus 32 browser tests of the console
 (`tests/test_console_ui.py`, headless Chromium) that pin down what each profile shows and the main flows.
 
 **Next:**
@@ -340,10 +348,10 @@ path for scheduled runs. Tests: 213, all offline, plus 31 browser tests of the c
    `EVAL.md`.
 2. The remaining evaluation variants: a periodic-summary baseline, and ablations for the injected context
    alone, tool search, and the fixed vs adaptive schedule.
-3. Check the new parts on a first paid run ([section 9](#risks-to-watch-on-the-first-real-run-1)): the
-   Batch API flow end to end, and the thread-routing thresholds on a real mixed-topic chat.
-4. Thread-aware dreaming: one episode per thread, linked across sessions
-   ([docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md) 4.6), and compaction per thread.
+3. Check the new parts on a first paid run ([section 9](#risks-to-watch-on-the-first-real-run-1),
+   [section 10](#risks-to-watch-on-the-first-real-run-2)): the Batch API flow end to end, the thread-routing
+   thresholds on a real mixed-topic chat, and the storyline thresholds on real embeddings.
+4. Use storylines in retrieval: when a note is found, its storyline's other episodes are candidates too.
 5. Entity merging.
 6. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
 
@@ -517,8 +525,9 @@ id, plus a short title. It costs a few output tokens. It names threads (the cons
 corrects routing: a message the model labels differently is moved, so the next message starts from the right
 thread. In short chats the label only names the thread.
 
-**The prompt with several threads.** The session block holds the current thread's turns verbatim (the most
-recent within the history budget) after one line per other topic: `[T1] Goa beach trip — 6 turns`. The
+**The prompt with several threads.** The session block holds the current thread's turns after one line per
+other topic: `[T1] Goa beach trip — 6 turns`. A long thread is compacted on its own
+([section 10](#compaction-per-topic-thread)). The
 `open_thread` tool returns another thread's turns and makes them citable. Turns of other threads are not in
 the prompt, so retrieval may bring them back as evidence like any past turn. With one thread, the session
 block and compaction work as before.
@@ -544,9 +553,8 @@ retrieval embeds the standalone query). In long mixed chats the prompt gets smal
 to one line each.
 
 **Differences from the design.** Schema v9, not v8 (v8 went to the Batch API table); a mapping table instead
-of a `turns.thread_id` column, to keep transcripts append-only; no per-thread compaction yet (a thread longer
-than the history budget keeps its most recent turns; the older ones stay reachable through `open_thread` and
-retrieval); thread-aware dreaming (episodes per thread, linked across sessions) is not built.
+of a `turns.thread_id` column, to keep transcripts append-only. Compaction per thread and thread-aware dreaming
+came next ([section 10](#10-compaction-per-topic-and-storylines)).
 
 ### Batched deep pass
 
@@ -615,3 +623,100 @@ call, pages in batches that cannot cite another entity's notes), `tests/test_bat
 to end, one batch at a time and metered results, a note changed meanwhile, a failed batch, the direct path,
 forgetting, and the OpenAI request and result formats against a fake client), and browser tests for the topic
 divider and the waiting batch on the Dreaming page.
+
+## 10. Compaction per topic and storylines
+
+Status: **built.** Runs offline in the tests; not measured on a paid run. It completes the design in
+[docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md) (sections 4.4 and 4.6).
+
+### Compaction per topic thread
+
+Before, a chat with several topic threads sent the current thread's most recent turns that fit the history
+budget, and dropped the older ones from the prompt (they stayed reachable through `open_thread` and retrieval).
+Now each thread is compacted on its own, as a whole session is: once a thread passes the budget, its older
+turns become a cited running summary of that thread only.
+
+| | Before | Now |
+|---|---|---|
+| Session block, several threads | one line per other topic, then the current thread's recent turns | one line per other topic, then **this topic's summary**, then its recent turns |
+| A summary covers | the whole session | one thread (a chat with one thread: the whole session, as before) |
+| Going back to a topic | its recent turns only | its own summary and recent turns |
+| `/compact` in a split chat | the whole session | the current thread (the thread of the latest turn) |
+
+- **Data model (schema v10):** `session_compactions` gains a `thread` column (0 = the session as a whole),
+  added on open. Thread 1 also reads the rows from before the split or before v10: until a chat splits, all
+  of it is thread 1, so a summary made then is thread 1's. Versions still count per session.
+- **What you see:** a reopened chat draws one compaction divider per topic ("Topic T1 compacted · 6 earlier
+  turns summarised"); the context meter says which topic it measures. The API adds `thread` to the context
+  and compaction states, and `compactions` (the latest summary of each thread) to a session.
+- **Cost:** one compact call when a thread passes the budget, as for a session. No call in short chats.
+
+### Episodes and storylines (thread-aware dreaming)
+
+A chat about a trip in March and another in May were two unrelated sessions to dreaming: the entity's wiki page
+listed their notes by date with nothing to say they were one story. Now:
+
+1. **Light pass, no extra call.** The extract call sees a split chat's turns grouped by topic ("Topic T1 (Goa
+   beach trip): …"), and its output gained `episodes`: a 3 to 8 word title per topic. Each (session, thread)
+   becomes an **episode**: the title, the session date, its turns, and through them its notes. A chat that
+   never split is one episode. A reply without titles still records the episodes (the thread's title, or the
+   first words of its first message).
+2. **Deep pass, no model call.** A new step before pages, **Link episodes into storylines**, embeds each new
+   or changed episode (its title and its notes) in one batched request and compares it with each
+   **storyline**'s centroid (a running sum, like a thread's). It joins the closest one at a cosine similarity
+   of 0.55 or more (`AGENT_MEMORY_STORYLINE_LINK_ABOVE`), or 0.40 when they share an entity other than the user
+   (`AGENT_MEMORY_STORYLINE_SHARED_ENTITY`); otherwise it starts a storyline, named after its first episode.
+   An episode with no notes (small talk) joins nothing. Without a real embedder, the hashed bag-of-words one
+   stands in and both bars are halved (it scores related texts about 0.25 where a real embedder gives about
+   0.6).
+3. **Pages.** The page prompt lists the entity's episodes by storyline (`S1 Goa beach trip (2 episodes)`, then
+   each episode's date, title and the note ids it holds), and the instructions say to tell the history storyline
+   by storyline. A page is rebuilt when its notes change or when their episodes are linked anew. A storyline
+   with one episode adds nothing to the prompt.
+
+- **Data model (schema v11):** `episodes` (E1, E2…: user, session, thread, title, date, turn ids, storyline,
+  vector) and `storylines` (S1, S2…: title, centroid sum and count, entities). Notes are not copied: an
+  episode's notes are the active notes citing its turns.
+- **Forgetting** a session deletes its episodes and dissolves every storyline they were in (its title and
+  centroid came from them too); the other episodes are linked again on the next deep pass. Forgetting a user
+  removes all of them.
+- **What you see:** Memory → **Storylines** lists each storyline with its episodes (date, title, chat and
+  topic, note chips) and the episodes not in one. The Dreaming page's Pages stage shows how each episode was
+  linked (joined, new, kept). API: `GET /v1/users/{user_id}/storylines`. `dream --plan` reports
+  `episodes_to_link`.
+- **Cost:** no model call added; a few output tokens per extract call for the titles, and one embedding
+  request per deep pass that has episodes to link.
+- **Off switch:** `AGENT_MEMORY_STORYLINES=0` stops linking (episodes are still recorded).
+
+### Decisions and alternatives rejected
+
+| Decision | Alternative rejected | Why |
+|---|---|---|
+| Episode titles from the extract call | A separate call to segment or title episodes | The extract call already reads every turn; a title costs a few output tokens |
+| Link by embeddings, with a lower bar for a shared entity | A model call to judge each pair, or entity overlap alone | Linking runs on every deep pass; an entity such as a city spans unrelated trips, so it only lowers the bar |
+| A storyline is named after its first episode | A model-written storyline title | No call; the page writer sees every episode title and can name the story in prose |
+| Forgetting dissolves storylines and relinks the rest | Subtracting the forgotten episode from the centroid | The title and the sums came from the forgotten chat; relinking is cheap and leaves no trace of it |
+| Summaries per thread in the same table | A table per thread summary | One column; old rows keep working as thread 1's |
+
+### Risks to watch on the first real run
+
+- **Storyline thresholds** were set without data. On the Memory page, two different topics in one storyline
+  mean raising `AGENT_MEMORY_STORYLINE_LINK_ABOVE`; the same topic split in two means lowering it, or the
+  shared-entity bar.
+- **Episode titles** should name the topic, not the mood of the chat; check a few on the Storylines tab.
+- **Pages** should tell a storyline in order without dropping notes outside it; compare a page of an entity
+  with two storylines before and after.
+
+Evaluation note: evaluation answers have no live chat, so compaction per thread does not apply to them; memory
+builds do record an episode per session and link storylines, so wiki pages built now differ from those behind
+the results recorded so far (docs/RESULTS.md).
+
+### Tests (offline)
+
+`tests/test_threads.py` (each thread compacted on its own, going back reads that topic's summary, an old
+summary belongs to thread 1, the v10 column added to an old database, the API compacting and reporting the
+current thread), `tests/test_storylines.py` (an episode per session titled in the same call, a reply without
+titles, a split chat grouped by topic with an episode per thread, a continued session extending its episode,
+two trip chats in one storyline and a Python chat in another, no model call and no relinking, a strict bar, the
+off switch, small talk, the page prompt by storyline, a page rebuilt when its episodes are linked, forgetting,
+the API), and browser tests for per-topic compaction dividers and the Storylines tab.

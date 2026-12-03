@@ -210,10 +210,12 @@ compaction in Claude's apps, with three differences:
 - **Nothing is lost.** The original turns remain in the transcript layer.
 - **It's stored per session.** The summary survives restarts and changes only when a new compaction happens,
   so the prompt stays cacheable between compactions.
+- **It's per topic.** In a long chat that moved between topics, each topic thread is compacted on its own, so
+  a summary never mixes topics and going back to a topic brings back its own summary.
 
 You can also compact on request, like `/compact` in Claude's apps: the console's **Compact** button, or
 `POST /v1/users/{user}/sessions/{session}/compact`. That folds everything but the last two turns into the
-summary. The console shows how much of the budget the session uses, and marks the place in the chat where
+summary (of the current topic, in a chat with several). The console shows how much of the budget the session uses, and marks the place in the chat where
 the summary takes over.
 
 `chat` prints a note when it compacts. If the summary call fails, the session falls back to a window of
@@ -533,6 +535,9 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_THREADS` (topic threads and the standalone search query, 1 or 0), `AGENT_MEMORY_THREADS_MIN_TOKENS`
   (2000: shorter chats stay one thread), `AGENT_MEMORY_THREAD_NEW_BELOW` (0.20), `AGENT_MEMORY_THREAD_RETURN_ABOVE`
   (0.40) and `AGENT_MEMORY_THREAD_RETURN_MARGIN` (0.10): routing thresholds, not tuned yet;
+- `AGENT_MEMORY_STORYLINES` (link episodes across chats into storylines, 1 or 0),
+  `AGENT_MEMORY_STORYLINE_LINK_ABOVE` (0.55) and `AGENT_MEMORY_STORYLINE_SHARED_ENTITY` (0.40, when an episode
+  and a storyline share an entity): linking thresholds, not tuned yet (halved with the offline embedder);
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
   `text-embedding-3-small`) and `AGENT_MEMORY_EMBEDDING_DIMS`;
 - `AGENT_MEMORY_VECTOR_FLOOR` (0.20): vector hits less similar than this are dropped;
@@ -598,7 +603,8 @@ src/agent_memory/
     runs.py              dreaming runs, processed sessions, scheduler state
     batches.py           deep-pass work waiting on the Batch API (schema v8)
     threads.py           topic threads per chat, and which thread each message is in (schema v9)
-    compactions.py       running summaries of long live sessions (versioned)
+    episodes.py          episodes (one per topic of a chat) and storylines across chats (schema v11)
+    compactions.py       running summaries of long live sessions, per topic thread (versioned; v10)
     answers.py           answer records for provenance tracing
     forgetting.py        delete a session or user with a full cascade (dry-run capable)
   ingestion/           sessions in (idempotent), live turn logging
@@ -606,9 +612,10 @@ src/agent_memory/
   embeddings/          Embedder interface + OpenAI (text-embedding-3-small) and offline embedders; VectorIndex
   retrieval/           hybrid BM25 + vector retrieval, RRF fusion, evidence rendering
   dreaming/            the Dreaming agent
-    extraction.py        light pass: extract + reconcile notes per session
+    extraction.py        light pass: extract + reconcile notes per session; an episode per topic
     verification.py      deep pass: verify unconfirmed notes against transcripts (10 per call)
-    representations.py   deep pass: rebuild wiki pages (5 per call)
+    storylines.py        deep pass: link episodes across chats into storylines (no model call)
+    representations.py   deep pass: rebuild wiki pages (5 per call), told by storyline
     skills.py            deep pass: learn skills from rule and preference notes
     skill_gate.py        replay A/B gate (or manual / auto) before a learned skill goes live
     injected.py          deep pass: recompile the injected context within budget

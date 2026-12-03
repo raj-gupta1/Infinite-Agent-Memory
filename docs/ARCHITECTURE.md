@@ -75,12 +75,15 @@ Details, settings and the alternatives rejected: [DESIGN.md section 9](../DESIGN
 | **Batched deep pass** | Verify 10 notes per call, pages 5 entities per call | Up to ~50 verify calls become up to ~5 |
 | **Batch API for scheduled deep passes** (opt-in) | A deep pass the scheduler starts sends its verify calls to the OpenAI Batch API; when results are back, a deep run applies them and finishes the pass directly | **Dreaming cadence:** a scheduled deep pass completes in two halves, up to 24 hours apart. **Data model:** schema v8 (`deferred_batches`). Verdicts apply only to notes unchanged since they were sent |
 
-### Planned changes (designed, not built)
+### Compaction per topic and storylines (built)
+
+Details, settings and the alternatives rejected: [DESIGN.md section 10](../DESIGN.md#10-compaction-per-topic-and-storylines).
 
 | Change | What it adds | Effect on the memory design |
 |---|---|---|
-| **Thread-aware dreaming** | The light pass extracts per thread, so each thread becomes one episode with a title, its notes and its turns; the deep pass links episodes on the same topic across sessions | **Dreaming:** episodes as a unit of memory ([CONTEXT-THREADS.md](CONTEXT-THREADS.md) 4.6) |
-| **Compaction per thread** | One cited summary per thread instead of one per session | Long single-topic threads keep their early turns as a summary instead of dropping them from the prompt |
+| **Compaction per thread** | In a chat with several topic threads, each thread gets its own cited running summary; the prompt holds the other topics' one-line stubs, this topic's summary and its recent turns | **Working memory:** a long topic keeps its early turns as a summary instead of dropping them from the prompt. **Data model:** schema v10 (`session_compactions.thread`, added on open; old rows are thread 1's) |
+| **Episodes** | The extract call sees a split chat grouped by thread and titles each thread in the same call; each (session, thread) is an episode with its turns and, through them, its notes | **Dreaming:** episodes as a unit of memory, with no extra model call. **Data model:** schema v11 (`episodes`) |
+| **Storylines** | A deep-pass step links episodes on the same topic across chats by embedding similarity (no model call), with a lower bar when they share an entity; pages tell an entity's history storyline by storyline | **Memory representations:** a topic that comes back across sessions reads as one story. **Data model:** schema v11 (`storylines`). Forgetting a chat dissolves its storylines and the rest relink |
 
 ## 2. Architecture at a glance
 

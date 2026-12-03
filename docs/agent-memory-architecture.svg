@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A memory saver starts the dreaming agent when a chat has enough unsaved conversation, goes idle or is left for another chat, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Built-in skills sit in full in the prompt; the agent makes at most one extra memory search; a grounding check on a small model sits between the agent and the output; a memory saver starts the light pass in batches. In a long chat with several topics, only the current topic thread goes into the prompt verbatim, with one line per other topic. The deep pass verifies ten notes and writes five pages per call, and a scheduled deep pass can verify through the Batch API."><style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1310" height="790" viewBox="0 0 1310 790" role="img" aria-label="Updated version of the user's Miro diagram. System prompt, session chat history and user prompt feed a context window stacked in cache order with three cache breakpoints. The context window feeds the agent, which produces the output. The output's full turn is saved to the transcripts layer of the memory store. During the session the agent uses memory tools to search, read and write the store. The store holds injected context, memory representations, memory notes and transcripts, and injected context loads into the next session. A search index over the store returns results to the current turn. A memory saver starts the dreaming agent when a chat has enough unsaved conversation, goes idle or is left for another chat, which reads the transcripts and rewrites the layers above, and proposes eval-gated edits to procedural memory. Built-in skills sit in full in the prompt; the agent makes at most one extra memory search; a grounding check on a small model sits between the agent and the output; a memory saver starts the light pass in batches. In a long chat with several topics, only the current topic thread goes into the prompt verbatim, with one line per other topic, and each topic thread is compacted into its own summary. The light pass records an episode per topic of each chat, and the deep pass links episodes on the same topic across chats into storylines, which wiki pages tell in order. The deep pass verifies ten notes and writes five pages per call, and a scheduled deep pass can verify through the Batch API."><style>
 .d-grid{fill:none;stroke:#e3e6ec;stroke-width:.7}
 .m-box{fill:#fff;stroke:#141922;stroke-width:1.5}
 .m-box-a{fill:#e8ecfb;stroke:#2f48c4;stroke-width:1.8}
@@ -53,7 +53,7 @@
         <text x="476" y="170" class="d-la">BP1</text>
         <text x="476" y="228" class="d-la">BP2</text>
         <text x="476" y="344" class="d-la">BP3</text>
-        <text x="350" y="368" text-anchor="middle" class="d-s">topic threads, compaction here:</text>
+        <text x="350" y="368" text-anchor="middle" class="d-s">topic threads, each compacted on its own:</text>
         <text x="350" y="382" text-anchor="middle" class="d-s">in-session, not memory</text>
 
         <!-- Agent and Output -->
@@ -96,7 +96,7 @@
         <rect x="640" y="332" width="290" height="40" rx="6" class="m-layer"/>
         <text x="654" y="357" class="d-t">Injected context</text><text x="918" y="357" text-anchor="end" class="d-s">≤ 2K tokens · every session</text>
         <rect x="600" y="400" width="330" height="40" rx="6" class="m-layer"/>
-        <text x="614" y="425" class="d-t">Memory representations</text><text x="918" y="425" text-anchor="end" class="d-s">wiki pages</text>
+        <text x="614" y="425" class="d-t">Memory representations</text><text x="918" y="425" text-anchor="end" class="d-s">wiki pages · storylines</text>
         <rect x="680" y="468" width="250" height="40" rx="6" class="m-layer"/>
         <text x="694" y="493" class="d-t">Memory notes</text><text x="918" y="493" text-anchor="end" class="d-s">fact + source + date</text>
         <rect x="520" y="540" width="420" height="40" rx="6" class="m-layer"/>
@@ -142,6 +142,7 @@
         <text x="720" y="637" text-anchor="end" class="d-la">reads logs · rewrites layers</text>
         <text x="730" y="748" text-anchor="middle" class="d-s">offline · verify 10 notes, write 5 pages per call</text>
         <text x="730" y="763" text-anchor="middle" class="d-s">scheduled deep pass: Batch API (opt-in, ~50% off)</text>
+        <text x="730" y="778" text-anchor="middle" class="d-s">an episode per topic, linked into storylines</text>
 
         <!-- Dreaming → procedural (eval-gated) -->
         <polyline points="604,690 140,690 140,534" class="d-line-a d-dash" marker-end="url(#m-ah-a)"/>

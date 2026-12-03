@@ -126,6 +126,11 @@ As built: routing embeds the message on its own (one embedding request, cached b
 embeds the standalone query instead; in short chats nothing is embedded. The thresholds are starting values,
 not tuned. Details and what differs from the design: [DESIGN.md section 9](../DESIGN.md#topic-threads).
 
+Later, also with no call added: each thread is compacted on its own (one `compact` call when a thread passes
+the budget, as for a session); the `extract` call titles one episode per thread in its output; and the deep pass
+links episodes across chats into storylines with one embedding request, no model call. See
+[DESIGN.md section 10](../DESIGN.md#10-compaction-per-topic-and-storylines).
+
 ### 3.4 Deep pass: fewer calls, half price when scheduled (built)
 
 | Change | Before | After |
@@ -193,8 +198,9 @@ The API returns it as `answer.meter` and as `meter` on dreaming results
    console warns when a chat's prompt cache has likely expired.
 4. **Deep-pass batching**, then the Batch API for scheduled runs. **Done**
    (Batch API opt-in; its table is schema v8).
-5. **Topic threads** (schema v9), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md). **Done**, except
-   thread-aware dreaming (4.6 there).
+5. **Topic threads** (schema v9), per [CONTEXT-THREADS.md](CONTEXT-THREADS.md). **Done**, with
+   compaction per thread (schema v10) and thread-aware dreaming, episodes and storylines (4.6 there; schema
+   v11). Neither adds a model call.
 
 Each step is checked with the free offline backend and the existing tests; a
 paid comparison runs only if you approve the spend.
