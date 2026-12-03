@@ -190,3 +190,90 @@ def test_vector_hits_below_the_floor_are_dropped(store):
     assert index.search("kim", "turn", query, 5, min_score=0.99) == []
     assert index.search("kim", "turn", -query, 5) == []  # never below zero
     assert np.isclose(float(np.linalg.norm(query)), 1.0)
+
+
+# ---------------------------------------------------------------- compaction per thread
+
+def _compact(kw):  # the offline summariser: cites every turn it folds in
+    from agent_memory.llm import OfflineLLM
+    return OfflineLLM().structured(route="compact", instructions="", user_content="", schema={}, effort="",
+                                   payload=kw["payload"]).data
+
+
+def test_each_thread_is_compacted_on_its_own(store):
+    long = replace(SETTINGS, history_budget_tokens=120, compact_keep_tokens=40)
+    chat = Chat(store, long)
+    chat.llm.responses["compact"] = _compact
+    for i in range(7):
+        chat.say(f"{TRIP[i % 3]} Trip detail {i}.")
+    for i in range(4):
+        chat.say(f"{PYTHON[i % 2]} Python detail {i}.")
+    of_turn = store.threads.of_turns("c1", chat.history)
+    trip = {t.id for t in chat.history if of_turn[t.id] == 1}
+    python = {t.id for t in chat.history if of_turn[t.id] == 2}
+    assert trip and python
+    t2 = store.compactions.latest("c1", 2)
+    assert t2 is not None and t2.thread == 2
+    assert set(t2.turn_ids) <= python  # a thread's summary never folds in another topic
+    assert "Goa" not in t2.summary and "ImportError" in t2.summary
+    t1 = store.compactions.latest("c1", 1)
+    assert t1 is not None and t1.thread in (0, 1) and set(t1.turn_ids) <= trip
+    # the prompt: other topics as one line each, then this topic's summary, then its recent turns
+    session = [m["content"] for m in chat.prompts[-1]["history"]]
+    assert session[0].startswith("[Topics of this chat.")
+    assert session[2].startswith("[Earlier in this topic, compacted.")
+
+
+def test_back_to_a_topic_reads_its_own_summary(store):
+    long = replace(SETTINGS, history_budget_tokens=120, compact_keep_tokens=40)
+    chat = Chat(store, long)
+    chat.llm.responses["compact"] = _compact
+    for i in range(4):
+        chat.say(f"{TRIP[i % 3]} Trip detail {i}.")
+    for i in range(3):
+        chat.say(f"{PYTHON[i % 2]} Python detail {i}.")
+    back = chat.say("Back to the Goa beach trip: which hotel near the beach did we like?")
+    assert back["thread"] == "T1"
+    session = "\n".join(m["content"] for m in chat.prompts[-1]["history"])
+    assert "Earlier in this topic" in session and "Trip detail" in session and "Python detail" not in session
+
+
+def test_a_summary_from_before_threads_belongs_to_thread_one(store):
+    store.compactions.save("c1", 3, "- old summary [c1:t0]", ["c1:t0"])  # thread 0: a row from before v10
+    assert store.compactions.latest("c1", 1).summary == "- old summary [c1:t0]"
+    assert store.compactions.latest("c1", 0).summary == "- old summary [c1:t0]"
+    assert store.compactions.latest("c1", 2) is None
+    t2 = store.compactions.save("c1", 9, "- other topic [c1:t8]", ["c1:t8"], thread=2)
+    assert t2.version == 2 and t2.thread == 2  # versions count per session, across threads
+    assert store.compactions.latest("c1", 1).version == 1
+
+
+def test_an_old_database_gains_the_thread_column(tmp_path):
+    import sqlite3
+    from agent_memory.storage import MemoryStore
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:  # the v9 table, without `thread`
+        db.execute("CREATE TABLE session_compactions (session_id TEXT NOT NULL, version INTEGER NOT NULL, "
+                   "upto_idx INTEGER NOT NULL, summary TEXT NOT NULL, turn_ids TEXT NOT NULL, created_at TEXT NOT NULL, "
+                   "PRIMARY KEY (session_id, version))")
+        db.execute("INSERT INTO session_compactions VALUES ('s', 1, 4, '- kept [s:t0]', '[\"s:t0\"]', '2026-01-01')")
+    with MemoryStore(path) as store:
+        old = store.compactions.latest("s", 1)
+        assert old.summary == "- kept [s:t0]" and old.thread == 0
+        assert store.compactions.save("s", 8, "- new", [], thread=2).version == 2
+
+
+def test_the_api_compacts_and_reports_the_current_thread(store):
+    from agent_memory.api.routes.common import context_state, current_thread
+    from agent_memory.app import MemorySystem
+    chat = Chat(store)
+    for text in TRIP + PYTHON:
+        chat.say(text)
+    system = MemorySystem(SETTINGS, store=store, llm=ScriptedLLM({"compact": _compact}))
+    num, turns = current_thread(system, "c1")
+    assert num == 2 and all("Goa" not in t.content for t in turns if t.role == "user")
+    result = system.agent.compactor.compact_now("c1", turns, 1, thread=num)
+    assert result.compacted_now and store.compactions.latest("c1", 2).thread == 2
+    assert store.compactions.latest("c1", 1) is None  # the trip thread is untouched
+    state = context_state(system, "c1")
+    assert state.thread == "T2" and state.verbatim_turns == 1

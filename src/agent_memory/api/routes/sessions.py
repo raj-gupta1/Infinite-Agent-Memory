@@ -35,7 +35,8 @@ from ..schemas import (
     SessionList,
     SessionSummary,
 )
-from .common import answer_out, compaction_state, context_state, require_session, session_summary
+from .common import (answer_out, compaction_state, context_state, current_thread, require_session, session_summary,
+                     thread_compactions)
 from .dreaming import dream_work
 
 router = APIRouter(tags=["sessions"])
@@ -97,7 +98,7 @@ def get_session(user_id: str, session_id: str, system: System, runtime: RuntimeD
     threads = [ThreadState(id=t.label, title=t.title, turn_ids=[i for i, n in of_turn.items() if n == t.num])
                for t in system.store.threads.for_session(session_id)]
     return SessionDetail(**summary.model_dump(), transcript=turns, threads=threads, compaction=compaction_state(system, session_id),
-                         context=context, memory=memory, cache=cache_state(system, user_id, memory["last_turn_at"], context.tokens))
+                         compactions=thread_compactions(system, session_id), context=context, memory=memory, cache=cache_state(system, user_id, memory["last_turn_at"], context.tokens))
 
 
 def cache_state(system: MemorySystem, user_id: str, last_turn_at: str | None, session_tokens: int) -> CacheState:
@@ -112,17 +113,18 @@ def cache_state(system: MemorySystem, user_id: str, last_turn_at: str | None, se
 def compact_session(user_id: str, session_id: str, system: System, body: CompactRequest | None = None) -> CompactResult:
     """Folds everything but the last `keep_turns` turns into the session's cited running summary,
     whatever the budget. Long sessions are compacted automatically; this does it on request.
-    The turns stay in the transcript and stay citable."""
+    The turns stay in the transcript and stay citable. In a chat with several topic threads,
+    this compacts the current thread (the latest turn's); each thread has its own summary."""
     require_session(system, user_id, session_id)
     keep = (body or CompactRequest()).keep_turns
-    turns = system.store.transcripts.session_turns(session_id)
-    before = system.store.compactions.latest(session_id)
+    num, turns = current_thread(system, session_id)
+    before = system.store.compactions.latest(session_id, num)
     upto = before.upto_idx if before else -1
     pending = [t for t in turns if t.idx > upto]
     if len(pending) <= keep:
         return CompactResult(compacted=False, detail=f"nothing to compact: {len(pending)} turns since the last summary, {keep} kept verbatim",
                              compaction=compaction_state(system, session_id), context=context_state(system, session_id))
-    result = system.agent.compactor.compact_now(session_id, turns, keep)
+    result = system.agent.compactor.compact_now(session_id, turns, keep, thread=num)
     return CompactResult(compacted=result.compacted_now, detail=result.note or f"summary v{result.version} now stands in for {len(result.summary_turn_ids)} turns",
                          compaction=compaction_state(system, session_id), context=context_state(system, session_id))
 

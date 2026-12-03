@@ -47,7 +47,6 @@ from ..embeddings.offline import HashEmbedder
 from ..storage import MemoryStore, Thread
 from ..storage.threads import label
 from ..tracing import NULL, Trace
-from .tools import recent_window
 
 # "and what about...", "also", "what about her?": the message leans on the one before it.
 FOLLOW_UP = re.compile(r"^\s*(and|also|but|so|then|ok(ay)?|what about|how about|why|it|its|it's|that|this|those|"
@@ -84,10 +83,9 @@ class Routing:
 class ThreadContext:
     """What of the session the answer model sees when the chat has several threads."""
 
-    window: list[Turn]  # the current thread's turns, verbatim (most recent within the budget)
+    turns: list[Turn]  # the current thread's turns (compacted per thread, like a session)
     stubs: str  # one line per other thread, plus the current topic
     hidden: dict[str, list[Turn]]  # other threads' turns, by label, for open_thread
-    dropped: int  # turns of the current thread over the budget
 
 
 class ThreadRouter:
@@ -207,7 +205,6 @@ class ThreadRouter:
             return None
         of_turn = self.store.threads.of_turns(routing.session_id, history)
         mine = [t for t in history if of_turn.get(t.id) == routing.num]
-        window = recent_window(mine, self.settings.history_budget_tokens) if mine else []
         hidden: dict[str, list[Turn]] = {}
         for t in history:
             num = of_turn.get(t.id)
@@ -220,7 +217,7 @@ class ThreadRouter:
         stubs = ("[Topics of this chat. Only the current topic's turns are shown below; the others are left out to keep "
                  "the conversation focused. Call open_thread to read one if the message needs it.]\n"
                  f"Current topic: {here}\nOther topics earlier in this chat:\n" + ("\n".join(lines) or "(none)"))
-        return ThreadContext(window=window, stubs=stubs, hidden=hidden, dropped=len(mine) - len(window))
+        return ThreadContext(turns=mine, stubs=stubs, hidden=hidden)
 
     def topic_hint(self, routing: Routing) -> str:
         """For the message block: the thread ids the answer's `topic` field may name."""

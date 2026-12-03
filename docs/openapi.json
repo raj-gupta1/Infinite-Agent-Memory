@@ -574,7 +574,7 @@
           "sessions"
         ],
         "summary": "Compact a session now (like /compact)",
-        "description": "Folds everything but the last `keep_turns` turns into the session's cited running summary,\nwhatever the budget. Long sessions are compacted automatically; this does it on request.\nThe turns stay in the transcript and stay citable.",
+        "description": "Folds everything but the last `keep_turns` turns into the session's cited running summary,\nwhatever the budget. Long sessions are compacted automatically; this does it on request.\nThe turns stay in the transcript and stay citable. In a chat with several topic threads,\nthis compacts the current thread (the latest turn's); each thread has its own summary.",
         "operationId": "compact_session_v1_users__user_id__sessions__session_id__compact_post",
         "parameters": [
           {
@@ -3956,6 +3956,18 @@
             },
             "type": "array",
             "title": "Summarised Turn Ids"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "the topic thread this summary is of (T1, T2\u2026), when the chat has several"
           }
         },
         "type": "object",
@@ -3971,7 +3983,7 @@
           "tokens": {
             "type": "integer",
             "title": "Tokens",
-            "description": "estimated tokens the session adds to the next prompt: summary + verbatim turns"
+            "description": "estimated tokens the session adds to the next prompt: summary + verbatim turns (of the current topic thread, when the chat has several)"
           },
           "budget_tokens": {
             "type": "integer",
@@ -3989,6 +4001,18 @@
           "summarised_turns": {
             "type": "integer",
             "title": "Summarised Turns"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "the current topic thread (T1, T2\u2026), when the chat has several; each thread is compacted on its own"
           }
         },
         "type": "object",
@@ -5201,7 +5225,16 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "the summary the next prompt uses (of the current topic thread, when the chat has several)"
+          },
+          "compactions": {
+            "items": {
+              "$ref": "#/components/schemas/CompactionState"
+            },
+            "type": "array",
+            "title": "Compactions",
+            "description": "with several topic threads, the latest summary of each thread (each thread is compacted on its own)"
           },
           "context": {
             "anyOf": [

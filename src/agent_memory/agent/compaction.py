@@ -15,6 +15,9 @@ this system:
   only changes when a compaction happens (cache-friendly between them).
 - Fail-safe: if the summary call fails, the session falls back to a plain
   recent-turns window instead of breaking.
+- Per topic thread: in a chat with several threads (threads.py), each thread
+  is compacted on its own, so a summary never mixes topics. `thread` names
+  it; 0 compacts the session as a whole (threads off).
 """
 
 from __future__ import annotations
@@ -68,25 +71,28 @@ class Compactor:
         self.llm = llm
         self.settings = settings
 
-    def prepare(self, session_id: str, history: list[Turn], trace: Trace = NULL) -> SessionContext:
+    def prepare(self, session_id: str, history: list[Turn], trace: Trace = NULL, thread: int = 0,
+                extra: dict | None = None) -> SessionContext:
+        """`history` is the session's turns, or one thread's turns with `thread` set."""
         with trace.span("session", "Session context", session_id=session_id, history_turns=len(history),
-                        history_tokens=_tokens(history), budget_tokens=self.settings.history_budget_tokens) as out:
-            context = self._prepare(session_id, history)
+                        history_tokens=_tokens(history), budget_tokens=self.settings.history_budget_tokens,
+                        **(extra or {})) as out:
+            context = self._prepare(session_id, history, thread=thread)
             out.update(context.as_record())
             out["summary"] = context.summary
             out["window_turn_ids"] = [t.id for t in context.window]
         return context
 
-    def compact_now(self, session_id: str, history: list[Turn], keep_turns: int = 2) -> SessionContext:
+    def compact_now(self, session_id: str, history: list[Turn], keep_turns: int = 2, thread: int = 0) -> SessionContext:
         """Compact on request (like /compact in Claude's apps): everything but the last
         `keep_turns` turns goes into the cited summary, whatever the budget."""
-        return self._prepare(session_id, history, force_keep=max(0, keep_turns))
+        return self._prepare(session_id, history, force_keep=max(0, keep_turns), thread=thread)
 
-    def _prepare(self, session_id: str, history: list[Turn], force_keep: int | None = None) -> SessionContext:
+    def _prepare(self, session_id: str, history: list[Turn], force_keep: int | None = None, thread: int = 0) -> SessionContext:
         s = self.settings
         if not s.compaction and force_keep is None:
             return SessionContext(window=recent_window(history, s.history_budget_tokens), note="compaction off")
-        latest = self.store.compactions.latest(session_id)
+        latest = self.store.compactions.latest(session_id, thread)
         upto = latest.upto_idx if latest else -1
         pending = [t for t in history if t.idx > upto]
         base = SessionContext(window=pending, summary=latest.summary if latest else None,
@@ -113,6 +119,6 @@ class Compactor:
                                   version=base.version, note=f"compaction failed, used a recent window: {exc}")
         summary = keep_known_citations(summary, allowed)
         saved = self.store.compactions.save(session_id, to_compact[-1].idx, summary,
-                                            [*base.summary_turn_ids, *(t.id for t in to_compact)])
+                                            [*base.summary_turn_ids, *(t.id for t in to_compact)], thread=thread)
         return SessionContext(window=keep, summary=saved.summary, summary_turn_ids=saved.turn_ids, version=saved.version,
                               compacted_now=True)

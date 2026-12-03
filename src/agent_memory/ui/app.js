@@ -470,7 +470,8 @@ function stepSummary(e) {
   switch (e.step) {
     case 'logged': return `${d.turn_id} → ${d.layer}`;
     case 'message': return short(d.question, 120);
-    case 'session': return `${plural(d.history_turns, 'earlier turn')} (${d.history_tokens} of ${d.budget_tokens} tokens); `
+    case 'session': return (d.thread && d.session_turns ? `topic ${d.thread} (${plural(d.session_turns, 'turn')} in the chat): ` : '')
+      + `${plural(d.history_turns, 'earlier turn')} (${d.history_tokens} of ${d.budget_tokens} tokens); `
       + (d.compacted_now ? `compacted now: summary covers ${d.summarised_turns}, ${d.window_turns} verbatim`
         : d.summarised_turns ? `summary v${d.version} covers ${d.summarised_turns}, ${d.window_turns} verbatim` : `all ${d.window_turns} verbatim`);
     case 'signals': return `${d.mode}${d.graph ? ' + graph' : ''} · ` + Object.entries(d.rankings || {}).map(([kind, lists]) => `${kind}s: ` + lists.map((r) => `${r.signal} ${r.ids.length}`).join(', ')).join(' · ')
@@ -778,8 +779,10 @@ function showContext(ctx, cache) {
   const share = ctx.tokens / ctx.budget_tokens;
   meter.className = `ctx ${share > 0.8 ? 'high' : ''}`;
   meter.replaceChildren(h('span', { class: 'bar' }, h('div', { style: { width: `${Math.min(100, share * 100)}%` } })), `${kTok(ctx.tokens)} / ${kTok(ctx.budget_tokens)}`);
-  meter.title = `This session adds about ${ctx.tokens} tokens to the next prompt (${ctx.verbatim_turns} turns verbatim`
-    + (ctx.summarised_turns ? `, plus a summary of ${ctx.summarised_turns} earlier turns` : '') + `). Above ${ctx.budget_tokens}, older turns are compacted automatically.`;
+  const what = ctx.thread ? `The current topic (${ctx.thread})` : 'This session';
+  meter.title = `${what} adds about ${ctx.tokens} tokens to the next prompt (${ctx.verbatim_turns} turns verbatim`
+    + (ctx.summarised_turns ? `, plus a summary of ${ctx.summarised_turns} earlier turns` : '') + `). Above ${ctx.budget_tokens}, older turns are compacted automatically`
+    + (ctx.thread ? '; each topic of this chat is compacted on its own.' : '.');
   meter.hidden = false;
   $('#compact').hidden = ctx.verbatim_turns <= 2;
   $('#composer-hint').textContent = share > 0.8 ? 'Context almost full: older turns will be compacted on the next message.' : '';
@@ -797,9 +800,12 @@ async function compactNow() {
 
 /** Where the summary takes over, like Claude's "conversation compacted" marker. */
 function compactionDivider(c) {
-  return h('div', { class: 'compact-divider' },
-    h('div', { class: 'line' }, icon('compress'), `Conversation compacted · ${plural(c.summarised_turn_ids.length, 'earlier turn')} summarised (v${c.version})`),
-    h('details', null, h('summary', null, 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
+  const what = c.thread ? `Topic ${c.thread} compacted` : 'Conversation compacted';
+  return h('div', { class: 'compact-divider', 'data-thread': c.thread || null },
+    h('div', { class: 'line' }, icon('compress'), `${what} · ${plural(c.summarised_turn_ids.length, 'earlier turn')} summarised (v${c.version})`),
+    h('details', null, h('summary', null, c.thread
+      ? `When this topic is current, the model sees this summary instead of its turns above. They stay in the transcript and stay citable.`
+      : 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
 }
 
 /* Where a chat moves to another topic thread: "New topic" or "Back to" an earlier one. */
@@ -839,7 +845,8 @@ async function openChat(id) {
     const answerFor = Object.fromEntries(answers.items.filter((a) => a.turn_id).map((a) => [a.turn_id, a.id]));
     box.replaceChildren();
     showContext(s.context, s.cache);
-    const lastSummarised = s.compaction ? s.compaction.summarised_turn_ids.at(-1) : null;
+    const summaries = s.compactions?.length ? s.compactions : s.compaction ? [s.compaction] : [];  // one per topic thread
+    const dividerAfter = Object.fromEntries(summaries.map((c) => [c.summarised_turn_ids.at(-1), c]));
     const hydrate = [];
     let lastUser = null;
     const threadOf = {};
@@ -854,7 +861,7 @@ async function openChat(id) {
         if (here) { seen.add(here); thread = here; }
         box.append(userTurn(t.content));
         lastUser = t.id;
-        if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
+        if (dividerAfter[t.id]) box.append(compactionDivider(dividerAfter[t.id]));
         continue;
       }
       const answerId = lastUser && answerFor[lastUser];
@@ -862,7 +869,7 @@ async function openChat(id) {
       box.append(bot.el);
       if (answerId) hydrate.push([bot, answerId]);
       lastUser = null;
-      if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
+      if (dividerAfter[t.id]) box.append(compactionDivider(dividerAfter[t.id]));
     }
     if (!s.transcript.length) box.append(h('p', { class: 'muted', style: { textAlign: 'center', marginTop: '20vh' } }, 'Empty chat. Say something.'));
     box.scrollTop = box.scrollHeight;

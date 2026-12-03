@@ -76,15 +76,19 @@ class CompactionState(BaseModel):
     version: int
     summary: str
     summarised_turn_ids: list[str]
+    thread: str | None = Field(None, description="the topic thread this summary is of (T1, T2…), when the chat has several")
 
 
 class ContextState(BaseModel):
     """How much of the context budget the session uses in the next prompt."""
-    tokens: int = Field(description="estimated tokens the session adds to the next prompt: summary + verbatim turns")
+    tokens: int = Field(description="estimated tokens the session adds to the next prompt: summary + verbatim turns "
+                                    "(of the current topic thread, when the chat has several)")
     budget_tokens: int = Field(description="compaction happens automatically above this")
     summary_tokens: int
     verbatim_turns: int
     summarised_turns: int
+    thread: str | None = Field(None, description="the current topic thread (T1, T2…), when the chat has several; "
+                                                 "each thread is compacted on its own")
 
 
 class ChatMemoryState(BaseModel):
@@ -121,7 +125,10 @@ class SessionDetail(SessionSummary):
     transcript: list[Turn]
     threads: list[ThreadState] = Field(default_factory=list, description="topic threads of this chat (one, until the "
                                        "chat is long enough to route messages; see AGENT_MEMORY_THREADS)")
-    compaction: CompactionState | None = None
+    compaction: CompactionState | None = Field(None, description="the summary the next prompt uses (of the current "
+                                               "topic thread, when the chat has several)")
+    compactions: list[CompactionState] = Field(default_factory=list, description="with several topic threads, the "
+                                               "latest summary of each thread (each thread is compacted on its own)")
     context: ContextState | None = None
     memory: ChatMemoryState | None = None
     cache: CacheState | None = None
