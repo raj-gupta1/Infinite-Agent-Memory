@@ -14,7 +14,7 @@ Persistent, provenance-first memory for LLM agents:
 - Design: [DESIGN.md](DESIGN.md)
 - Architecture notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Dreaming agent explainer (open in a browser): [docs/dreaming-agent.html](docs/dreaming-agent.html)
-- Proposed next (awaiting approval): [batched saving and a leaner answer](DESIGN.md#8-proposed-batched-saving-and-a-leaner-answer-awaiting-approval)
+- What a message costs and when memory is saved: [DESIGN.md section 8](DESIGN.md#8-cost-per-message-and-when-memory-is-saved) (call meter, leaner answer, batched saving, idle notice) and [LLM calls per message](docs/LLM-CALLS.md)
 - Planned: [topic threads](docs/CONTEXT-THREADS.md) (keep unrelated turns out of the answer) and [LLM calls per message](docs/LLM-CALLS.md) (what runs, how to cut it)
 - Evaluation: [EVAL.md](EVAL.md) (LongMemEval and LoCoMo, against baselines and Mem0, same model and judge), [how many questions to run, and when](#evaluating-how-many-questions-and-when), current results in [docs/RESULTS.md](docs/RESULTS.md), next steps in [docs/IMPROVEMENTS.md](docs/IMPROVEMENTS.md)
 
@@ -85,10 +85,16 @@ Each step shows its pipeline filling in stage by stage, then the result.
 
 Then switch to **You** and chat:
 - **New chat** starts a chat. Each message shows its pipeline in the right-hand panel, live.
-- **Memory updates as you go.** After every reply, the light pass extracts notes and graph links from what
-  was just said, and the deep pass runs too when the scheduler says it is due. A line under the reply shows
-  what was remembered; click it to see that dreaming pipeline. A chat that continues later is extracted
-  again, but only for its new turns.
+- **Memory is saved in batches.** After each reply the memory saver (plain code, no model) decides whether to
+  save: a chat with 8 unsaved exchanges or ~3,000 unsaved tokens, chats you moved away from, and chats idle for
+  5 minutes are saved in the background (the light pass extracts notes and graph links; the deep pass runs too
+  when the scheduler says it is due). Under the latest reply you see `1 exchange not saved to memory yet` with
+  **Save now**, or "Saving to memory…" that turns into what was remembered. "Remember that…" is saved at once.
+  Only the turns after the last save are read again. The demo profile still saves after every reply.
+- **Calls and tokens** show under every reply (`2 calls · 9.8k in / 0.5k out`); click for each step.
+- **Idle notice:** a chat left longer than the prompt cache lives says so above the message box, like Claude
+  Code: "Idle 2h 10m. The prompt cache has likely expired, so your next message will re-cache about 1.1k
+  tokens."
 - **Add to memory** (the + in the message box) stores notes, a document, or past conversations:
   - paste text or upload a `.txt`, `.md` or `.json` file (in the demo profile you can also pick a ready-made sample);
   - each paragraph becomes a citable piece of memory, and dreaming runs on it at once;
@@ -114,9 +120,9 @@ development.
 
 ```bash
 uv sync
-uv run pytest          # 135 tests, offline, about 2 seconds
+uv run pytest          # 187 tests, offline, a few seconds
 uv run --group ui playwright install chromium   # once, for the browser tests
-uv run --group ui pytest tests/test_console_ui.py   # 25 browser tests of the console (both profiles, every page)
+uv run --group ui pytest tests/test_console_ui.py   # 29 browser tests of the console (both profiles, every page)
 cp .env.example .env   # then put your OpenAI key in .env
 ```
 
@@ -178,9 +184,10 @@ Skills are procedures for kinds of requests: a name, a one-line "when to use it"
 - **Learned skills:** written by the deep pass from a user's rule and preference notes (for example "Kalki is
   vegetarian" plus "use grams, not cups" becomes a recipe-suggestions skill). Each cites the notes, and
   through them the turns, it was learned from.
-- **Loading:** only names and descriptions sit in the prompt. Built-in skills go in the frozen first block and
-  learned ones in the per-user block, so both stay prompt-cache hits. The agent reads a full body with the
-  `load_skill` tool, only when needed.
+- **Loading:** the three built-in skills (about 500 tokens) sit in full in the frozen first block, so using one
+  costs no extra round (`AGENT_MEMORY_INLINE_SKILLS=0` turns them back into an index). Learned skills, which
+  differ per user, sit as names and descriptions in the per-user block; the agent reads a full body with the
+  `load_skill` tool, only when needed. Both blocks stay prompt-cache hits.
 - **The gate:** a learned skill starts as a proposal and goes live only if it passes the gate
   (`AGENT_MEMORY_SKILL_GATE`):
   - `replay` (default): re-answers a few of the user's past requests with and without the skill. A judge
@@ -511,7 +518,9 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
 - `AGENT_MEMORY_ANSWER_EFFORT` and `AGENT_MEMORY_DREAM_EFFORT`;
 - `AGENT_MEMORY_CORE_BUDGET`;
 - `AGENT_MEMORY_EVIDENCE_BUDGET`;
-- `AGENT_MEMORY_MAX_TOOL_ROUNDS`, `AGENT_MEMORY_VERIFY_CLAIMS` (the grounding check, 1 or 0) and
+- `AGENT_MEMORY_MAX_TOOL_ROUNDS` (extra tool rounds per answer; default 1), `AGENT_MEMORY_VERIFY_CLAIMS` (the
+  grounding check, 1 or 0), `AGENT_MEMORY_SMALL_MODEL` (the model for the grounding check; default
+  `gpt-5.4-mini`, or `claude-haiku-5-5` on Claude), `AGENT_MEMORY_INLINE_SKILLS` (1 or 0) and
   `AGENT_MEMORY_HISTORY_BUDGET` (a live session's turns are compacted when they pass this; default 6000 tokens),
   `AGENT_MEMORY_COMPACTION` (1 or 0) and `AGENT_MEMORY_COMPACT_KEEP` (recent turns kept verbatim; default 2000);
 - `AGENT_MEMORY_EMBEDDER` (`openai`, `offline` or `none`), `AGENT_MEMORY_EMBEDDING_MODEL` (default
@@ -521,6 +530,10 @@ Other settings come from `.env` or the environment, all read in `src/agent_memor
   (`replay`, `manual` or `auto`) and `AGENT_MEMORY_SKILL_GATE_CASES`;
 - `AGENT_MEMORY_DREAM_POLICY`, `AGENT_MEMORY_DREAM_EVERY_N` and `AGENT_MEMORY_DREAM_TOKEN_BUDGET` (tokens per
   dreaming pass; 0 = no limit);
+- `AGENT_MEMORY_SAVE_MODE` (`batched`, `every_reply` or `manual`), `AGENT_MEMORY_SAVE_AFTER_EXCHANGES` (8),
+  `AGENT_MEMORY_SAVE_AFTER_TOKENS` (3000), `AGENT_MEMORY_SAVE_IDLE_SECONDS` (300), `AGENT_MEMORY_SAVE_MIN_TOKENS`
+  (200) and `AGENT_MEMORY_SAVE_SWEEP_SECONDS` (60; 0 = no idle sweep): when chats are saved to memory;
+- `AGENT_MEMORY_CACHE_TTL_SECONDS` (300): how long the provider keeps a prompt prefix cached, for the idle notice;
 - `AGENT_MEMORY_CONCURRENCY` (parallel model and embedding calls; default 8);
 - `AGENT_MEMORY_LOG_DIR` (default `logs`; `none` = terminal only) and `AGENT_MEMORY_LOG_LEVEL` (default `INFO`).
 
@@ -620,9 +633,11 @@ tests/                 offline test suite
 ## Cost and runtime
 
 - Ingestion and dreaming make one model call per session (light pass), plus calls for verification, pages and
-  the injected context (deep pass).
-- An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra tool rounds, plus one grounding call
-  (low effort) unless `AGENT_MEMORY_VERIFY_CLAIMS=0`.
+  the injected context (deep pass). In a live chat the light pass runs per batch (about one call per 8
+  exchanges), not per reply.
+- An answer is one call, plus up to `AGENT_MEMORY_MAX_TOOL_ROUNDS` extra tool rounds (default 1), plus one
+  grounding call on the small model unless `AGENT_MEMORY_VERIFY_CLAIMS=0`. The console shows each reply's
+  calls and tokens.
 - `dream` prints token usage per route, including cache reads, so real costs show up as you run.
 - `agent-memory eval plan` estimates the tokens of a benchmark run before anything is spent. Measured on the
   first real runs: building memory for one LoCoMo conversation takes 12 to 19 minutes and about 0.35M input
