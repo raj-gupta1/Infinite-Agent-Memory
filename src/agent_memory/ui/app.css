@@ -525,3 +525,11 @@ a.side-link { text-decoration: none; font-size: 15px; }
 .meter-list table.grid { width: 100%; }
 .meter-list td:nth-child(n+2) { white-space: nowrap; }
 .meter-list p { margin: 6px 0 0; }
+
+/* memory not saved yet (batched saving) */
+.pill.mem-pending { color: var(--memory); border-style: dashed; border-color: var(--memory); background: transparent; }
+button.pill.save-now { color: var(--memory); }
+/* idle notice above the composer: the prompt cache has likely expired */
+.idle-notice { max-width: 780px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); }
+.idle-notice[hidden] { display: none; }
+.idle-notice .icon { width: 14px; height: 14px; flex: none; }

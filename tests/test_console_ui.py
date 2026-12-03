@@ -177,12 +177,17 @@ def test_chat_answers_remembers_and_reopens(browser, site):
     page = open_page(browser, site, "me")
     page.fill("#message-input", "My dentist appointment is on 3 December at 10am.")
     page.keyboard.press("Enter")
+    # batched saving: one exchange is not saved yet; Save now saves it
+    page.wait_for_selector("#messages .pill.mem-pending", timeout=30000)
+    assert "1 exchange not saved to memory yet" in page.inner_text("#messages .pill.mem-pending")
+    page.click("#messages .save-now")
     page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
     assert page.is_visible("#messages .turn.user") and "Remembered" in page.inner_text("#messages .pill.mem")
+    assert not page.is_visible("#messages .mem-pending")
     if not page.is_visible("#drawer"):
         page.click("#toggle-pipeline")
     states = page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.className.split(' ')[1])")
-    assert len(states) == 9 and "idle" not in states and "active" not in states
+    assert len(states) == 10 and "idle" not in states and "active" not in states  # ... Answer, Save
     chat_url = page.url
     assert "#/chat/chat-" in chat_url
     page.goto(chat_url)
@@ -198,6 +203,8 @@ def test_every_reply_shows_its_calls_and_tokens(browser, site):
     page = open_page(browser, site, "me")
     page.fill("#message-input", "We are moving to Bangalore in March.")
     page.keyboard.press("Enter")
+    page.wait_for_selector("#messages .save-now", timeout=30000)
+    page.click("#messages .save-now")
     page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
     pill = page.inner_text("#messages .meter-pill")
     assert "call" in pill and "offline" in pill  # offline backend: calls but no tokens
@@ -209,6 +216,30 @@ def test_every_reply_shows_its_calls_and_tokens(browser, site):
     page.reload()
     page.wait_for_selector("#messages .meter-pill", timeout=10000)
     assert page.inner_text("#messages .meter-pill") == pill
+    done(page)
+
+
+def test_idle_chat_warns_that_the_prompt_cache_expired(browser, site):
+    """Like Claude Code: after the prompt cache's lifetime without a message, the chat says so
+    and how many tokens the next message will re-cache. Sending a message clears it."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("localStorage.setItem('am.user', 'me'); localStorage.setItem('am.hideOffline', '1');")
+    page = context.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.clock.install()
+    page.goto(site["base"])
+    page.wait_for_selector("#profile-button .who")
+    page.fill("#message-input", "Remind me that the plumber comes on Tuesday.")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#messages .pill.mem-pending", timeout=30000)
+    page.wait_for_selector("#context-meter:not([hidden])")  # the chat's state has loaded after the reply
+    assert not page.is_visible("#idle-notice")
+    page.clock.fast_forward("02:10:00")  # 2 h 10 min without a message
+    page.clock.run_for(31000)  # the notice is re-checked every 30 s
+    page.wait_for_selector("#idle-notice:not([hidden])", timeout=5000)
+    text = page.inner_text("#idle-notice")
+    assert text.startswith("Idle 2h 10m. The prompt cache has likely expired") and "re-cache about" in text
     done(page)
 
 

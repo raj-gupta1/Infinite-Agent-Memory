@@ -258,6 +258,7 @@ const FLOWS = {
     { label: 'Check', steps: ['check'], desc: 'Code drops any claim that cites nothing, or a turn the model was not shown.' },
     { label: 'Ground', steps: ['ground'], desc: 'A second model check: do the cited turns really say it?' },
     { label: 'Answer', steps: ['answer'], desc: 'The surviving segments become the reply, stored with this whole trace.' },
+    { label: 'Save', steps: ['saver'], desc: 'The memory saver (plain code) decides whether to save this chat now or in a later batch.' },
   ],
   dream: [
     { label: 'Schedule', steps: ['schedule', 'adapt'], desc: 'Memory debt against the learned threshold decides which passes run.' },
@@ -304,8 +305,8 @@ class PipelineView {
     this.started = true;
     const index = this.events.push(event) - 1;
     let i = this.stages.findIndex((s) => s.steps.includes(event.step));
-    const last = this.stages.at(-1);
-    if (event.step === 'logged' && ['done', 'warn'].includes(last.state)) i = this.stages.length - 1;  // the reply is logged after the answer
+    const answerAt = this.stages.findIndex((s) => s.label === 'Answer');
+    if (event.step === 'logged' && answerAt >= 0 && ['done', 'warn'].includes(this.stages[answerAt].state)) i = answerAt;  // the reply is logged after the answer
     if (i < 0) return;
     this.stages.forEach((s, j) => { if (j < i && ['idle', 'active'].includes(s.state)) s.state = 'skipped'; });
     const st = this.stages[i];
@@ -484,6 +485,7 @@ function stepSummary(e) {
     case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · `
       + (d.meter ? meterText(d.meter) : usageText(d.usage));
     case 'meter': return meterText(d);
+    case 'saver': return (d.saving ? 'saving in the background · ' : '') + (d.reason || '');
     case 'schedule': return d.signals ? `${d.policy}: debt ${d.signals.debt} vs threshold ${d.threshold} → light ${d.light ? 'yes' : 'no'}, deep ${d.deep ? 'yes' : 'no'}` : `deep ${d.deep ? 'yes' : 'no'}: ${d.reason}`;
     case 'light': return `${plural(d.pending_sessions.length, 'session')} to process` + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '')
       + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
@@ -565,6 +567,8 @@ function stepDetail(e) {
       d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null,
       d.meter ? [h('div', { class: 'label' }, 'Calls and tokens for this answer:'), meterView(d.meter)] : null];
     case 'meter': return meterView(d);
+    case 'saver': return kv([['mode', d.mode], ['decision', d.reason], ['not saved yet', `${plural(d.unsaved_exchanges, 'exchange')}, ~${d.unsaved_tokens} tokens`],
+      ['save job', d.job_id]]);
     case 'logged': return kv([['turn', d.turn_id], ['answer record', d.answer_id], ['layer', d.layer]]);
     case 'schedule': return [kv([['policy', d.policy], ['threshold', d.threshold], ['decision', d.reason]]),
       d.signals ? table(['signal', 'value'], Object.entries(d.signals).filter(([k]) => k !== 'user_id').map(([k, v]) => [k.replaceAll('_', ' '), v])) : null];
@@ -744,7 +748,30 @@ function updateChatTitle() {
 const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /** Context usage of the open session, like the context indicator in Claude's apps. */
-function showContext(ctx) {
+/* Idle notice: after the provider's prompt cache has likely expired (no message for its lifetime),
+   the next message re-sends the whole prefix (instructions, skills, injected context, session) at full price. */
+let idleCache = null;
+
+function fmtIdle(seconds) {
+  const m = Math.floor(seconds / 60), hrs = Math.floor(m / 60), days = Math.floor(hrs / 24);
+  return days ? `${days}d ${hrs % 24}h` : hrs ? `${hrs}h ${m % 60}m` : `${m}m`;
+}
+
+function renderIdle() {
+  const el = $('#idle-notice');
+  if (!el) return;
+  const c = idleCache;
+  const idle = c && c.idle_seconds != null ? c.idle_seconds + (Date.now() - c.fetchedAt) / 1000 : null;
+  if (!state.session || idle == null || idle < c.ttl_seconds) { el.hidden = true; return; }
+  el.replaceChildren(icon('info'), `Idle ${fmtIdle(idle)}. The prompt cache has likely expired, so your next message will re-cache about ${kTokens(c.prefix_tokens)} tokens.`);
+  el.title = `Cached prompt prefixes live about ${Math.round(c.ttl_seconds / 60)} minutes unused (AGENT_MEMORY_CACHE_TTL_SECONDS). Instructions, skills, injected context and this chat are sent again at the full input price, then cached again.`;
+  el.hidden = false;
+}
+setInterval(() => { renderIdle(); recheckPendingSave(); }, 30000);
+
+function showContext(ctx, cache) {
+  idleCache = cache ? { ...cache, fetchedAt: Date.now() } : null;
+  renderIdle();
   const meter = $('#context-meter');
   if (!ctx || !state.session) { meter.hidden = true; $('#compact').hidden = true; return; }
   const share = ctx.tokens / ctx.budget_tokens;
@@ -785,7 +812,7 @@ function renderHero() {
       ['I prefer morning meetings, before 11am.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
   $('#messages').replaceChildren(h('div', { class: 'hero' },
     h('h2', null, sample ? 'Ask Kalki\'s agent anything' : 'What can I help with?'),
-    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, open the guided demo and load them first.' : 'Answers come from your memory, with citations to the exact source. Everything you say is remembered as you go; use + to add notes or documents.'),
+    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, open the guided demo and load them first.' : 'Answers come from your memory, with citations to the exact source. What you say is saved to memory in batches (or ask it to remember something right away); use + to add notes or documents.'),
     h('div', { class: 'suggestions' }, ideas.map(([q, hint]) => h('button', { class: 'suggestion', onclick: () => { $('#message-input').value = q; send(); } }, h('b', null, q), h('span', null, hint)))),
     sample ? h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
       h('span', null, h('b', null, 'Guided demo. '), 'Load the sample conversations (or your own), build memory, and watch ten steps run through the pipeline.')) : null));
@@ -804,7 +831,7 @@ async function openChat(id) {
     const [s, answers] = await Promise.all([api(userPath(`/sessions/${enc(id)}`)), api(userPath('/answers?limit=500'))]);
     const answerFor = Object.fromEntries(answers.items.filter((a) => a.turn_id).map((a) => [a.turn_id, a.id]));
     box.replaceChildren();
-    showContext(s.context);
+    showContext(s.context, s.cache);
     const lastSummarised = s.compaction ? s.compaction.summarised_turn_ids.at(-1) : null;
     const hydrate = [];
     let lastUser = null;
@@ -827,6 +854,8 @@ async function openChat(id) {
     for (const [bot, answerId] of hydrate) {  // citations and pipelines of past answers, loaded after the text
       try { bot.fill(fromTrace(await api(userPath(`/answers/${enc(answerId)}`)))); } catch { /* the plain text stays */ }
     }
+    const tools = [...box.querySelectorAll('.bot-tools')].at(-1);
+    if (s.memory && state.session === id) memoryAfterReply(s.memory, tools);  // not saved yet, or a save running
   } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
 
@@ -961,9 +990,9 @@ async function send(event) {
     });
     drawerTimeline.finish('done');
     bot.fill({ ...result.answer, pipeline: drawerTimeline.events.slice() });
-    rememberAfterReply(state.session, bot.el.querySelector('.bot-tools'));
+    memoryAfterReply(result.memory, bot.el.querySelector('.bot-tools'));
     const detail = await api(userPath(`/sessions/${enc(state.session)}`));
-    showContext(detail.context);
+    showContext(detail.context, detail.cache);
     if (result.compaction?.compacted_now) {
       box.insertBefore(compactionDivider(detail.compaction), box.lastElementChild.previousElementSibling);
       toast('The session was compacted: older turns are now a cited summary.');
@@ -979,9 +1008,58 @@ async function send(event) {
   }
 }
 
-/* Memory updates after every reply: the scheduler runs the light pass on what was just said
-   (and the deep pass when due), one update at a time, in the background. */
+/* Saving to memory is batched by the server's memory saver: after a reply the chat shows what is
+   not saved yet (with Save now), or the background save the reply started. "Save now" and the demo
+   profile run the light pass right away (and the deep pass when due), one update at a time. */
 let memoryQueue = Promise.resolve();
+
+function costText(meter) {
+  const spent = (meter?.input_tokens || 0) + (meter?.output_tokens || 0);
+  return meter?.requests ? ` · ${plural(meter.requests, 'call')}${spent ? `, ${kTokens(spent)} tokens` : ''}` : '';
+}
+
+/* A chat left idle is saved by the server's sweep: once that time has passed, ask the server
+   again, so "not saved yet" turns into the save's result without a reload. */
+let pendingRecheck = null;
+
+async function recheckPendingSave() {
+  const p = pendingRecheck;
+  if (!p || Date.now() < p.at) return;
+  pendingRecheck = null;
+  if (state.session !== p.sessionId || !p.where.isConnected) return;
+  try { memoryAfterReply((await api(userPath(`/sessions/${enc(p.sessionId)}`))).memory, p.where, p.sessionId); } catch { /* the pill stays */ }
+}
+
+function memoryAfterReply(mem, where, sessionId = state.session) {
+  pendingRecheck = null;
+  if (!mem || !where) return;
+  for (const old of document.querySelectorAll('#messages .mem-pending')) old.remove();  // only the latest reply says what is pending
+  if (mem.saving && mem.job_id) { watchSave(mem.job_id, where); return; }
+  if (!mem.unsaved_turns) return;
+  const pending = h('span', { class: 'pill mem-pending', title: mem.reason || 'Saved to memory in a batch: after 8 exchanges, when the chat goes idle, or when you move to another chat.' },
+    icon('brain'), `${plural(mem.unsaved_exchanges, 'exchange')} not saved to memory yet`);
+  const now = h('button', { class: 'pill mem-pending save-now', title: 'Save this chat to memory now (one model call)',
+    onclick: () => { pending.remove(); now.remove(); rememberAfterReply(sessionId, where); } }, 'Save now');
+  where.append(pending, now);
+  if (mem.idle_save_in_seconds != null) pendingRecheck = { sessionId, where, at: Date.now() + (mem.idle_save_in_seconds + 5) * 1000 };
+}
+
+async function watchSave(jobId, where) {
+  const pill = h('span', { class: 'pill mem', title: 'This chat is being saved to memory in the background' }, h('span', { class: 'spinner' }), 'Saving to memory…');
+  where.append(pill);
+  for (let i = 0; i < 600; i += 1) {
+    await sleep(1500);
+    let job;
+    try { job = await api(`/jobs/${enc(jobId)}`); } catch { break; }
+    if (job.status === 'succeeded') {
+      pill.replaceChildren(icon('brain'), memoryLine(job.result.runs) + costText(job.result.meter));
+      pill.title = `Saved in the background${job.result.meter ? ` (${meterText(job.result.meter)})` : ''}.`;
+      return;
+    }
+    if (job.status === 'failed') { pill.replaceChildren(icon('alert'), 'Memory update failed'); pill.title = job.error || ''; return; }
+  }
+  pill.replaceChildren(icon('alert'), 'Memory update: no result yet');
+}
 
 function memoryLine(runs) {
   const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, conflicts: 0, relations: 0 };
@@ -999,8 +1077,7 @@ function rememberAfterReply(sessionId, where, user = state.user) {
     const events = [];
     try {
       const r = await streamPost(userPath(`/sessions/${enc(sessionId)}/end/stream`, user), { dream: 'auto' }, (e) => events.push(e));
-      const spent = (r.meter?.input_tokens || 0) + (r.meter?.output_tokens || 0);
-      const cost = r.meter?.requests ? ` · ${plural(r.meter.requests, 'call')}${spent ? `, ${kTokens(spent)} tokens` : ''}` : '';
+      const cost = costText(r.meter);
       pill.replaceChildren(icon('brain'), memoryLine(r.runs) + cost);
       pill.title = `What memory learned from this exchange${cost ? `, and what the update cost (${meterText(r.meter)})` : ''}. Click to see the dreaming pipeline.`;
       pill.onclick = () => { setDrawer(true); $('#pipeline-title').textContent = 'Memory update'; drawerTimeline.showAll(events, 'memory updated'); };
