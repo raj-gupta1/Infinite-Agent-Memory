@@ -8,7 +8,6 @@ import hashlib
 import numpy as np
 
 from ..text import content_words
-from ..meter import record_embedding
 from .base import normalise
 
 
@@ -21,7 +20,6 @@ class HashEmbedder:
     def embed(self, texts: list[str]) -> list[np.ndarray]:
         self.usage["calls"] += 1
         self.usage["texts"] += len(texts)
-        record_embedding(requests=1, texts=len(texts), input_tokens=0)
         out = []
         for text in texts:
             vec = np.zeros(self.dim, dtype=np.float32)
