@@ -212,3 +212,4 @@ class Forgetter:
         if whole_user:
             q("DELETE FROM dream_runs WHERE user_id = ?", (user_id,))
             q("DELETE FROM scheduler_state WHERE user_id = ?", (user_id,))
+            q("DELETE FROM deferred_batches WHERE user_id = ?", (user_id,))
