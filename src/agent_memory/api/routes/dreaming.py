@@ -8,6 +8,7 @@ from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
 
 from ...app import MemorySystem
+from ...dreaming.saver import user_lock
 from ...meter import metered
 from ...tracing import Trace
 from ..deps import RuntimeDep, System
@@ -25,7 +26,7 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None,
         if mode == "none":
             return {"user_id": user_id, "mode": "none", "decision": None, "runs": []}
         if mode == "auto":
-            outcome = system.end_session(user_id, trace)
+            outcome = system.end_session(user_id, trace, session_ids)
             return {"user_id": user_id, "mode": mode, "decision": outcome.as_dict(), "runs": [r.as_dict() for r in outcome.runs]}
         if mode == "light":
             runs = [system.dreamer.light_pass(user_id, session_ids, trace=trace)]
@@ -35,7 +36,8 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None,
         return {"user_id": user_id, "mode": mode, "decision": None, "runs": [r.as_dict() for r in runs]}
 
     def work(system: MemorySystem) -> dict:
-        with metered() as meter:  # the whole memory update: passes and the vector index
+        # one save per user at a time (a background save and "save now" would read the same turns)
+        with user_lock(user_id), metered() as meter:  # the whole memory update: passes and the vector index
             out = run(system)
         out["meter"] = meter.summary()
         if trace is not None:

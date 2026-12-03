@@ -149,8 +149,9 @@ class DreamScheduler:
         due, why = self.policy.deep_due(s, self.threshold(user_id))
         return DreamDecision(light=s.pending_sessions > 0, deep=due, reason=f"{self.policy.name}: {why}")
 
-    def run(self, user_id: str, trace: Trace = NULL) -> ScheduleOutcome:
-        """Call after a session ends (or after a batch is ingested)."""
+    def run(self, user_id: str, trace: Trace = NULL, session_ids: list[str] | None = None) -> ScheduleOutcome:
+        """Call after a session ends (or after a batch is ingested). `session_ids` limits the
+        light pass to those chats (the memory saver's batch); None saves every pending one."""
         before = self.threshold(user_id)
         decision = self.decide(user_id)
         trace.emit("schedule", "Scheduler decision", policy=self.policy.name, threshold=round(before, 3),
@@ -158,7 +159,7 @@ class DreamScheduler:
                    light=decision.light, deep=decision.deep, reason=decision.reason)
         outcome = ScheduleOutcome(decision=decision, threshold_before=before, threshold_after=before)
         if decision.light:
-            outcome.runs.append(self.dreamer.light_pass(user_id, trace=trace))
+            outcome.runs.append(self.dreamer.light_pass(user_id, session_ids, trace=trace))
             decision = self.decide(user_id)  # the light pass may have added unconfirmed notes
             outcome.decision = DreamDecision(light=True, deep=decision.deep, reason=decision.reason)
             trace.emit("schedule", "Scheduler decision after the light pass", deep=decision.deep, reason=decision.reason)

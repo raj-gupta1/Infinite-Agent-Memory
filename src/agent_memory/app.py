@@ -39,7 +39,7 @@ from .llm import LLM, make_llm
 from .retrieval import Retriever
 from .storage import MemoryStore
 from .domain import Answer, Skill
-from .tracing import Trace
+from .tracing import NULL, Trace
 
 T = TypeVar("T")
 _UNSET = object()
@@ -117,9 +117,10 @@ class MemorySystem:
         self.sync_index(user_id, trace)
         return runs
 
-    def end_session(self, user_id: str, trace: Trace | None = None) -> ScheduleOutcome:
-        """What to do when a session ends: the scheduler decides which passes run."""
-        outcome = self.scheduler.run(user_id, trace) if trace is not None else self.scheduler.run(user_id)
+    def end_session(self, user_id: str, trace: Trace | None = None, session_ids: list[str] | None = None) -> ScheduleOutcome:
+        """What to do when a session ends (or the memory saver saves a batch): the scheduler
+        decides which passes run. `session_ids` limits the light pass to those chats."""
+        outcome = self.scheduler.run(user_id, trace if trace is not None else NULL, session_ids)
         if outcome.runs:
             self.sync_index(user_id, trace)
         return outcome

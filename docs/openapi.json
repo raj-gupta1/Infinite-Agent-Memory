@@ -675,7 +675,7 @@
           "sessions"
         ],
         "summary": "Send a message in a live session",
-        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply.",
+        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply. Then the memory\nsaver decides whether to save this chat (or chats the user left) in the background.",
         "operationId": "send_message_v1_users__user_id__sessions__session_id__messages_post",
         "parameters": [
           {
@@ -3734,6 +3734,134 @@
         ],
         "title": "AskRequest"
       },
+      "CacheState": {
+        "properties": {
+          "idle_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Seconds",
+            "description": "seconds since the chat's last turn (None: no turns yet)"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds",
+            "description": "how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)"
+          },
+          "likely_expired": {
+            "type": "boolean",
+            "title": "Likely Expired"
+          },
+          "prefix_tokens": {
+            "type": "integer",
+            "title": "Prefix Tokens",
+            "description": "about how many tokens precede the next message (instructions, built-in skills, injected context, session): re-cached in full when the cache has expired"
+          }
+        },
+        "type": "object",
+        "required": [
+          "idle_seconds",
+          "ttl_seconds",
+          "likely_expired",
+          "prefix_tokens"
+        ],
+        "title": "CacheState",
+        "description": "Whether the provider's prompt cache is likely still warm for this chat."
+      },
+      "ChatMemoryState": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "unsaved_turns": {
+            "type": "integer",
+            "title": "Unsaved Turns"
+          },
+          "unsaved_exchanges": {
+            "type": "integer",
+            "title": "Unsaved Exchanges",
+            "description": "user turns not saved yet"
+          },
+          "unsaved_tokens": {
+            "type": "integer",
+            "title": "Unsaved Tokens"
+          },
+          "last_turn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn At"
+          },
+          "saving": {
+            "type": "boolean",
+            "title": "Saving",
+            "description": "a save of this user's memory is queued or running"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "that save's job: poll GET /v1/jobs/{id} for its result and call meter"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "after a reply: why the saver did or did not start a save"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "description": "AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual"
+          },
+          "idle_save_in_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Save In Seconds",
+            "description": "if nothing else happens, the idle sweep will have saved this chat within about this many seconds (None: it will not, e.g. too little to save)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "unsaved_turns",
+          "unsaved_exchanges",
+          "unsaved_tokens",
+          "saving",
+          "mode"
+        ],
+        "title": "ChatMemoryState",
+        "description": "How much of a chat is not saved to memory yet, and whether a save is running."
+      },
       "Claim": {
         "properties": {
           "text": {
@@ -4472,6 +4600,17 @@
             "type": "object",
             "title": "Compaction",
             "description": "whether this message triggered compaction, and its state"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the chat's unsaved conversation after this reply, and the save it started (batched saving: see the memory saver)"
           }
         },
         "type": "object",
@@ -5032,6 +5171,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ContextState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheState"
               },
               {
                 "type": "null"

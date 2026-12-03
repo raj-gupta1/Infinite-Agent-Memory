@@ -36,7 +36,7 @@ class LightPass:
 
     def new_turns(self, session: Session) -> list[Turn]:
         """A session that continued after an earlier pass: only what was added since."""
-        return self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+        return self.store.runs.unprocessed_turns(session.id, PASS)
 
     def estimate(self, user_id: str, session_ids: list[str] | None = None) -> dict:
         """Input tokens this pass would send now, without calling the model."""
@@ -54,7 +54,8 @@ class LightPass:
         for session in pending:
             turns = self.new_turns(session)
             if not turns:
-                self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+                last = self.store.transcripts.session_turns(session.id)
+                self.store.runs.mark_processed(session.id, PASS, stats.run_id, last[-1].idx if last else None)
                 stats.inputs_expected -= 1  # nothing new in it: not work
                 continue
             if stats.budget_exhausted:  # left unprocessed: the next run picks it up
@@ -110,7 +111,7 @@ class LightPass:
         with self.store.transaction():
             for op in result.data.get("operations", []):
                 self._apply(op, session, turns, known, stats)
-            self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+            self.store.runs.mark_processed(session.id, PASS, stats.run_id, turns[-1].idx)  # what this pass read
         return [{k: op.get(k) for k in ("op", "entity", "kind", "text", "note_id", "source_turn_ids", "relations")}
                 for op in result.data.get("operations", [])]
 

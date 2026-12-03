@@ -87,10 +87,36 @@ class ContextState(BaseModel):
     summarised_turns: int
 
 
+class ChatMemoryState(BaseModel):
+    """How much of a chat is not saved to memory yet, and whether a save is running."""
+    session_id: str
+    unsaved_turns: int
+    unsaved_exchanges: int = Field(description="user turns not saved yet")
+    unsaved_tokens: int
+    last_turn_at: str | None = None
+    saving: bool = Field(description="a save of this user's memory is queued or running")
+    job_id: str | None = Field(None, description="that save's job: poll GET /v1/jobs/{id} for its result and call meter")
+    reason: str | None = Field(None, description="after a reply: why the saver did or did not start a save")
+    mode: str = Field(description="AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual")
+    idle_save_in_seconds: int | None = Field(None, description="if nothing else happens, the idle sweep will have saved "
+                                             "this chat within about this many seconds (None: it will not, e.g. too little to save)")
+
+
+class CacheState(BaseModel):
+    """Whether the provider's prompt cache is likely still warm for this chat."""
+    idle_seconds: int | None = Field(description="seconds since the chat's last turn (None: no turns yet)")
+    ttl_seconds: int = Field(description="how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)")
+    likely_expired: bool
+    prefix_tokens: int = Field(description="about how many tokens precede the next message (instructions, built-in "
+                               "skills, injected context, session): re-cached in full when the cache has expired")
+
+
 class SessionDetail(SessionSummary):
     transcript: list[Turn]
     compaction: CompactionState | None = None
     context: ContextState | None = None
+    memory: ChatMemoryState | None = None
+    cache: CacheState | None = None
 
 
 class CompactRequest(BaseModel):
@@ -132,6 +158,8 @@ class MessageResult(BaseModel):
     reply_turn_id: str
     answer: AnswerOut
     compaction: dict = Field(default_factory=dict, description="whether this message triggered compaction, and its state")
+    memory: ChatMemoryState | None = Field(None, description="the chat's unsaved conversation after this reply, and the "
+                                           "save it started (batched saving: see the memory saver)")
 
 
 class EndSession(BaseModel):

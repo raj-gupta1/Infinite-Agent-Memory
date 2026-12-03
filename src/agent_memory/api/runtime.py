@@ -11,11 +11,13 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from ..app import MemorySystem
 from ..config import Settings
+from ..dreaming.saver import MemorySaver
 from ..embeddings import Embedder, make_embedder
 from ..llm import LLM, make_llm
 from ..storage import now_iso
@@ -31,6 +33,7 @@ class Runtime:
         self._embedder = embedder
         self._lock = threading.Lock()
         self.jobs = JobManager(self)
+        self.saves = SaveRunner(self)
 
     @property
     def llm(self) -> LLM:
@@ -51,6 +54,7 @@ class Runtime:
         return MemorySystem(self.settings, llm=_LazyLLM(self), embedder=_LazyEmbedder(self) if self.settings.resolved_embedder() != "none" else None)
 
     def close(self) -> None:
+        self.saves.stop()
         self.jobs.shutdown()
 
 
@@ -167,3 +171,80 @@ class JobManager:
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
+
+
+class SaveRunner:
+    """Runs the memory saver's decisions (dreaming/saver.py) as background jobs.
+
+    After each reply it asks the saver which chats to save; a sweep thread looks
+    for idle chats. At most one save job per user is queued or running: a trigger
+    that fires meanwhile reports that job instead of starting another, and what
+    it wanted saved is caught by the next trigger.
+    """
+
+    def __init__(self, runtime: Runtime):
+        self._runtime = runtime
+        self._lock = threading.Lock()
+        self._active: dict[str, str] = {}  # user id -> job id
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def active(self, user_id: str) -> dict | None:
+        job_id = self._active.get(user_id)
+        job = self._runtime.jobs.get(job_id) if job_id else None
+        return job if job and job["status"] in ("queued", "running") else None
+
+    def start(self, user_id: str, session_ids: list[str], reason: str) -> dict:
+        from .routes.dreaming import dream_work  # here: the routes import this module
+
+        with self._lock:
+            busy = self.active(user_id)
+            if busy:
+                return busy
+            job = self._runtime.jobs.submit("save", user_id, dream_work(user_id, "auto", session_ids=session_ids))
+            self._active[user_id] = job["id"]
+        log.info("save %s for %s: %d chat(s) (%s)", job["id"], user_id, len(session_ids), reason)
+        return job
+
+    def after_reply(self, system: MemorySystem, user_id: str, session_id: str) -> dict:
+        """Start a save if the saver says so; return the chat's memory state for the reply."""
+        decision = MemorySaver(system.store, self._runtime.settings).after_reply(user_id, session_id)
+        job = self.start(user_id, decision.session_ids, decision.reason) if decision.session_ids else None
+        return self.state(system, user_id, session_id, job=job, reason=decision.reason)
+
+    def state(self, system: MemorySystem, user_id: str, session_id: str, *, job: dict | None = None,
+              reason: str | None = None) -> dict:
+        s = self._runtime.settings
+        job = job or self.active(user_id)
+        chat = MemorySaver(system.store, s).state(session_id)
+        idle_save_in = None  # when the idle sweep will have saved this chat, if it will
+        if (s.save_mode != "manual" and s.save_sweep_seconds > 0 and chat.unsaved_tokens >= s.save_min_tokens
+                and chat.last_turn_at and job is None):
+            since = (datetime.now(timezone.utc) - datetime.fromisoformat(chat.last_turn_at)).total_seconds()
+            idle_save_in = max(0, int(s.save_idle_seconds + s.save_sweep_seconds - since))
+        return {**chat.as_dict(), "saving": job is not None, "job_id": job["id"] if job else None,
+                "reason": reason, "mode": s.save_mode, "idle_save_in_seconds": idle_save_in}
+
+    def sweep(self) -> list[dict]:
+        """Save chats that went idle with enough unsaved conversation (also leftovers after a restart)."""
+        with self._runtime.system() as system:
+            due = MemorySaver(system.store, self._runtime.settings).idle()
+        return [self.start(user_id, ids, "idle") for user_id, ids in due.items()]
+
+    def start_sweeper(self) -> None:
+        s = self._runtime.settings
+        if s.save_sweep_seconds <= 0 or s.save_mode == "manual" or self._thread is not None:
+            return
+
+        def loop() -> None:
+            while not self._stop.wait(s.save_sweep_seconds):
+                try:
+                    self.sweep()
+                except Exception:  # a failed sweep is logged; the next one tries again
+                    log.exception("memory save sweep failed")
+
+        self._thread = threading.Thread(target=loop, name="memory-save-sweep", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()

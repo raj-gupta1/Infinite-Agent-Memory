@@ -82,4 +82,8 @@ class LLM(Protocol):
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int = 0,
         payload: dict | None = None,
-    ) -> LLMResult: ...
+        model: str | None = None,
+    ) -> LLMResult:
+        """`model` overrides the backend's model for this one call (the small model
+        for narrow checks); None uses the configured model."""
+        ...
