@@ -14,7 +14,8 @@ what was actually said.
 
 How much each message costs, and when a chat is saved to memory, is described in
 [section 8](#8-cost-per-message-and-when-memory-is-saved): the call meter, the leaner answer path, the memory
-saver and the idle notice.
+saver and the idle notice. How a long chat keeps unrelated topics out of the prompt, and how the deep pass got
+cheaper, is in [section 9](#9-topic-threads-and-the-batched-deep-pass).
 
 The design follows the four-layer memory hierarchy from Anthropic's research post
 [The components of agent memory](https://www.anthropic.com/research/components-of-agent-memory). It adds a
@@ -43,13 +44,18 @@ file (`.memory/memory.db`), scoped by `user_id`.
    references an unknown note. Survivors commit in one transaction, with a version snapshot of every change.
 3. **Deep dreaming (when the scheduler says it is due).**
    - Notes marked unconfirmed (weak lexical support, or written in-session) are verified against their source
-     turns. Each is confirmed, corrected or retracted.
-   - Wiki pages are rebuilt for entities whose notes changed.
+     turns, ten notes per call. Each is confirmed, corrected or retracted. A deep pass the scheduler starts can
+     send these calls through the OpenAI Batch API instead (opt-in; [section 9](#9-topic-threads-and-the-batched-deep-pass)).
+   - Wiki pages are rebuilt for entities whose notes changed, five entities per call.
    - The injected context is recompiled within its budget. It is rewritten only if the text changes.
-4. **Answer (retrieval-augmented generation).** For each message, hybrid retrieval searches notes, pages and
+4. **Answer (retrieval-augmented generation).** In a live chat, the message is first put into a topic thread
+   of the chat (no model call): once a chat is long and has several topics, only the current topic's turns go
+   into the prompt verbatim, and the search query is the message plus the previous message of its thread
+   ([section 9](#9-topic-threads-and-the-batched-deep-pass)). Hybrid retrieval then searches notes, pages and
    turns, each two ways:
    - BM25 keyword search (SQLite FTS5);
-   - cosine similarity over `text-embedding-3-small` vectors.
+   - cosine similarity over `text-embedding-3-small` vectors (hits below a similarity floor are dropped, so
+     small talk can retrieve nothing).
 
    The memory graph adds one more ranking: relations within two links of the entities the message mentions,
    each pointing to its note and source turns. All rankings of each layer are fused by reciprocal rank fusion. Note hits expand to the turns they
@@ -289,7 +295,11 @@ The rule: every fact about past interactions that reaches the user is backed by 
   the system prompt, and tools can only read or append memory for the same user.
 - **Cost of dreaming on long histories.** One call per session plus deep-pass calls. Mitigations: incremental
   passes (processed sessions are skipped), a deep pass only when due, deep-pass model calls run in parallel,
-  users processed in parallel, and caching. A batch API is planned for offline runs.
+  users processed in parallel, caching, ten notes per verify call and five pages per page call, and (opt-in)
+  the Batch API for scheduled deep passes.
+- **A topic split that hides context the answer needs.** Routing continues the current thread whenever it is
+  unsure; the answer's `topic` label moves a misrouted message from the next message on; every other topic
+  stays listed in the prompt, and `open_thread` brings one back. The turns also stay retrievable.
 - **Forgetting.** `agent-memory forget` deletes a session or user and cascades through notes, relations,
   pages, injected context, skills, answer records and vectors in one transaction. A note that cites a
   forgotten turn is deleted even if it also cites surviving ones, and the surviving sessions are re-queued so
@@ -319,9 +329,10 @@ gold evidence, paired significance tests, resumable runs and reports rebuilt fro
 (`EVAL.md`), now also LoCoMo, with Mem0 run in the same harness as a competitor and the
 runs startable from the console. A call meter under every reply and memory update. Batched saving through
 the memory saver, a leaner answer path (built-in skills in the instructions, one extra tool round, the
-grounding check on the small model) and an idle notice when the prompt cache has likely expired. Tests: 187,
-all offline, plus 29 browser tests of the console (`tests/test_console_ui.py`, headless Chromium) that pin
-down what each profile shows and the main flows.
+grounding check on the small model) and an idle notice when the prompt cache has likely expired. Topic
+threads in long chats, a relevance floor for vector search, and a batched deep pass with an opt-in Batch API
+path for scheduled runs. Tests: 213, all offline, plus 31 browser tests of the console
+(`tests/test_console_ui.py`, headless Chromium) that pin down what each profile shows and the main flows.
 
 **Next:**
 1. **Run the evaluation with a real model** (needs an API key): LoCoMo first (about 9.7M input tokens for 200
@@ -329,10 +340,10 @@ down what each profile shows and the main flows.
    `EVAL.md`.
 2. The remaining evaluation variants: a periodic-summary baseline, and ablations for the injected context
    alone, tool search, and the fixed vs adaptive schedule.
-3. Deep pass in batches (10 notes per verify call, several pages per call), then through a batch API for
-   scheduled runs ([docs/LLM-CALLS.md](docs/LLM-CALLS.md) 3.4).
-4. Topic threads: keep unrelated earlier turns out of the prompt without an extra call
-   ([docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md)).
+3. Check the new parts on a first paid run ([section 9](#risks-to-watch-on-the-first-real-run-1)): the
+   Batch API flow end to end, and the thread-routing thresholds on a real mixed-topic chat.
+4. Thread-aware dreaming: one episode per thread, linked across sessions
+   ([docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md) 4.6), and compaction per thread.
 5. Entity merging.
 6. Re-extraction after forgetting reconciles against existing notes; measure how often it duplicates them.
 
@@ -360,16 +371,20 @@ Each reply shows its own numbers (the call meter), so every claim above can be c
 ### Path of one message
 
 1. **Log** the user's turn (transcripts, append-only).
-2. **Retrieve:** BM25, vectors and the graph over notes, pages and turns, fused (one embedding request,
-   cached by text).
-3. **Prompt,** stable prefix first: instructions with the built-in skills in full (shared by every user,
+2. **Route** it to a topic thread of the chat: plain code, no model call; one embedding request once the chat
+   is long ([section 9](#9-topic-threads-and-the-batched-deep-pass)).
+3. **Retrieve** with the standalone query: BM25, vectors and the graph over notes, pages and turns, fused (one
+   embedding request, cached by text).
+4. **Prompt,** stable prefix first: instructions with the built-in skills in full (shared by every user,
    cached), the user's injected context and learned-skills index (cached per user), the session (compacted
-   when long), then the evidence and the message.
-4. **Answer** on the main model, with at most one more tool round: `memory_search`, `load_skill` (learned
-   skills only) or `memory_write` ("remember that…", saved at once as an unconfirmed note).
-5. **Structural check** in code, then the **grounding check** on the small model.
-6. **Reply,** stored with its trace and call meter.
-7. **Memory saver** (plain code) decides whether to save now; a save runs as a background job.
+   when long; with several topics, the current topic verbatim and one line per other topic), then the
+   evidence and the message.
+5. **Answer** on the main model, with at most one more tool round: `memory_search`, `load_skill` (learned
+   skills only), `open_thread` (another topic of this chat) or `memory_write` ("remember that…", saved at once
+   as an unconfirmed note). The answer also labels the message's topic.
+6. **Structural check** in code, then the **grounding check** on the small model.
+7. **Reply,** stored with its trace and call meter.
+8. **Memory saver** (plain code) decides whether to save now; a save runs as a background job.
 
 ### Call meter
 
@@ -463,3 +478,140 @@ rounds and the main model for grounding.
 `tests/test_meter.py`, `tests/test_lean_answer.py`, `tests/test_saver.py` (each trigger, the modes, a turn
 logged mid-save is saved next time, migration of an older database, one save per user, the API flow), and
 browser tests for the meter, Save now and the idle notice.
+
+## 9. Topic threads and the batched deep pass
+
+Status: **built.** Everything here runs offline in the tests; none of it has been measured on a paid run. The
+designs it follows are [docs/CONTEXT-THREADS.md](docs/CONTEXT-THREADS.md) and
+[docs/LLM-CALLS.md](docs/LLM-CALLS.md) 3.3–3.4; where the build differs from them, it says so below.
+
+![Architecture](docs/agent-memory-architecture.svg)
+
+In the diagram: the session slot of the context window now holds the current topic thread plus one line per
+other topic, and the Dreaming agent verifies ten notes and writes five pages per call, with the Batch API for
+scheduled deep passes.
+
+### Topic threads
+
+A chat mixes topics: a trip, then a Python error, then the trip again. Before, every recent turn went into the
+prompt whatever its topic, and a follow-up such as "what about her sister?" was searched as exactly that.
+Now each message of a live chat is put into a **thread** of its session (T1, T2, …), and a chat with several
+threads shows the model only the current one in full.
+
+**Routing, per message, with no model call** (`agent/threads.py`):
+
+| Step | Rule |
+|---|---|
+| Short chat | Below `AGENT_MEMORY_THREADS_MIN_TOKENS` (2,000) of session text, every message continues the one thread. Nothing is embedded |
+| Follow-up wording | A message that opens with "and", "also", "what about", "it", "she"… continues the current thread |
+| "Back to…" | "back to", "as I said": the closest earlier thread wins if it is closer than the current one |
+| Embeddings | The message's embedding against each thread's centroid (the mean of its messages). An earlier thread at ≥ 0.40 and ≥ 0.10 closer than the current one: **return**. Every thread below 0.20: **new**. Otherwise **continue** |
+
+Unsure means continue: a wrong split hides context the answer needs, a wrong merge only adds some noise (the
+old behaviour). The thresholds (`AGENT_MEMORY_THREAD_NEW_BELOW`, `_RETURN_ABOVE`, `_RETURN_MARGIN`) are
+starting values, not tuned on data. A thread's centroid is kept as a running sum, so routing never re-embeds
+history; when a long chat first needs a centroid, its last five messages are embedded once.
+
+**The answer's label.** The answer's output gained a `topic` field: `same`, `new`, or `return` with a thread
+id, plus a short title. It costs a few output tokens. It names threads (the console shows the name), and it
+corrects routing: a message the model labels differently is moved, so the next message starts from the right
+thread. In short chats the label only names the thread.
+
+**The prompt with several threads.** The session block holds the current thread's turns verbatim (the most
+recent within the history budget) after one line per other topic: `[T1] Goa beach trip — 6 turns`. The
+`open_thread` tool returns another thread's turns and makes them citable. Turns of other threads are not in
+the prompt, so retrieval may bring them back as evidence like any past turn. With one thread, the session
+block and compaction work as before.
+
+**Standalone search query.** Retrieval searches with the message plus the previous user message of its
+thread, so a follow-up carries its antecedent. The model still sees the message as written.
+
+**Relevance floor.** Vector hits below a cosine similarity of 0.20 (`AGENT_MEMORY_VECTOR_FLOOR`) are dropped,
+so small talk can retrieve nothing instead of the top-k of everything. BM25 and graph hits are unaffected.
+
+**Data model (schema v9).** `threads` (per session: number, title, the centroid as a running sum, its count
+and embedding model) and `thread_turns` (user turn → thread). A reply belongs to the thread of its message, so
+the append-only `turns` table is untouched. Chats from before v9 get one thread on their next message.
+Forgetting a session removes its threads.
+
+**What you see.** The console draws a divider where a chat starts a new topic or goes back to one ("New topic
+T2 · Laptop battery", "Back to T1 · Goa beach trip"), live and when a chat is reopened. The pipeline has a
+**Topic** stage with the scores and the decision. The API returns `threads` on a session and `thread` on each
+message result.
+
+**Cost.** No model call is added. One embedding request per message once a chat is long (the message alone;
+retrieval embeds the standalone query). In long mixed chats the prompt gets smaller, since other topics shrink
+to one line each.
+
+**Differences from the design.** Schema v9, not v8 (v8 went to the Batch API table); a mapping table instead
+of a `turns.thread_id` column, to keep transcripts append-only; no per-thread compaction yet (a thread longer
+than the history budget keeps its most recent turns; the older ones stay reachable through `open_thread` and
+retrieval); thread-aware dreaming (episodes per thread, linked across sessions) is not built.
+
+### Batched deep pass
+
+| Step | Before | Now | Setting |
+|---|---|---|---|
+| Verify | 1 call per unconfirmed note, up to 50 | 10 notes per call, up to 5 calls; notes from the same chat share a call, so shared turns are sent once | `AGENT_MEMORY_VERIFY_BATCH` (10) |
+| Wiki pages | 1 call per changed entity | 5 entities per call; each page may still cite only its own entity's notes | `AGENT_MEMORY_PAGE_BATCH` (5) |
+
+A note the reply gives no verdict for, or a batch that fails, stays unconfirmed for the next deep pass; an
+entity missing from a page reply keeps its stale page. Size 1 restores one call each. `dream --plan` now also
+reports `verify_calls` and `page_calls`.
+
+### Scheduled deep passes through the Batch API (opt-in)
+
+With `AGENT_MEMORY_DEEP_BATCH_API=1` and the OpenAI backend, a deep pass **the scheduler starts** sends its
+verify calls as one batch (`/v1/responses`, 24-hour window, about half price) and returns at once. When the
+results are back, a deep run applies the verdicts and then runs pages, skills and injected context directly.
+
+- **Collected by** the server's sweep (asks every `AGENT_MEMORY_BATCH_POLL_SECONDS`, 300), the user's next
+  scheduled run, or `agent-memory dream --collect --user U | --all-users` (for a cron job).
+- **Safe when memory moves meanwhile:** each request records its notes' versions, and a verdict is applied only
+  to a note that is unchanged, active and still unconfirmed. Others are checked by a later deep pass.
+- **One batch per user at a time;** a failed or expired batch leaves its notes unconfirmed and unblocks the
+  next. Two workers cannot apply the same batch (`claim()`).
+- **Privacy:** direct calls are not stored by OpenAI (`store=False`), but batch files are kept until deleted,
+  so the input, output and error files are deleted as soon as the results are read.
+- **Data model (schema v8):** `deferred_batches`, one row per batch with its notes and their versions.
+  Forgetting a user removes their rows.
+- **Not covered:** "Dream now" in the console and `agent-memory dream` stay direct (someone is watching).
+  The Claude backend has no batch path yet, so with it deep passes run directly.
+- **Off by default** until it has run once against the real API.
+- The Dreaming page shows a deep pass waiting for its batch, or how the last one ended.
+
+### Decisions and alternatives rejected
+
+| Decision | Alternative rejected | Why |
+|---|---|---|
+| Route by embeddings and cue words, corrected by the answer's label | A small model call per message to classify the topic | A call on every message for a decision the embedding and the answer's own label already make |
+| Continue when unsure | Split on any drop in similarity | A wrong split hides needed context; a wrong merge is the old behaviour |
+| Threads switch on only past ~2,000 tokens | Always on | In a short chat everything fits, and nothing needs embedding |
+| `thread_turns` mapping table | A `thread_id` column on `turns` | The answer's label can move a message after it is logged; transcripts stay append-only |
+| Batch API for the verify step only; the rest runs when results are back | Pages through a second batch too | Pages depend on the verdicts, and a second 24-hour wait for about five calls is not worth it |
+| Batch API opt-in | On by default for scheduled runs | The request and result formats are tested against a fake client only |
+
+### Risks to watch on the first real run
+
+- **Routing thresholds** were set without data. Check the Topic stage on a real mixed chat: unwanted splits
+  mean lowering `AGENT_MEMORY_THREAD_NEW_BELOW`; missed returns mean lowering `AGENT_MEMORY_THREAD_RETURN_ABOVE`.
+- **The relevance floor** at 0.20 may drop weak but useful vector hits on `text-embedding-3-small`; compare
+  the Search step's vector rankings with and without it (`AGENT_MEMORY_VECTOR_FLOOR=0`).
+- **Batched verify quality:** one call judging ten notes may be less careful than ten calls; compare
+  correction rates with `AGENT_MEMORY_VERIFY_BATCH=1` on the same notes.
+- **The Batch API flow** end to end: submit, poll, apply, file deletion.
+
+Evaluation note: evaluation answers have no live chat, so threads and the standalone query do not apply to
+them; the relevance floor does (it is part of retrieval), and memory builds now verify in batches. Results
+recorded before this change (docs/RESULTS.md) predate both.
+
+### Tests (offline)
+
+`tests/test_threads.py` (short chats, a new topic leaves the old one out of the prompt, going back, follow-up
+wording, the standalone query, the answer's label moving a message forward or back and removing a thread made
+for one message, `open_thread`, chats from before threads, forgetting, threads off, the relevance floor),
+`tests/test_deep_batching.py` (12 notes in two calls, shared turns sent once, a missing verdict, one note per
+call, pages in batches that cannot cite another entity's notes), `tests/test_batch_api.py` (offline batch end
+to end, one batch at a time and metered results, a note changed meanwhile, a failed batch, the direct path,
+forgetting, and the OpenAI request and result formats against a fake client), and browser tests for the topic
+divider and the waiting batch on the Dreaming page.
