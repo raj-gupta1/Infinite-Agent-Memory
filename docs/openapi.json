@@ -574,7 +574,7 @@
           "sessions"
         ],
         "summary": "Compact a session now (like /compact)",
-        "description": "Folds everything but the last `keep_turns` turns into the session's cited running summary,\nwhatever the budget. Long sessions are compacted automatically; this does it on request.\nThe turns stay in the transcript and stay citable.",
+        "description": "Folds everything but the last `keep_turns` turns into the session's cited running summary,\nwhatever the budget. Long sessions are compacted automatically; this does it on request.\nThe turns stay in the transcript and stay citable. In a chat with several topic threads,\nthis compacts the current thread (the latest turn's); each thread has its own summary.",
         "operationId": "compact_session_v1_users__user_id__sessions__session_id__compact_post",
         "parameters": [
           {
@@ -675,7 +675,7 @@
           "sessions"
         ],
         "summary": "Send a message in a live session",
-        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply.",
+        "description": "Logs the user's turn, answers it from memory (with claim-level citations and\nin-session compaction when the session is long), and logs the reply. Then the memory\nsaver decides whether to save this chat (or chats the user left) in the background.",
         "operationId": "send_message_v1_users__user_id__sessions__session_id__messages_post",
         "parameters": [
           {
@@ -1931,6 +1931,81 @@
                     "$ref": "#/components/schemas/Page"
                   },
                   "title": "Response Pages V1 Users  User Id  Pages Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/users/{user_id}/storylines": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Storylines and their episodes",
+        "description": "Each topic thread of a session is an episode (titled by the light pass); the deep pass\nlinks episodes on the same topic across sessions into storylines, and wiki pages tell\nan entity's history storyline by storyline.",
+        "operationId": "storylines_v1_users__user_id__storylines_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorylineList"
                 }
               }
             }
@@ -3623,6 +3698,12 @@
             },
             "type": "array",
             "title": "Evidence Turn Ids"
+          },
+          "meter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Meter",
+            "description": "model and embedding requests and tokens made for this answer: `requests` counts API requests (tool rounds included), `calls` lists each step"
           }
         },
         "type": "object",
@@ -3728,6 +3809,134 @@
         ],
         "title": "AskRequest"
       },
+      "CacheState": {
+        "properties": {
+          "idle_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Seconds",
+            "description": "seconds since the chat's last turn (None: no turns yet)"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "title": "Ttl Seconds",
+            "description": "how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)"
+          },
+          "likely_expired": {
+            "type": "boolean",
+            "title": "Likely Expired"
+          },
+          "prefix_tokens": {
+            "type": "integer",
+            "title": "Prefix Tokens",
+            "description": "about how many tokens precede the next message (instructions, built-in skills, injected context, session): re-cached in full when the cache has expired"
+          }
+        },
+        "type": "object",
+        "required": [
+          "idle_seconds",
+          "ttl_seconds",
+          "likely_expired",
+          "prefix_tokens"
+        ],
+        "title": "CacheState",
+        "description": "Whether the provider's prompt cache is likely still warm for this chat."
+      },
+      "ChatMemoryState": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "unsaved_turns": {
+            "type": "integer",
+            "title": "Unsaved Turns"
+          },
+          "unsaved_exchanges": {
+            "type": "integer",
+            "title": "Unsaved Exchanges",
+            "description": "user turns not saved yet"
+          },
+          "unsaved_tokens": {
+            "type": "integer",
+            "title": "Unsaved Tokens"
+          },
+          "last_turn_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn At"
+          },
+          "saving": {
+            "type": "boolean",
+            "title": "Saving",
+            "description": "a save of this user's memory is queued or running"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "that save's job: poll GET /v1/jobs/{id} for its result and call meter"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "after a reply: why the saver did or did not start a save"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "description": "AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual"
+          },
+          "idle_save_in_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Save In Seconds",
+            "description": "if nothing else happens, the idle sweep will have saved this chat within about this many seconds (None: it will not, e.g. too little to save)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "unsaved_turns",
+          "unsaved_exchanges",
+          "unsaved_tokens",
+          "saving",
+          "mode"
+        ],
+        "title": "ChatMemoryState",
+        "description": "How much of a chat is not saved to memory yet, and whether a save is running."
+      },
       "Claim": {
         "properties": {
           "text": {
@@ -3822,6 +4031,18 @@
             },
             "type": "array",
             "title": "Summarised Turn Ids"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "the topic thread this summary is of (T1, T2\u2026), when the chat has several"
           }
         },
         "type": "object",
@@ -3837,7 +4058,7 @@
           "tokens": {
             "type": "integer",
             "title": "Tokens",
-            "description": "estimated tokens the session adds to the next prompt: summary + verbatim turns"
+            "description": "estimated tokens the session adds to the next prompt: summary + verbatim turns (of the current topic thread, when the chat has several)"
           },
           "budget_tokens": {
             "type": "integer",
@@ -3855,6 +4076,18 @@
           "summarised_turns": {
             "type": "integer",
             "title": "Summarised Turns"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "the current topic thread (T1, T2\u2026), when the chat has several; each thread is compacted on its own"
           }
         },
         "type": "object",
@@ -3987,6 +4220,12 @@
             },
             "type": "array",
             "title": "Runs"
+          },
+          "meter": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Meter",
+            "description": "model and embedding requests and tokens of this whole update (passes and vector index); each run also carries its own model calls in `calls`"
           }
         },
         "type": "object",
@@ -4053,6 +4292,21 @@
             ],
             "title": "Estimate",
             "description": "rough input tokens for running both passes now, and the per-pass token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra"
+          },
+          "batches": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Batches",
+            "description": "scheduled deep passes sent to the Batch API (AGENT_MEMORY_DEEP_BATCH_API), newest first: status submitted, applying, applied or failed"
+          },
+          "batch_api": {
+            "type": "boolean",
+            "title": "Batch Api",
+            "description": "whether scheduled deep passes go through the Batch API",
+            "default": false
           }
         },
         "type": "object",
@@ -4118,6 +4372,63 @@
         ],
         "title": "Entity",
         "description": "A node of the memory graph: a person, pet, place, project or thing."
+      },
+      "EpisodeOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "E1, E2, ..."
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "thread": {
+            "type": "string",
+            "title": "Thread",
+            "description": "the topic thread of the session it covers (T1 when the chat never split)"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "named by the light pass, in the call that extracts the notes"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "note_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Note Ids",
+            "description": "active notes extracted from its turns"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "thread",
+          "title",
+          "date",
+          "note_ids",
+          "turns"
+        ],
+        "title": "EpisodeOut"
       },
       "EvalRequest": {
         "properties": {
@@ -4460,6 +4771,30 @@
             "type": "object",
             "title": "Compaction",
             "description": "whether this message triggered compaction, and its state"
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the chat's unsaved conversation after this reply, and the save it started (batched saving: see the memory saver)"
+          },
+          "thread": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thread",
+            "description": "topic routing of this message: its thread, the previous message's, the decision (first, off, continue, new, return) and why, the similarity scores, the search query, and the answer's topic label (which may move the message)"
           }
         },
         "type": "object",
@@ -5006,6 +5341,14 @@
             "type": "array",
             "title": "Transcript"
           },
+          "threads": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadState"
+            },
+            "type": "array",
+            "title": "Threads",
+            "description": "topic threads of this chat (one, until the chat is long enough to route messages; see AGENT_MEMORY_THREADS)"
+          },
           "compaction": {
             "anyOf": [
               {
@@ -5014,12 +5357,41 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "the summary the next prompt uses (of the current topic thread, when the chat has several)"
+          },
+          "compactions": {
+            "items": {
+              "$ref": "#/components/schemas/CompactionState"
+            },
+            "type": "array",
+            "title": "Compactions",
+            "description": "with several topic threads, the latest summary of each thread (each thread is compacted on its own)"
           },
           "context": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ContextState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatMemoryState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CacheState"
               },
               {
                 "type": "null"
@@ -5323,6 +5695,99 @@
           "answers"
         ],
         "title": "Stats"
+      },
+      "StorylineList": {
+        "properties": {
+          "storylines": {
+            "items": {
+              "$ref": "#/components/schemas/StorylineOut"
+            },
+            "type": "array",
+            "title": "Storylines",
+            "description": "most episodes first"
+          },
+          "unlinked": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeOut"
+            },
+            "type": "array",
+            "title": "Unlinked",
+            "description": "episodes the next deep pass will link, or with nothing remembered"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storylines",
+          "unlinked"
+        ],
+        "title": "StorylineList",
+        "description": "Episodes on the same topic across sessions, linked by the deep pass (no model call)."
+      },
+      "StorylineOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "S1, S2, ..."
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "the title of its first episode"
+          },
+          "entities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Entities"
+          },
+          "episodes": {
+            "items": {
+              "$ref": "#/components/schemas/EpisodeOut"
+            },
+            "type": "array",
+            "title": "Episodes",
+            "description": "oldest first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "entities",
+          "episodes"
+        ],
+        "title": "StorylineOut"
+      },
+      "ThreadState": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "T1, T2, ... within the session"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "named by the answer model's topic label; empty until it names it"
+          },
+          "turn_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Turn Ids",
+            "description": "the thread's turns (a reply is in the thread of its message)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "turn_ids"
+        ],
+        "title": "ThreadState"
       },
       "Trace": {
         "properties": {

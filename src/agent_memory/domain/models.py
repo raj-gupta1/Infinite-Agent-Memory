@@ -173,3 +173,5 @@ class Answer(BaseModel):
     evidence_turn_ids: list[str] = Field(default_factory=list)
     asked_at: str | None = None
     usage: dict = Field(default_factory=dict)
+    # requests and tokens of every model/embedding call made for this answer (meter.py)
+    meter: dict = Field(default_factory=dict)

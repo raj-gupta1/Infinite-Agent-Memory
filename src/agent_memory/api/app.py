@@ -92,6 +92,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                         ", ".join(missing), env, "found, but without that key" if env.is_file() else "not found")
         with runtime.system() as system:
             system.seed_skills()
+        runtime.saves.start_sweeper()  # saves chats that go idle (and leftovers from before a restart)
         yield
         log.info("server stopping")
         runtime.close()

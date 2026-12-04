@@ -52,6 +52,7 @@
       <section id="view-chat" class="view chat-view">
         <div id="messages" class="messages"></div>
         <form id="composer" class="composer">
+          <div id="idle-notice" class="idle-notice" hidden></div>
           <div class="composer-box">
             <textarea id="message-input" rows="1" placeholder="Message your agent…" aria-label="Message"></textarea>
             <div class="composer-row">
@@ -60,7 +61,7 @@
               <button id="send" class="send" type="submit" aria-label="Send" data-icon="up"></button>
             </div>
           </div>
-          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is remembered as you go.</p>
+          <p class="fine">Answers cite the past turns they rest on; anything that can't be traced is removed. What you say is saved to memory in batches.</p>
         </form>
       </section>
 

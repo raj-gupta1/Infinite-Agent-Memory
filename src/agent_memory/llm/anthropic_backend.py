@@ -50,11 +50,11 @@ class AnthropicLLM:
         self.model = settings.model or DEFAULT_MODELS["anthropic"]
         self.usage_log = UsageLog()
 
-    def _fallback_kwargs(self) -> dict:
+    def _fallback_kwargs(self, model: str) -> dict:
         # Server-side fallback re-runs a declined request on a recommended
         # model instead of returning a refusal. Haiku models have no
         # server-side fallback, so the parameter is left off for them.
-        if not self.settings.use_fallbacks or "haiku" in self.model:
+        if not self.settings.use_fallbacks or "haiku" in model:
             return {}
         return {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
@@ -72,7 +72,9 @@ class AnthropicLLM:
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int = 0,
         payload: dict | None = None,
+        model: str | None = None,
     ) -> LLMResult:
+        model = model or self.model
         system: list[dict] = [{"type": "text", "text": instructions, "cache_control": {"type": "ephemeral"}}]
         if injected:
             system.append({"type": "text", "text": injected, "cache_control": {"type": "ephemeral"}})
@@ -82,13 +84,13 @@ class AnthropicLLM:
         rounds = 0
         while True:
             kwargs: dict[str, Any] = dict(
-                model=self.model,
+                model=model,
                 max_tokens=self.settings.max_tokens,
                 system=system,
                 messages=messages,
                 cache_control={"type": "ephemeral"},  # automatic caching for the growing tail
                 output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-                **self._fallback_kwargs(),
+                **self._fallback_kwargs(model),
             )
             if tools:
                 kwargs["tools"] = tools
@@ -99,10 +101,10 @@ class AnthropicLLM:
             for k, v in usage.items():
                 total[k] += v
             if response.stop_reason == "refusal":
-                self.usage_log.add(route, usage)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
                 raise RefusalError(f"{route}: model declined ({getattr(response, 'stop_details', None)})")
             if response.stop_reason == "max_tokens":
-                self.usage_log.add(route, usage)
+                self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
                 raise LLMError(f"{route}: hit max_tokens before finishing")
             if response.stop_reason == "tool_use" and tools and tool_handler and rounds < max_tool_rounds:
                 rounds += 1
@@ -120,11 +122,11 @@ class AnthropicLLM:
                     tool_calls.append({"name": block.name, "input": dict(block.input)})
                 messages.append({"role": "user", "content": results})
                 continue
-            self.usage_log.add(route, dict(total))
+            self.usage_log.add(route, dict(total), requests=rounds + 1, model=getattr(response, "model", None) or model)
             text = _first_text(response.content)
             try:
                 data = json.loads(text)
             except json.JSONDecodeError as exc:
                 raise LLMError(f"{route}: response was not valid JSON") from exc
-            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", self.model),
+            return LLMResult(data=data, usage=dict(total), model=getattr(response, "model", model),
                              stop_reason=response.stop_reason, tool_calls=tool_calls)

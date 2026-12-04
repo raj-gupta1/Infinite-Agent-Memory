@@ -1,8 +1,11 @@
 """Answering with memory, with claim-level provenance.
 
 For each user message:
+  0. in a live chat, route the message to a topic thread (threads.py, no LLM
+     call); a chat with several threads shows only the current one verbatim
   1. load the injected context (second cached prompt block)
-  2. retrieve evidence (hybrid search within the token budget)
+  2. retrieve evidence (hybrid search within the token budget), searching
+     with a standalone query (the message plus the previous one of its thread)
   3. ask the model for an answer plus claims citing turn ids; it may call
      memory_search for more evidence (and memory_write in a live chat)
   4. enforce provenance (provenance.py) and store an answer record that
@@ -22,12 +25,14 @@ from datetime import datetime, timezone
 from ..config import Settings, estimate_tokens
 from ..domain import Answer, Skill, Turn
 from ..llm import LLM, LLMError
+from ..meter import CallMeter, metered
 from ..retrieval import Evidence, Retriever, format_evidence
 from ..storage import MemoryStore, now_iso
 from ..tracing import Trace
-from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_index
+from .prompts import ANSWER_INSTRUCTIONS, ANSWER_SCHEMA, GROUND_INSTRUCTIONS, GROUND_SCHEMA, skills_in_full, skills_index
 from .provenance import apply_grounding, assemble, check_segments, checkable, grounding_request, segments_payload
 from .compaction import Compactor, SessionContext
+from .threads import Routing, ThreadContext, ThreadRouter
 from .tools import MemoryTools, history_messages
 
 
@@ -53,9 +58,29 @@ class MemoryAgent:
         self.settings = settings
         self.retriever = retriever
         self.compactor = Compactor(store, llm, settings)
+        self.threads = ThreadRouter(store, settings, retriever.index)
 
     def skills_for(self, user_id: str) -> list[Skill]:
         return self.store.skills.active_for(user_id) if self.settings.skills else []
+
+    def instructions(self, skills: list[Skill]) -> str:
+        """The frozen first prompt block: answer instructions plus the built-in skills.
+        Global skills change only on deploy, so they belong here, shared by every user."""
+        global_skills = [k for k in skills if k.is_global]
+        text = ANSWER_INSTRUCTIONS
+        if global_skills:
+            if self.settings.inline_skills:  # in full: no load_skill round, and cached with the instructions
+                text += "\n\nBuilt-in skills:\n\n" + skills_in_full(global_skills)
+            else:
+                text += "\n\nSkills index:\n" + skills_index(global_skills)
+        return text
+
+    def cached_prefix_tokens(self, user_id: str, session_tokens: int) -> int:
+        """About how many tokens of the next prompt sit before the new message: the part the
+        prompt cache serves while warm, and that is sent again in full once it has expired."""
+        skills = self.skills_for(user_id)
+        injected = injected_block(self.store, user_id, [k for k in skills if not k.is_global]) or ""
+        return estimate_tokens(self.instructions(skills)) + estimate_tokens(injected) + session_tokens
 
     def answer(self, user_id: str, question: str, *, now: str | None = None, history: list[Turn] | None = None,
                current_turn: Turn | None = None, save: bool = True, skills: list[Skill] | None = None,
@@ -65,19 +90,32 @@ class MemoryAgent:
         both are citable, and memory_write is offered. Pass a Trace with a
         sink to watch the pipeline as it runs; without one, the events are
         still recorded and stored with the answer."""
-        trace = trace if trace is not None else Trace()
+        with metered() as meter:  # every request made for this answer: compaction, embeddings, answer, grounding
+            return self._answer(user_id, question, now=now, history=history, current_turn=current_turn, save=save,
+                                skills=skills, trace=trace if trace is not None else Trace(), meter=meter)
+
+    def _answer(self, user_id: str, question: str, *, now: str | None, history: list[Turn] | None,
+                current_turn: Turn | None, save: bool, skills: list[Skill] | None, trace: Trace, meter: CallMeter) -> Answer:
         now = now or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
         full_history = history or []
         trace.emit("message", "Message received", user_id=user_id, question=question, now=now,
                    turn_id=current_turn.id if current_turn else None)
-        # In-session compaction: older turns of a long session become a cited running summary.
-        context = (self.compactor.prepare(full_history[0].session_id, full_history, trace) if full_history
-                   else SessionContext(window=[]))
+        # Topic threads (live chats): which thread this message is in, and the search query.
+        routing = (self.threads.route(user_id, full_history, current_turn, trace)
+                   if current_turn is not None and self.settings.threads else None)
+        view = self.threads.context(full_history, routing) if routing else None
+        if view is not None:  # several threads: the current one (compacted on its own), the others as one line each
+            context = self._thread_session(full_history, view, routing, trace)
+        else:  # in-session compaction: older turns of a long session become a cited running summary
+            context = (self.compactor.prepare(full_history[0].session_id, full_history, trace,
+                                              thread=routing.num if routing else 0) if full_history
+                       else SessionContext(window=[]))
         history = context.window
         live = [*history, current_turn] if current_turn else list(history)
         live_ids = {t.id for t in live}
         session_ids = {t.id for t in full_history} | ({current_turn.id} if current_turn else set())
-        evidence = self.retriever.search(user_id, question, exclude_turn_ids=live_ids, trace=trace)
+        query = routing.query if routing else question
+        evidence = self.retriever.search(user_id, query, exclude_turn_ids=live_ids, trace=trace)
         shown = Evidence(turns=list(evidence.turns), notes=list(evidence.notes), pages=list(evidence.pages))
 
         core = self.store.core.get(user_id)
@@ -89,19 +127,19 @@ class MemoryAgent:
             evidence.merge(Evidence(turns=self.store.transcripts.get_turns(context.summary_turn_ids)))
 
         skills = self.skills_for(user_id) if skills is None else skills  # an override lets the gate compare
-        global_skills = [k for k in skills if k.is_global]
         learned = [k for k in skills if not k.is_global]
-        instructions = ANSWER_INSTRUCTIONS
-        if global_skills:  # global skills change only on deploy: they belong to the frozen first block
-            instructions += "\n\nSkills index:\n" + skills_index(global_skills)
+        instructions = self.instructions(skills)
+        loadable = learned if self.settings.inline_skills else skills  # load_skill is offered only for these
         tools = MemoryTools(self.store, self.retriever, self.settings, user_id, evidence,
-                            session_ids if current_turn else set(), skills, trace=trace)
+                            session_ids if current_turn else set(), loadable, trace=trace,
+                            hidden_threads=view.hidden if view else None)
         definitions = tools.definitions()
         label = f"User message [{current_turn.id}]" if current_turn else "User message"
         injected = injected_block(self.store, user_id, learned)
+        topics = f"{self.threads.topic_hint(routing)}\n\n" if routing and routing.decision not in ("off", "first") else ""
         user_content = (f"Current date: {now}\n\nEvidence retrieved for this message:\n"
-                        f"{format_evidence(self.store, shown)}\n\n{label}: {question}")
-        messages = _with_summary(context)
+                        f"{format_evidence(self.store, shown)}\n\n{topics}{label}: {question}")
+        messages = _with_summary(context, view.stubs if view else None)
         trace.emit(
             "context", "Prompt assembly",
             blocks=[  # in prompt order: stable prefix first, so prompt caching can reuse it
@@ -109,7 +147,8 @@ class MemoryAgent:
                 {"name": "injected", "tokens": estimate_tokens(injected or ""), "cache": "per user, until dreaming changes it",
                  "core_version": core.version if core else None, "text": injected},
                 {"name": "session", "tokens": sum(estimate_tokens(m["content"]) for m in messages),
-                 "cache": "grows within the session", "messages": len(messages), "summary": bool(context.summary)},
+                 "cache": "grows within the session", "messages": len(messages), "summary": bool(context.summary),
+                 "threads": len(view.hidden) + 1 if view else None},
                 {"name": "message", "tokens": estimate_tokens(user_content), "cache": "volatile (never cached)"},
             ],
             skills_offered=[{"id": k.id, "name": k.name, "global": k.is_global} for k in skills],
@@ -128,12 +167,14 @@ class MemoryAgent:
                 tools=definitions or None, tool_handler=tools.handle if definitions else None,
                 max_tool_rounds=self.settings.max_tool_rounds,
                 payload={"question": question, "evidence_turns": [t.model_dump() for t in evidence.turns],
-                         "notes": [n.model_dump() for n in evidence.notes]},
+                         "notes": [n.model_dump() for n in evidence.notes],
+                         "routing": routing.as_dict() if routing else None},
             )
             out.update(model=result.model, usage=result.usage, stop_reason=result.stop_reason,
                        segments=result.data.get("segments", []), abstain=bool(result.data.get("abstain")),
                        tool_calls=len(tools.log))
         data = result.data
+        topic = self.threads.apply_topic(routing, data.get("topic"), current_turn, trace) if routing else None
         turn_text = {t.id: t.content for t in evidence.turns}
         turn_dates = {t.id: t.ts for t in evidence.turns}
         segments = check_segments(data.get("segments", []), evidence.turn_ids, turn_text)
@@ -155,9 +196,10 @@ class MemoryAgent:
             usage[k] = usage.get(k, 0) + v
         answer = Answer(user_id=user_id, question=question, answer=text, claims=supported, abstained=abstained,
                         rejected_claims=rejected, evidence_turn_ids=sorted(evidence.turn_ids), asked_at=now,
-                        usage=usage)
+                        usage=usage, meter=meter.summary())
         trace.emit("answer", "Answer", answer=text, abstained=abstained,
-                   claims=[c.model_dump() for c in supported], removed=[c.model_dump() for c in rejected], usage=usage)
+                   claims=[c.model_dump() for c in supported], removed=[c.model_dump() for c in rejected], usage=usage,
+                   meter=answer.meter)
         if save:
             record = answer.model_dump()
             record.update({
@@ -172,6 +214,9 @@ class MemoryAgent:
                 "skills_offered": [k.id for k in skills],
                 "history_window": {"sent": len(history), "dropped": len(full_history) - len(history)},
                 "compaction": context.as_record(),
+                "thread": ({**routing.as_dict(), "label": topic, "threads_in_prompt": bool(view),
+                            "hidden": sorted(view.hidden) if view else [], "opened": tools.opened_threads}
+                           if routing else None),
                 "skills_loaded": tools.loaded_skills,
                 "model": result.model,
                 "created_at": now_iso(),  # wall clock, same format as every other store timestamp
@@ -179,6 +224,16 @@ class MemoryAgent:
             })
             answer.id = self.store.answers.save(record)
         return answer
+
+    def _thread_session(self, history: list[Turn], view: ThreadContext, routing: Routing, trace: Trace) -> SessionContext:
+        """The session context when the chat has several threads: the current thread is
+        compacted on its own (its own cited summary), the others are one line each."""
+        context = self.compactor.prepare(routing.session_id, view.turns, trace, thread=routing.num,
+                                         extra={"thread": routing.as_dict()["thread"], "session_turns": len(history),
+                                                "threads": view.stubs})
+        note = f"topic threads: {routing.as_dict()['thread']} only, {len(view.hidden)} other topic(s) as one line each"
+        context.note = f"{note}; {context.note}" if context.note else note
+        return context
 
     def _ground(self, segments, turn_text: dict[str, str], turn_dates: dict[str, str | None]) -> dict:
         """Grounding check (one call): remove memory segments their turns do not
@@ -189,6 +244,7 @@ class MemoryAgent:
             result = self.llm.structured(
                 route="ground", instructions=GROUND_INSTRUCTIONS, user_content=grounding_request(segments, turn_text, turn_dates),
                 schema=GROUND_SCHEMA, effort="low", payload=segments_payload(segments, turn_text),
+                model=self.settings.resolved_small_model(),  # a narrow check: the small model is enough
             )
         except LLMError as exc:
             return {"status": "error", "error": str(exc)}
@@ -197,14 +253,19 @@ class MemoryAgent:
         return {"status": "checked", "verdicts": verdicts, "usage": result.usage}
 
 
-def _with_summary(context: SessionContext) -> list[dict]:
-    """The session as the model sees it: the compacted summary first, then recent turns verbatim."""
+def _with_summary(context: SessionContext, stubs: str | None = None) -> list[dict]:
+    """The session as the model sees it: with several topic threads, one line per other
+    thread first; then the compacted summary (of this thread, when there are threads);
+    then recent turns verbatim."""
     messages = history_messages(context.window)
+    head: list[dict] = []
+    if stubs:
+        head += [{"role": "user", "content": stubs}, {"role": "assistant", "content": "(noted)"}]
     if context.summary:
-        head = [{"role": "user", "content": "[Earlier in this session, compacted. Each line cites its turns.]\n"
-                                            + context.summary},
-                {"role": "assistant", "content": "(noted)"}]
-        if messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
-            messages = messages[1:]
-        messages = head + messages
-    return messages
+        what = "this topic" if stubs else "this session"
+        head += [{"role": "user", "content": f"[Earlier in {what}, compacted. Each line cites its turns.]\n"
+                                             + context.summary},
+                 {"role": "assistant", "content": "(noted)"}]
+    if head and messages and messages[0]["role"] == "user" and messages[0]["content"] == "(conversation resumed)":
+        messages = messages[1:]
+    return head + messages

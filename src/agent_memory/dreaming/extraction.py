@@ -5,9 +5,16 @@ continued after an earlier pass) and the existing notes they may touch, and prop
 operation goes through staging, and the survivors commit in one transaction
 together with marking the session processed. Sessions of one user run in
 date order, because a later session may supersede what an earlier one said.
+
+Thread-aware: when a chat moved between topic threads, its turns are shown
+grouped by thread, and the same call names each thread's episode (a short
+title). Each (session, thread) becomes an episode; the deep pass links
+episodes across sessions into storylines (storylines.py).
 """
 
 from __future__ import annotations
+
+from collections import defaultdict
 
 from ..config import estimate_tokens
 from ..domain import NOTE_KINDS, Note, Session, Turn
@@ -36,7 +43,7 @@ class LightPass:
 
     def new_turns(self, session: Session) -> list[Turn]:
         """A session that continued after an earlier pass: only what was added since."""
-        return self.store.transcripts.session_turns_since(session.id, self.store.runs.processed_at(session.id, PASS))
+        return self.store.runs.unprocessed_turns(session.id, PASS)
 
     def estimate(self, user_id: str, session_ids: list[str] | None = None) -> dict:
         """Input tokens this pass would send now, without calling the model."""
@@ -54,7 +61,8 @@ class LightPass:
         for session in pending:
             turns = self.new_turns(session)
             if not turns:
-                self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+                last = self.store.transcripts.session_turns(session.id)
+                self.store.runs.mark_processed(session.id, PASS, stats.run_id, last[-1].idx if last else None)
                 stats.inputs_expected -= 1  # nothing new in it: not work
                 continue
             if stats.budget_exhausted:  # left unprocessed: the next run picks it up
@@ -86,12 +94,30 @@ class LightPass:
                 break
         return list(found.values())[:limit]
 
+    def topics(self, session: Session, turns: list[Turn]) -> dict[int, list[Turn]]:
+        """The turns by topic thread (one group, thread 1, when the chat never split)."""
+        if not self.store.threads.for_session(session.id):
+            return {1: list(turns)}
+        of_turn = self.store.threads.of_turns(session.id, self.store.transcripts.session_turns(session.id))
+        groups: dict[int, list[Turn]] = defaultdict(list)
+        for t in turns:
+            groups[of_turn.get(t.id, 1)].append(t)
+        return dict(sorted(groups.items()))
+
     def _prompt(self, session: Session, turns: list[Turn]) -> tuple[str, list[Note], dict[str, str]]:
         related = self._related_notes(session.user_id, turns)
         known = {n.entity.lower(): n.entity for n in self.store.notes.for_user(session.user_id)}
+        groups = self.topics(session, turns)
+        if len(groups) > 1:
+            titles = {t.num: t.title for t in self.store.threads.for_session(session.id)}
+            shown = "Turns, grouped by topic (the chat moved between topics; give one episode per topic):\n\n" + "\n\n".join(
+                f"Topic T{num}" + (f" ({titles[num]})" if titles.get(num) else "") + f":\n{format_turns(group)}"
+                for num, group in groups.items())
+        else:
+            shown = f"Turns:\n{format_turns(turns)}"
         user_content = (
             f"Session {session.id}, date: {session.started_at or 'unknown'}\n\n"
-            f"Turns:\n{format_turns(turns)}\n\n"
+            f"{shown}\n\n"
             f"Existing notes that may relate:\n{format_notes(related)}\n\n"
             f"Entity names already in use: {', '.join(sorted(set(known.values()))) or '(none)'}"
         )
@@ -99,20 +125,40 @@ class LightPass:
 
     def _session(self, session: Session, turns: list[Turn], stats: DreamStats) -> list[dict] | None:
         user_content, related, known = self._prompt(session, turns)
+        groups = self.topics(session, turns)
         result = self.ctx.ask(
             stats, route="extract", instructions=EXTRACT_INSTRUCTIONS, user_content=user_content, schema=EXTRACT_SCHEMA,
             effort=self.ctx.settings.dream_effort,
             payload={"session_date": session.started_at, "turns": [t.model_dump() for t in turns],
-                     "existing": [n.model_dump() for n in related]},
+                     "existing": [n.model_dump() for n in related],
+                     "topics": [{"topic": f"T{num}", "turn_ids": [t.id for t in group]} for num, group in groups.items()]},
         )
         if result is None:
             return None
         with self.store.transaction():
             for op in result.data.get("operations", []):
                 self._apply(op, session, turns, known, stats)
-            self.store.runs.mark_processed(session.id, PASS, stats.run_id)
+            self._episodes(session, groups, result.data.get("episodes"), stats)
+            self.store.runs.mark_processed(session.id, PASS, stats.run_id, turns[-1].idx)  # what this pass read
         return [{k: op.get(k) for k in ("op", "entity", "kind", "text", "note_id", "source_turn_ids", "relations")}
                 for op in result.data.get("operations", [])]
+
+    def _episodes(self, session: Session, groups: dict[int, list[Turn]], named: list | None, stats: DreamStats) -> None:
+        """One episode per topic thread of the session, titled by the model (or, if the
+        reply left a topic out, by the thread's title or its first words)."""
+        titles: dict[int, str] = {}
+        for item in named or []:
+            topic = str(item.get("topic") or "T1").strip().upper().lstrip("T") if isinstance(item, dict) else ""
+            title = _title(item.get("title") if isinstance(item, dict) else "")
+            if topic.isdigit() and title and not contains_secret(title) and not looks_like_injection(title):
+                titles.setdefault(int(topic), title)
+        threads = {t.num: t.title for t in self.store.threads.for_session(session.id)}
+        for num, group in groups.items():
+            first = next((t.content for t in group if t.role == "user"), group[0].content if group else "")
+            title = titles.get(num) or (titles.get(1) if len(groups) == 1 else "") or _title(threads.get(num)) or _title(first)
+            self.store.episodes.upsert(session.user_id, session.id, num, title, [t.id for t in group],
+                                       session.started_at or (group[0].ts if group else None))
+            stats.episodes += 1
 
     def _apply(self, op: dict, session: Session, turns: list[Turn], known: dict[str, str], stats: DreamStats) -> None:
         """Staging + commit for one proposed operation."""
@@ -192,3 +238,7 @@ class LightPass:
                 session.user_id, subject, predicate, obj, object_is_entity=bool(rel.get("object_is_entity")),
                 note_id=note.id, source_turn_ids=note.source_turn_ids, valid_from=note.valid_from)
             stats.relations += 1
+
+
+def _title(text: str | None, words: int = 8) -> str:
+    return " ".join((text or "").split()[:words]).strip(" .,:;")[:80]

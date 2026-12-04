@@ -47,18 +47,30 @@ def _extract(payload: dict) -> dict:
             "relations": ([] if entity == "user" else
                           [{"subject": "user", "predicate": "mentioned", "object": entity, "object_is_entity": True}]),
         })
-    return {"operations": ops}
+    # one episode per topic, titled by its first user message's first words
+    text = {t["id"]: t["content"] for t in payload.get("turns", []) if t["role"] == "user"}
+    episodes = []
+    for topic in payload.get("topics") or [{"topic": "T1", "turn_ids": list(text)}]:
+        first = next((text[i] for i in topic["turn_ids"] if i in text), "")
+        episodes.append({"topic": topic["topic"], "title": " ".join(first.split()[:6])})
+    return {"operations": ops, "episodes": episodes}
 
 
 @offline_route("verify")
 def _verify(payload: dict) -> dict:
-    return {"verdict": "supported", "corrected_text": "", "event_date": "", "reason": "offline stub"}
+    return {"verdicts": [{"note_id": n["id"], "verdict": "supported", "corrected_text": "", "event_date": "",
+                          "reason": "offline stub"} for n in payload["notes"]]}
 
 
 @offline_route("page")
 def _page(payload: dict) -> dict:
-    lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in payload["notes"]]
-    return {"title": payload["entity"], "body": "\n".join(lines)}
+    pages = []
+    for e in payload["entities"]:
+        lines = [f"- {n['text']} [{n['id']}]" + ("" if n["status"] == "active" else f" ({n['status']})") for n in e["notes"]]
+        if e.get("storylines"):
+            lines += ["", "Storylines:", e["storylines"]]
+        pages.append({"entity": e["entity"], "title": e["entity"], "body": "\n".join(lines)})
+    return {"pages": pages}
 
 
 @offline_route("core")
@@ -84,9 +96,14 @@ def _answer(payload: dict) -> dict:
             scored.append((-overlap, rank, turn))
     scored.sort(key=lambda item: (item[0], item[1]))
     segments = [{"text": t["content"][:200], "source": "memory", "turn_ids": [t["id"]]} for _, _, t in scored[:2]]
+    routing = payload.get("routing") or {}  # no judgement of its own: it agrees with the thread router
+    change = {"new": "new", "return": "return"}.get(routing.get("decision"), "same")
+    topic = {"change": change, "thread": routing.get("thread", "") if change == "return" else "",
+             "title": " ".join(question.split()[:5])}
     if not segments:
-        return {"segments": [{"text": "I don't remember that.", "source": "general", "turn_ids": []}], "abstain": True}
-    return {"segments": segments, "abstain": False}
+        return {"segments": [{"text": "I don't remember that.", "source": "general", "turn_ids": []}], "abstain": True,
+                "topic": topic}
+    return {"segments": segments, "abstain": False, "topic": topic}
 
 
 @offline_route("ground")

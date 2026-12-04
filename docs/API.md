@@ -42,11 +42,11 @@ can share one database (WAL mode). The one exception is background job *status* 
 | POST | `/v1/users/{user_id}/sessions` | Start a live session |
 | GET | `/v1/users/{user_id}/sessions` | List sessions (paginated) |
 | GET | `/v1/users/{user_id}/sessions/{session_id}` | Transcript, compaction state, and context usage (`context`: tokens the session adds to the next prompt, against the budget) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/messages` | Send a message: logs it, answers from memory with citations, logs the reply; compacts long sessions; then the memory saver may start a background save (see `memory` below) |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/messages/stream` | The same, streamed: each pipeline step as it happens (SSE) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/end` | End a session; dreaming runs (`auto` lets the scheduler decide) |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/end` | Save now: dreaming runs for the user (`auto` lets the scheduler decide). Waits for a background save of the same user that is already running |
 | POST | `/v1/users/{user_id}/sessions/{session_id}/end/stream` | The same, streamed: the scheduler's decision and each dreaming step (SSE) |
-| POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary |
+| POST | `/v1/users/{user_id}/sessions/{session_id}/compact` | Compact now, like `/compact`: everything but the last `keep_turns` (default 2) goes into the cited summary (of the current topic thread, when the chat has several) |
 | DELETE | `/v1/users/{user_id}/sessions/{session_id}` | Forget a session and everything derived from it |
 | POST | `/v1/users/{user_id}/ask` | One-shot question from memory |
 | POST | `/v1/users/{user_id}/ask/stream` | The same, streamed (SSE) |
@@ -58,6 +58,7 @@ can share one database (WAL mode). The one exception is background job *status* 
 | GET | `/v1/users/{user_id}/notes/{note_id}` | A note with its source turns and version history |
 | GET | `/v1/users/{user_id}/graph` | Memory graph, or the neighbourhood of `?query=` |
 | GET | `/v1/users/{user_id}/pages` | Wiki pages |
+| GET | `/v1/users/{user_id}/storylines` | Storylines: episodes (one per topic of a chat, titled by dreaming) on the same topic across chats, oldest first, each with its notes; plus `unlinked` episodes |
 | GET | `/v1/users/{user_id}/core` | The injected context (404 before the first deep pass) |
 | GET | `/v1/users/{user_id}/stats` | Counts per layer |
 | GET | `/v1/users/{user_id}/activity` | What memory did, newest first: answers (evidence used, prompt sizes, injected-context version), dreaming runs with the notes they changed, notes the agent saved, injected-context versions with the previous one |
@@ -130,19 +131,24 @@ the stream starts, so a wrong user or session is still a plain 404.
 |---|---|
 | `logged` | the user's turn, and later the reply, were appended to the transcript |
 | `message` | the question and the date used |
+| `thread` | topic routing: the message's thread and the previous one, the decision (`first`, `off`, `continue`, `new`, `return`) and why, similarity to each thread, the search query |
 | `session` | session context: turns, budget, whether this message compacted the session, the summary |
 | `signals` | each search signal's ranked ids per layer (BM25, vectors, graph) and the graph relations found |
 | `fusion` | the fused evidence with scores, and the token budget used |
 | `context` | the prompt blocks in cache order with sizes, skills and tools offered, citable turns |
-| `tool` | a tool call (`memory_search`, `load_skill`, `memory_write`) with its result, as it happens |
+| `tool` | a tool call (`memory_search`, `load_skill`, `open_thread`, `memory_write`) with its result, as it happens |
 | `model` | the model's raw segments, usage (including cache reads), stop reason, duration |
+| `topic` | the answer's topic label: the thread it named, whether it moved the message, the title |
 | `check` | the structural check: each segment kept or removed, with the reason |
 | `ground` | the grounding check's verdicts and removals |
-| `answer` | the final answer, claims and removed statements |
+| `answer` | the final answer, claims and removed statements, and its `meter` (calls and tokens) |
 | `schedule`, `adapt` | dreaming: the scheduler's signals and decision; the learned threshold after a deep pass |
 | `light`, `extract`, `light_done` | the light pass: pending sessions; per session, proposed, applied and rejected operations |
 | `deep`, `verify_notes`, `verify`, `pages`, `skills`, `core`, `deep_done` | the deep pass, step by step (`core` carries the new injected context) |
+| `deep_submitted`, `deep_waiting`, `verify_batch`, `deep_batch_failed` | a scheduled deep pass through the Batch API: sent, still out, its results applied, or failed |
 | `index` | the vector index update |
+| `saver` | after the reply: the memory saver's decision (`memory`, below) |
+| `meter` | dreaming: every model and embedding request the update made, with tokens |
 
 The answer's events are also stored: `GET /v1/users/{user_id}/answers/{answer_id}` returns them as `pipeline`.
 
@@ -158,17 +164,44 @@ curl -N -X POST $BASE/v1/users/alice/sessions/today/messages/stream -H "$H" -d '
 - `removed`: statements the provenance check dropped, with a `reason` (for example "cited turns do not
   support it" or "uncited claim about the past").
 - `abstained`: true when memory did not support an answer.
+- `meter`: what the answer cost. `requests` counts chat-model API requests, so an answer that searched
+  memory again counts twice; `input_tokens` is the whole prompt, of which `cached_input_tokens` came from the
+  prompt cache; `output_tokens` includes `reasoning_tokens`; `embedding_requests` and `embedding_tokens`
+  cover embeddings. `calls` lists each step (`answer`, `ground`, `compact`) with its model, requests and
+  tokens. Stored with the answer, so `GET .../answers/{answer_id}` returns it in `record.meter`.
 
 **Messages** also return:
 - `user_turn_id` and `reply_turn_id`: the logged turns.
+- `memory`: what of this chat is not saved to memory yet (`unsaved_turns`, `unsaved_exchanges`,
+  `unsaved_tokens`), whether a save of the user is queued or running (`saving`, `job_id`: poll
+  `GET /v1/jobs/{id}`; a `save` job's result has the runs and their `meter`), why the saver decided what it
+  did (`reason`), the mode, and `idle_save_in_seconds` (when the idle sweep will have saved the chat). The
+  saver saves a chat after 8 unsaved exchanges or ~3,000 unsaved tokens, chats the user moved away from, and
+  chats idle for 5 minutes (`AGENT_MEMORY_SAVE_*`).
 - `compaction`: whether this message compacted the session, how many turns the summary now stands in for,
   and how many recent turns were sent verbatim.
+- `thread`: the message's topic routing (as in the `thread` step, above), the answer's `label` (which may
+  have moved the message to another thread), whether the prompt showed only the current thread
+  (`threads_in_prompt`), which threads were left out (`hidden`) and which the model opened (`opened`). `null`
+  with `AGENT_MEMORY_THREADS=0`.
+
+**Sessions** (`GET .../sessions/{id}`) also return `threads` (each thread's id `T1`…, title and turn ids; one
+until the chat is long enough to route), `compactions` (with several threads, the latest summary of each:
+every thread is compacted on its own; `compaction` and `context` are the current thread's, and say which in
+`thread`), `memory` (as above) and `cache`: seconds since the last turn,
+the prompt cache's lifetime (`AGENT_MEMORY_CACHE_TTL_SECONDS`), whether it has `likely_expired`, and
+`prefix_tokens`, about how many tokens precede the next message (re-cached in full once the cache expired).
 
 **Dreaming:**
 - Synchronous calls return the run stats: notes added or superseded, relations, verified or corrected
   notes, pages, skills proposed or activated, and the injected-context version. `auto` mode also returns
   the scheduler's decision and its learned threshold.
+- `meter`: the same totals as an answer's, for the whole update (passes and vector index). Each run also
+  carries its own model calls in `calls`, and `summary.model_requests`.
 - `background: true` returns a `Job`. Poll `GET /v1/jobs/{id}` until `status` is `succeeded` or `failed`.
+- `auto` mode with `AGENT_MEMORY_DEEP_BATCH_API=1` may return `decision.batch`: the deep pass was sent to the
+  Batch API (`state: sent`) or one is still out (`state: waiting`). `GET .../dream/runs` lists `batches`
+  (newest first: `submitted`, `applying`, `applied` or `failed`) and `batch_api`.
 - Job status is held in memory and lost on restart. The work itself is not lost, because it is written to
   the database, and an interrupted run is picked up by the next one.
 

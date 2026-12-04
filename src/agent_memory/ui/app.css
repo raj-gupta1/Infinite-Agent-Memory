@@ -145,7 +145,7 @@ button.pill:hover { color: var(--text); background: var(--panel-2); }
 .pill.warn { color: var(--warn); border-color: transparent; background: var(--warn-soft); }
 .pill.bad { color: var(--bad); border-color: transparent; background: var(--bad-soft); }
 .pill .icon { width: 14px; height: 14px; }
-.sources, .removed-list { margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 4px 12px; font-size: 13.5px; }
+.sources, .removed-list, .meter-list { margin-top: 8px; border: 1px solid var(--border); border-radius: 12px; padding: 4px 12px; font-size: 13.5px; }
 .source { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .source:last-child { border-bottom: 0; }
 .source .num { font-weight: 700; color: var(--memory); min-width: 18px; }
@@ -330,6 +330,12 @@ svg .node text { fill: var(--text); font-size: 11.5px; pointer-events: none; }
 .compact-divider details { width: 100%; font-size: 13px; }
 .compact-divider summary { text-align: center; color: var(--muted); cursor: pointer; font-size: 12.5px; }
 .compact-divider pre { white-space: pre-wrap; }
+.topic-divider { margin: 14px auto 6px; }
+.topic-divider .line { display: flex; align-items: center; gap: 10px; width: 100%; color: var(--accent); font-size: 12.5px; font-weight: 600; }
+.topic-divider .line::before, .topic-divider .line::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.episodes { list-style: none; margin: 8px 0 0; padding: 0; }
+.episodes li { padding: 6px 0; border-top: 1px solid var(--border); line-height: 1.7; }
+.episodes li:first-child { border-top: 0; }
 .end-divider { text-align: center; color: var(--muted); font-size: 12.5px; margin: 12px auto; }
 
 /* ------------------------------------------------ flow diagram (connected stages) */
@@ -519,3 +525,17 @@ a.side-link { text-decoration: none; font-size: 15px; }
 .eval-method ul { margin: 6px 0; padding-left: 20px; font-size: 13.5px; }
 .plan { margin-top: 8px; }
 .job-log { max-height: 260px; }
+
+/* call meter under each reply */
+.meter-list { padding: 8px 12px; }
+.meter-list table.grid { width: 100%; }
+.meter-list td:nth-child(n+2) { white-space: nowrap; }
+.meter-list p { margin: 6px 0 0; }
+
+/* memory not saved yet (batched saving) */
+.pill.mem-pending { color: var(--memory); border-style: dashed; border-color: var(--memory); background: transparent; }
+button.pill.save-now { color: var(--memory); }
+/* idle notice above the composer: the prompt cache has likely expired */
+.idle-notice { max-width: 780px; margin: 0 auto 8px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); padding: 6px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); }
+.idle-notice[hidden] { display: none; }
+.idle-notice .icon { width: 14px; height: 14px; flex: none; }

@@ -76,21 +76,85 @@ class CompactionState(BaseModel):
     version: int
     summary: str
     summarised_turn_ids: list[str]
+    thread: str | None = Field(None, description="the topic thread this summary is of (T1, T2…), when the chat has several")
 
 
 class ContextState(BaseModel):
     """How much of the context budget the session uses in the next prompt."""
-    tokens: int = Field(description="estimated tokens the session adds to the next prompt: summary + verbatim turns")
+    tokens: int = Field(description="estimated tokens the session adds to the next prompt: summary + verbatim turns "
+                                    "(of the current topic thread, when the chat has several)")
     budget_tokens: int = Field(description="compaction happens automatically above this")
     summary_tokens: int
     verbatim_turns: int
     summarised_turns: int
+    thread: str | None = Field(None, description="the current topic thread (T1, T2…), when the chat has several; "
+                                                 "each thread is compacted on its own")
+
+
+class ChatMemoryState(BaseModel):
+    """How much of a chat is not saved to memory yet, and whether a save is running."""
+    session_id: str
+    unsaved_turns: int
+    unsaved_exchanges: int = Field(description="user turns not saved yet")
+    unsaved_tokens: int
+    last_turn_at: str | None = None
+    saving: bool = Field(description="a save of this user's memory is queued or running")
+    job_id: str | None = Field(None, description="that save's job: poll GET /v1/jobs/{id} for its result and call meter")
+    reason: str | None = Field(None, description="after a reply: why the saver did or did not start a save")
+    mode: str = Field(description="AGENT_MEMORY_SAVE_MODE: batched, every_reply or manual")
+    idle_save_in_seconds: int | None = Field(None, description="if nothing else happens, the idle sweep will have saved "
+                                             "this chat within about this many seconds (None: it will not, e.g. too little to save)")
+
+
+class CacheState(BaseModel):
+    """Whether the provider's prompt cache is likely still warm for this chat."""
+    idle_seconds: int | None = Field(description="seconds since the chat's last turn (None: no turns yet)")
+    ttl_seconds: int = Field(description="how long a cached prompt prefix lives unused (AGENT_MEMORY_CACHE_TTL_SECONDS)")
+    likely_expired: bool
+    prefix_tokens: int = Field(description="about how many tokens precede the next message (instructions, built-in "
+                               "skills, injected context, session): re-cached in full when the cache has expired")
+
+
+class ThreadState(BaseModel):
+    id: str = Field(description="T1, T2, ... within the session")
+    title: str = Field(description="named by the answer model's topic label; empty until it names it")
+    turn_ids: list[str] = Field(description="the thread's turns (a reply is in the thread of its message)")
+
+
+class EpisodeOut(BaseModel):
+    id: str = Field(description="E1, E2, ...")
+    session_id: str
+    thread: str = Field(description="the topic thread of the session it covers (T1 when the chat never split)")
+    title: str = Field(description="named by the light pass, in the call that extracts the notes")
+    date: str | None
+    note_ids: list[str] = Field(description="active notes extracted from its turns")
+    turns: int
+
+
+class StorylineOut(BaseModel):
+    id: str = Field(description="S1, S2, ...")
+    title: str = Field(description="the title of its first episode")
+    entities: list[str]
+    episodes: list[EpisodeOut] = Field(description="oldest first")
+
+
+class StorylineList(BaseModel):
+    """Episodes on the same topic across sessions, linked by the deep pass (no model call)."""
+    storylines: list[StorylineOut] = Field(description="most episodes first")
+    unlinked: list[EpisodeOut] = Field(description="episodes the next deep pass will link, or with nothing remembered")
 
 
 class SessionDetail(SessionSummary):
     transcript: list[Turn]
-    compaction: CompactionState | None = None
+    threads: list[ThreadState] = Field(default_factory=list, description="topic threads of this chat (one, until the "
+                                       "chat is long enough to route messages; see AGENT_MEMORY_THREADS)")
+    compaction: CompactionState | None = Field(None, description="the summary the next prompt uses (of the current "
+                                               "topic thread, when the chat has several)")
+    compactions: list[CompactionState] = Field(default_factory=list, description="with several topic threads, the "
+                                               "latest summary of each thread (each thread is compacted on its own)")
     context: ContextState | None = None
+    memory: ChatMemoryState | None = None
+    cache: CacheState | None = None
 
 
 class CompactRequest(BaseModel):
@@ -123,6 +187,8 @@ class AnswerOut(BaseModel):
     claims: list[Claim] = Field(description="facts about past interactions, each with its source turn ids")
     removed: list[Claim] = Field(description="statements the provenance check removed, with reasons")
     evidence_turn_ids: list[str]
+    meter: dict = Field(default_factory=dict, description="model and embedding requests and tokens made for this answer: "
+                        "`requests` counts API requests (tool rounds included), `calls` lists each step")
 
 
 class MessageResult(BaseModel):
@@ -130,6 +196,11 @@ class MessageResult(BaseModel):
     reply_turn_id: str
     answer: AnswerOut
     compaction: dict = Field(default_factory=dict, description="whether this message triggered compaction, and its state")
+    memory: ChatMemoryState | None = Field(None, description="the chat's unsaved conversation after this reply, and the "
+                                           "save it started (batched saving: see the memory saver)")
+    thread: dict | None = Field(None, description="topic routing of this message: its thread, the previous message's, "
+                                "the decision (first, off, continue, new, return) and why, the similarity scores, the "
+                                "search query, and the answer's topic label (which may move the message)")
 
 
 class EndSession(BaseModel):
@@ -249,6 +320,8 @@ class DreamResult(BaseModel):
     mode: str
     decision: dict | None = None
     runs: list[dict]
+    meter: dict = Field(default_factory=dict, description="model and embedding requests and tokens of this whole update "
+                        "(passes and vector index); each run also carries its own model calls in `calls`")
 
 
 class DreamRuns(BaseModel):
@@ -260,6 +333,9 @@ class DreamRuns(BaseModel):
     next_decision: dict = Field(description="what the scheduler would run if the session ended now")
     estimate: dict | None = Field(None, description="rough input tokens for running both passes now, and the per-pass "
                                   "token budget (AGENT_MEMORY_DREAM_TOKEN_BUDGET); outputs and reasoning are extra")
+    batches: list[dict] = Field(default_factory=list, description="scheduled deep passes sent to the Batch API "
+                                "(AGENT_MEMORY_DEEP_BATCH_API), newest first: status submitted, applying, applied or failed")
+    batch_api: bool = Field(False, description="whether scheduled deep passes go through the Batch API")
 
 
 class Job(BaseModel):

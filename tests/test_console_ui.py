@@ -66,7 +66,8 @@ def site(tmp_path_factory):
         if server.started:
             break
         time.sleep(0.05)
-    yield {"base": f"http://127.0.0.1:{port}/ui/", "evals": evals, "runs": tmp / "runs", "data": data}
+    yield {"base": f"http://127.0.0.1:{port}/ui/", "evals": evals, "runs": tmp / "runs", "data": data,
+           "db": settings.db_path}
     server.should_exit = True
     thread.join(timeout=5)
 
@@ -177,18 +178,128 @@ def test_chat_answers_remembers_and_reopens(browser, site):
     page = open_page(browser, site, "me")
     page.fill("#message-input", "My dentist appointment is on 3 December at 10am.")
     page.keyboard.press("Enter")
+    # batched saving: one exchange is not saved yet; Save now saves it
+    page.wait_for_selector("#messages .pill.mem-pending", timeout=30000)
+    assert "1 exchange not saved to memory yet" in page.inner_text("#messages .pill.mem-pending")
+    page.click("#messages .save-now")
     page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
     assert page.is_visible("#messages .turn.user") and "Remembered" in page.inner_text("#messages .pill.mem")
+    assert not page.is_visible("#messages .mem-pending")
     if not page.is_visible("#drawer"):
         page.click("#toggle-pipeline")
     states = page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.className.split(' ')[1])")
-    assert len(states) == 9 and "idle" not in states and "active" not in states
+    assert len(states) == 11 and "idle" not in states and "active" not in states  # Log, Topic, ... Answer, Save
     chat_url = page.url
     assert "#/chat/chat-" in chat_url
     page.goto(chat_url)
     page.reload()
     page.wait_for_selector("#messages .turn.user", timeout=10000)
     assert page.inner_text("#chat-list").count("dentist") >= 1
+    done(page)
+
+
+def test_every_reply_shows_its_calls_and_tokens(browser, site):
+    """The call meter: a pill under the reply with the number of model calls, a per-step
+    breakdown on click, the memory update's own count, and the same pill after a reopen."""
+    page = open_page(browser, site, "me")
+    page.fill("#message-input", "We are moving to Bangalore in March.")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#messages .save-now", timeout=30000)
+    page.click("#messages .save-now")
+    page.wait_for_function("document.querySelector('#messages .pill.mem') && !document.querySelector('#messages .pill.mem .spinner')", timeout=30000)
+    pill = page.inner_text("#messages .meter-pill")
+    assert "call" in pill and "offline" in pill  # offline backend: calls but no tokens
+    assert not page.is_visible("#messages .meter-list")
+    page.click("#messages .meter-pill")
+    steps = page.eval_on_selector_all("#messages .meter-list tbody tr td:first-child", "e => e.map(x => x.textContent)")
+    assert "Answer" in steps
+    assert "call" in page.inner_text("#messages .pill.mem")  # what the memory update cost
+    page.reload()
+    page.wait_for_selector("#messages .meter-pill", timeout=10000)
+    assert page.inner_text("#messages .meter-pill") == pill
+    done(page)
+
+
+def test_idle_chat_warns_that_the_prompt_cache_expired(browser, site):
+    """Like Claude Code: after the prompt cache's lifetime without a message, the chat says so
+    and how many tokens the next message will re-cache. Sending a message clears it."""
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("localStorage.setItem('am.user', 'me'); localStorage.setItem('am.hideOffline', '1');")
+    page = context.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.clock.install()
+    page.goto(site["base"])
+    page.wait_for_selector("#profile-button .who")
+    page.fill("#message-input", "Remind me that the plumber comes on Tuesday.")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#messages .pill.mem-pending", timeout=30000)
+    page.wait_for_selector("#context-meter:not([hidden])")  # the chat's state has loaded after the reply
+    assert not page.is_visible("#idle-notice")
+    page.clock.fast_forward("02:10:00")  # 2 h 10 min without a message
+    page.clock.run_for(31000)  # the notice is re-checked every 30 s
+    page.wait_for_selector("#idle-notice:not([hidden])", timeout=5000)
+    text = page.inner_text("#idle-notice")
+    assert text.startswith("Idle 2h 10m. The prompt cache has likely expired") and "re-cache about" in text
+    done(page)
+
+
+def test_dreaming_shows_a_deep_pass_waiting_for_the_batch_api(browser, site):
+    """A scheduled deep pass sent to the Batch API is visible until its results are applied."""
+    from agent_memory.storage import MemoryStore
+
+    with MemoryStore(site["db"]) as store:
+        store.batches.add("batch_ui_test", "me", "verify", {"verify-0": {"N1": 1, "N2": 1}, "verify-1": {"N3": 1}})
+    page = open_page(browser, site, path="#/dreaming")
+    note = page.wait_for_selector(".batch-note[data-batch='submitted']", timeout=10000)
+    text = note.inner_text()
+    assert "Deep pass sent to the Batch API" in text and "3 notes to verify" in text
+    with MemoryStore(site["db"]) as store:
+        store.batches.finish("batch_ui_test", "failed", "expired with no results")
+    page.reload()
+    note = page.wait_for_selector(".batch-note[data-batch='failed']", timeout=10000)
+    assert "Last batch: failed" in note.inner_text() and "expired with no results" in note.inner_text()
+    done(page)
+
+
+def test_a_long_chat_marks_where_the_topic_changes(browser, site):
+    """Once a chat is long, a message on another topic starts a thread: the chat shows a divider
+    there, live and after reopening, and the pipeline has a Topic stage. Each topic is compacted
+    on its own, so a reopened chat shows one compaction divider per topic."""
+    trip = ("We are planning a Goa beach trip in December with flights from Pune, a hotel near the beach "
+            "with a pool, and a day on a boat to see dolphins. ") * 30
+    page = open_page(browser, site)
+    for i in range(3):
+        page.fill("#message-input", f"Trip detail {i}: {trip}")
+        page.keyboard.press("Enter")
+        page.wait_for_function(f"document.querySelectorAll('#messages .meter-pill').length >= {i + 1}", timeout=30000)
+    assert page.locator(".topic-divider").count() == 0
+    page.fill("#message-input", "My Python script crashes with an ImportError traceback for the requests module.")
+    page.keyboard.press("Enter")
+    divider = page.wait_for_selector(".topic-divider[data-thread='T2']", timeout=30000)
+    assert divider.inner_text().startswith("New topic T2 · ")
+    if not page.is_visible("#drawer"):
+        page.click("#toggle-pipeline")
+    assert "Topic" in page.eval_on_selector_all("#pipeline .pcard", "e => e.map(x => x.textContent)")[1]
+    page.reload()
+    page.wait_for_selector("#messages .bot-turn", timeout=15000)
+    page.wait_for_selector(".topic-divider[data-thread='T2']", timeout=15000)
+    assert page.locator(".topic-divider").count() == 1
+    from agent_memory.storage import MemoryStore
+    # each topic is compacted on its own: after reopening, one divider per topic's summary
+    with MemoryStore(site["db"]) as store:
+        (sid,) = [r[0] for r in store.db.execute("SELECT session_id FROM threads GROUP BY session_id HAVING COUNT(*) = 2")]
+        turns = store.transcripts.session_turns(sid)
+        of_turn = store.threads.of_turns(sid, turns)
+        for num in (1, 2):
+            first = next(t for t in turns if of_turn.get(t.id) == num and t.role == "assistant")
+            store.compactions.save(sid, first.idx, f"- summary of topic {num}", [first.id], thread=num)
+    page.reload()
+    page.wait_for_selector("#messages .bot-turn", timeout=15000)
+    one = page.wait_for_selector(".compact-divider[data-thread='T1']", timeout=15000)
+    assert one.inner_text().startswith("Topic T1 compacted")
+    assert page.locator(".compact-divider[data-thread='T2']").count() == 1
+    assert "T2" in page.get_attribute("#context-meter", "title")
     done(page)
 
 
@@ -293,4 +404,37 @@ def test_demo_evaluation_is_a_free_practice_run(browser, site):
     page.wait_for_function("document.querySelector('.eval-run').textContent.includes('Done:')", timeout=60000)
     page.wait_for_timeout(1800)
     assert "Accuracy" in page.inner_text("#view-eval")
+    done(page)
+
+
+def test_memory_shows_storylines_across_chats(browser, site):
+    """Episodes on the same topic in different chats are linked into one storyline, listed on the
+    Memory page with their dates, titles and notes."""
+    import urllib.request
+
+    api = site["base"].replace("/ui/", "/v1")
+
+    def post(path, body):
+        req = urllib.request.Request(api + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read())
+
+    def chat(sid, date, messages):
+        return {"session_id": sid, "user_id": "me", "started_at": f"{date}T09:00:00",
+                "turns": [t for m in messages for t in ({"role": "user", "content": m}, {"role": "assistant", "content": "Okay."})]}
+
+    post("/ingest", {"sessions": [
+        chat("st1", "2026-03-02", ["We are planning a Goa beach trip in December with flights from Pune."]),
+        chat("st2", "2026-04-10", ["My Python script crashes with an ImportError traceback for the requests module."]),
+        chat("st3", "2026-05-20", ["For the Goa beach trip we booked a hotel near the beach with a pool."])]})
+    post("/users/me/dream", {"mode": "deep"})
+    page = open_page(browser, site, path="#/memory")
+    page.click(".tabs button:has-text('Storylines')")
+    trip = page.wait_for_selector(".storyline:has(.episode:has-text('st1 T1'))", timeout=15000)
+    episodes = trip.eval_on_selector_all(".episode", "e => e.map(x => x.textContent)")
+    # oldest first (the profile's other Goa chats, from earlier tests, may follow)
+    assert [e[:10] for e in episodes[:2]] == ["2026-03-02", "2026-05-20"] and "st3 T1" in episodes[1]
+    assert "st2" not in trip.inner_text()  # the Python chat is a storyline of its own
+    assert trip.query_selector(".chip") is not None  # each episode links its notes
     done(page)

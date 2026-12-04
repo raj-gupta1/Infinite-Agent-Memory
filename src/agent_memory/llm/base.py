@@ -17,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from ..meter import record_model_call
+
 ToolHandler = Callable[[str, dict], str]
 
 
@@ -38,19 +40,25 @@ class LLMResult:
 
 
 class UsageLog:
-    """Token usage summed per route (thread-safe: steps call models in parallel)."""
+    """Token usage summed per route (thread-safe: steps call models in parallel).
+
+    `calls` counts structured() calls (steps); `requests` counts the API
+    requests they made, which is higher when an answer runs tool rounds.
+    Every call is also reported to the open call meters (meter.py)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.by_route: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
-    def add(self, route: str, usage: dict) -> None:
+    def add(self, route: str, usage: dict, *, requests: int = 1, model: str = "") -> None:
         with self._lock:
             bucket = self.by_route[route]
             bucket["calls"] += 1
+            bucket["requests"] += requests
             for key, value in usage.items():
                 if isinstance(value, int):
                     bucket[key] += value
+        record_model_call(route, usage, requests=requests, model=model)
 
     def as_dict(self) -> dict:
         with self._lock:
@@ -74,4 +82,8 @@ class LLM(Protocol):
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int = 0,
         payload: dict | None = None,
-    ) -> LLMResult: ...
+        model: str | None = None,
+    ) -> LLMResult:
+        """`model` overrides the backend's model for this one call (the small model
+        for narrow checks); None uses the configured model."""
+        ...

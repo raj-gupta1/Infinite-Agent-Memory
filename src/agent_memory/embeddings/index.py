@@ -73,13 +73,21 @@ class VectorIndex:
         for key in [k for k in self._matrices if k[0] == user_id]:
             del self._matrices[key]
 
+    def embed_texts(self, texts: list[str]) -> list[np.ndarray]:
+        """Vectors for any texts, in one batched request for those not cached yet."""
+        prepared = [prepare(t) for t in texts]
+        digests = [text_hash(t) for t in prepared]
+        self._ensure_vectors(dict(zip(digests, prepared)))
+        cached = self.store.vectors.cached(self.model, digests)
+        return [np.frombuffer(cached[d], dtype=np.float32) for d in digests]
+
     def embed_query(self, text: str) -> np.ndarray:
         text = prepare(text)
         digest = text_hash(text)
         self._ensure_vectors({digest: text})
         return np.frombuffer(self.store.vectors.cached(self.model, [digest])[digest], dtype=np.float32)
 
-    def search(self, user_id: str, kind: str, query: np.ndarray, k: int) -> list[tuple[str, float]]:
+    def search(self, user_id: str, kind: str, query: np.ndarray, k: int, min_score: float = 0.0) -> list[tuple[str, float]]:
         if k <= 0:
             return []
         key = (user_id, kind)
@@ -96,5 +104,6 @@ class VectorIndex:
         k = min(k, len(ids))
         top = np.argpartition(-scores, k - 1)[:k]  # O(n) selection, then sort only the top k
         top = top[np.argsort(-scores[top])]
-        # A score of 0 or below means no relation at all; never return those.
-        return [(ids[i], float(scores[i])) for i in top if scores[i] > 0]
+        # A score of 0 or below means no relation at all; never return those. Below
+        # `min_score` (the relevance floor) a hit is too weak to be worth the prompt.
+        return [(ids[i], float(scores[i])) for i in top if scores[i] > 0 and scores[i] >= min_score]

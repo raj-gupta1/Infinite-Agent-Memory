@@ -28,13 +28,20 @@ exactly these segments joined together. Mark each segment:
 Every fact about the past must be in a memory segment with its citation; a memory segment that cannot be
 cited, or a past fact hidden in a general segment, is removed before the user sees the reply.
 
-Skills are procedures for kinds of requests. The skills index lists them by name with when to use each; when
-one applies, call load_skill to read it before answering, and follow it. If the evidence does not show the
+Skills are procedures for kinds of requests. Built-in skills are given in full below: when one applies,
+follow it. Skills listed only by name with when to use each (an index) must be read with load_skill before you
+follow them. If the evidence does not show the
 answer, say you don't know or don't remember instead of guessing, and set abstain to true. When something
 changed over time, give the latest state unless the question asks about the past, and use the turn dates to
 reason about when things happened. When notes are marked as conflicting, do not pick one: give both versions
 with their citations and say they disagree. If the evidence looks incomplete, you may call memory_search with a
-different query before answering."""
+different query before answering.
+
+Label the topic of the user's message in `topic`: change is "same" when it continues the topic of their
+previous message, "new" when it starts a topic not discussed before in this chat, or "return" when it goes back
+to an earlier topic of this chat (put that topic's id, like "T2", in thread; otherwise leave thread empty).
+title names the topic in a few words ("Goa trip planning"). A long chat may show only the current topic's turns
+plus one line per other topic; when the message needs one of those, call open_thread to read it."""
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -53,8 +60,18 @@ ANSWER_SCHEMA = {
             },
         },
         "abstain": {"type": "boolean", "description": "true when memory does not contain the answer"},
+        "topic": {
+            "type": "object",
+            "properties": {
+                "change": {"type": "string", "enum": ["same", "new", "return"]},
+                "thread": {"type": "string", "description": "for return: the earlier topic's id, like T2"},
+                "title": {"type": "string", "description": "the topic in a few words"},
+            },
+            "required": ["change", "thread", "title"],
+            "additionalProperties": False,
+        },
     },
-    "required": ["segments", "abstain"],
+    "required": ["segments", "abstain", "topic"],
     "additionalProperties": False,
 }
 
@@ -127,6 +144,20 @@ MEMORY_WRITE_TOOL = {
     },
 }
 
+OPEN_THREAD_TOOL = {
+    "name": "open_thread",
+    "description": (
+        "Read the turns of an earlier topic of this chat that is listed but not shown (like T2). Use it when "
+        "the message refers to something from that topic. Its turns can then be cited."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"thread": {"type": "string", "description": "the topic's id, like T2"}},
+        "required": ["thread"],
+        "additionalProperties": False,
+    },
+}
+
 LOAD_SKILL_TOOL = {
     "name": "load_skill",
     "description": (
@@ -145,6 +176,11 @@ LOAD_SKILL_TOOL = {
 def skills_index(skills: list) -> str:
     """One line per skill: the only part the model sees until it loads one."""
     return "\n".join(f"- {s.name}: {s.description}" for s in skills)
+
+
+def skills_in_full(skills: list) -> str:
+    """Whole skills, for the frozen instructions: no load_skill round needed."""
+    return "\n\n".join(f"### {s.name}\nUse when: {s.description}\n\n{s.body.strip()}" for s in skills)
 
 COMPACT_INSTRUCTIONS = """You compact the earlier part of a live conversation so it can continue within the
 context limit. The assistant will read your briefing instead of those turns, so keep everything needed to

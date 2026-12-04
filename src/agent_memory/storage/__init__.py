@@ -11,6 +11,8 @@
     store.skills        procedural memory: versioned skills, global and learned
     store.vectors       embedding cache + per-user vector index
     store.runs          dreaming runs, processed sessions, scheduler state
+    store.batches       deep-pass work waiting on a provider's batch API
+    store.threads       topic threads within a session, and which thread each message is in
     store.answers       answer records for provenance tracing
     store.forgetting    delete a session or user and everything derived from it
 
@@ -21,8 +23,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import answers, compactions, graph, notes, representations, runs, skills, transcripts, vectors
+from . import answers, batches, compactions, episodes, graph, notes, representations, runs, skills, threads, transcripts, vectors
 from .answers import AnswerRepository
+from .batches import DeferredBatch, DeferredBatchRepository
+from .threads import Thread, ThreadRepository
+from .episodes import Episode, EpisodeRepository, Storyline
 from .database import SCHEMA_VERSION, ConflictError, Database, now_iso
 from .compactions import Compaction, CompactionRepository
 from .forgetting import ForgetReport, Forgetter
@@ -41,7 +46,7 @@ class MemoryStore:
     def __init__(self, path: str | Path):
         self.db = Database(path)
         self.db.executescript("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);")
-        for module in (transcripts, compactions, notes, representations, graph, skills, runs, vectors, answers):
+        for module in (transcripts, compactions, notes, representations, graph, skills, runs, vectors, answers, batches, threads, episodes):
             self.db.executescript(module.SCHEMA)
         self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
         self.transcripts = TranscriptRepository(self.db)
@@ -54,6 +59,9 @@ class MemoryStore:
         self.vectors = VectorRepository(self.db)
         self.runs = DreamRunRepository(self.db, self.transcripts)
         self.answers = AnswerRepository(self.db)
+        self.batches = DeferredBatchRepository(self.db)
+        self.threads = ThreadRepository(self.db)
+        self.episodes = EpisodeRepository(self.db)
         self.forgetting = Forgetter(self.db)
 
     @property
@@ -83,5 +91,5 @@ class MemoryStore:
 __all__ = [
     "MemoryStore", "Database", "ConflictError", "now_iso", "note_id", "note_seq", "is_note_id",
     "TranscriptRepository", "NoteRepository", "PageRepository", "CoreMemoryRepository",
-    "VectorRepository", "DreamRunRepository", "AnswerRepository", "GraphRepository", "normalise_name", "SkillRepository", "GLOBAL", "parse_skill_file", "Forgetter", "ForgetReport", "Compaction", "CompactionRepository",
+    "VectorRepository", "DreamRunRepository", "DeferredBatch", "DeferredBatchRepository", "Thread", "ThreadRepository", "Episode", "EpisodeRepository", "Storyline", "AnswerRepository", "GraphRepository", "normalise_name", "SkillRepository", "GLOBAL", "parse_skill_file", "Forgetter", "ForgetReport", "Compaction", "CompactionRepository",
 ]

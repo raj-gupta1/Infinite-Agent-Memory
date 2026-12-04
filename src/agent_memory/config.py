@@ -13,6 +13,8 @@ from pathlib import Path
 
 # Default model per backend; override with AGENT_MEMORY_MODEL.
 DEFAULT_MODELS = {"openai": "gpt-5.5", "anthropic": "claude-opus-5-5", "offline": "offline-stub"}
+# Small model per backend for narrow checks (the grounding check); override with AGENT_MEMORY_SMALL_MODEL.
+DEFAULT_SMALL_MODELS = {"openai": "gpt-5.4-mini", "anthropic": "claude-haiku-5-5", "offline": "offline-stub"}
 DEFAULT_DB = Path(".memory") / "memory.db"
 
 
@@ -91,10 +93,33 @@ class Settings:
     notes_k: int = 20
     turns_k: int = 12
     pages_k: int = 4
-    max_tool_rounds: int = 2  # extra memory_search rounds (0 = single shot)
+    max_tool_rounds: int = 1  # extra tool rounds (memory_search, memory_write); 0 = single shot
     # Grounding check: one extra model call per answer verifies that cited
     # turns support each memory segment and that no past fact goes uncited.
+    # It runs on the small model: a narrow check of one claim against its turns.
     verify_claims: bool = True
+    small_model: str = ""  # empty = the backend's default in DEFAULT_SMALL_MODELS
+    # Built-in skills (a few hundred tokens) go into the frozen, cached instructions
+    # in full, so the model never spends a round loading them; learned skills stay
+    # an index with load_skill.
+    inline_skills: bool = True
+    # Topic threads (agent/threads.py): once a live chat passes threads_min_tokens,
+    # each message is routed to a thread by comparing its embedding with each
+    # thread's centroid (no LLM call), and only the current thread goes into the
+    # prompt verbatim; other threads are one-line stubs (open_thread shows one).
+    # Routing is conservative: when unsure it continues the current thread.
+    threads: bool = True
+    threads_min_tokens: int = 2000
+    thread_new_below: float = 0.20  # similar to no thread above this -> new thread
+    thread_return_above: float = 0.40  # an earlier thread this similar ...
+    thread_return_margin: float = 0.10  # ... and this much closer than the current one -> go back to it
+    # Storylines (dreaming/storylines.py): each thread of a session is an episode
+    # (titled by the light pass, no extra call); the deep pass links episodes on the
+    # same topic across sessions into storylines by embedding similarity (no LLM
+    # call), and wiki pages tell an entity's history storyline by storyline.
+    storylines: bool = True
+    storyline_link_above: float = 0.55  # an episode this similar to a storyline joins it ...
+    storyline_shared_entity: float = 0.40  # ... or this similar, when they share an entity
 
     # Retrieval: "hybrid" (BM25 + vectors, fused), "bm25" or "vector".
     retrieval: str = "hybrid"
@@ -107,6 +132,9 @@ class Settings:
     graph: bool = True
     graph_hops: int = 2
     graph_relations_k: int = 20
+    # Vector hits less similar than this are dropped, so small talk can retrieve
+    # nothing instead of the top-k of everything (BM25 and graph hits are kept).
+    vector_floor: float = 0.20
 
     # Procedural memory (skills). Built-in skills are seeded from skills_dir;
     # learned skills must pass the gate: "replay" (A/B on the user's past
@@ -129,6 +157,30 @@ class Settings:
     # Tokens one dreaming pass may spend (0 = no limit). Work that does not fit
     # waits for the next run: sessions stay unprocessed, notes stay unconfirmed.
     dream_token_budget: int = 0
+    # Deep pass batching: notes checked per verify call, entities written per page call.
+    # 1 = one call per note / entity (the old behaviour).
+    verify_batch_size: int = 10
+    page_batch_size: int = 5
+    # Scheduled deep passes send their verify calls through the provider's Batch API
+    # (about half price, results within 24 h; dreaming/deferred.py). Off by default
+    # until checked on a real run. "Dream now" and `agent-memory dream` stay direct.
+    deep_batch_api: bool = False
+    batch_poll_seconds: int = 300  # how often the server asks whether a batch is done
+
+    # Saving to memory (see dreaming/saver.py). "batched": the light pass runs when
+    # a chat has enough unsaved conversation, goes idle, or the user moves to another
+    # chat; "every_reply": after each reply; "manual": only when asked.
+    save_mode: str = "batched"
+    save_after_exchanges: int = 8
+    save_after_tokens: int = 3000
+    save_idle_seconds: int = 300
+    save_min_tokens: int = 200  # idle and switched-away chats with less wait for more
+    save_sweep_seconds: int = 60  # how often the server looks for idle chats (0 = never)
+
+    # How long the provider keeps a prompt prefix cached after its last use. After
+    # that, the console warns that the next message re-sends (re-caches) the prefix.
+    # OpenAI keeps prefixes for about 5-10 minutes of inactivity, Claude 5 minutes.
+    cache_ttl_seconds: int = 300
 
     @classmethod
     def from_env(cls, **overrides: object) -> "Settings":
@@ -145,8 +197,19 @@ class Settings:
             history_budget_tokens=_env_int("AGENT_MEMORY_HISTORY_BUDGET", 6000),
             compaction=e("AGENT_MEMORY_COMPACTION", "1").lower() not in ("0", "false", "no"),
             compact_keep_tokens=_env_int("AGENT_MEMORY_COMPACT_KEEP", 2000),
-            max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 2),
+            max_tool_rounds=_env_int("AGENT_MEMORY_MAX_TOOL_ROUNDS", 1),
             verify_claims=e("AGENT_MEMORY_VERIFY_CLAIMS", "1").lower() not in ("0", "false", "no"),
+            small_model=e("AGENT_MEMORY_SMALL_MODEL", ""),
+            inline_skills=e("AGENT_MEMORY_INLINE_SKILLS", "1").lower() not in ("0", "false", "no"),
+            threads=e("AGENT_MEMORY_THREADS", "1").lower() not in ("0", "false", "no"),
+            threads_min_tokens=_env_int("AGENT_MEMORY_THREADS_MIN_TOKENS", 2000),
+            thread_new_below=_env_float("AGENT_MEMORY_THREAD_NEW_BELOW", 0.20),
+            thread_return_above=_env_float("AGENT_MEMORY_THREAD_RETURN_ABOVE", 0.40),
+            thread_return_margin=_env_float("AGENT_MEMORY_THREAD_RETURN_MARGIN", 0.10),
+            storylines=e("AGENT_MEMORY_STORYLINES", "1").lower() not in ("0", "false", "no"),
+            storyline_link_above=_env_float("AGENT_MEMORY_STORYLINE_LINK_ABOVE", 0.55),
+            storyline_shared_entity=_env_float("AGENT_MEMORY_STORYLINE_SHARED_ENTITY", 0.40),
+            vector_floor=_env_float("AGENT_MEMORY_VECTOR_FLOOR", 0.20),
             retrieval=e("AGENT_MEMORY_RETRIEVAL", "hybrid"),
             embedder=e("AGENT_MEMORY_EMBEDDER", ""),
             embedding_model=e("AGENT_MEMORY_EMBEDDING_MODEL", "text-embedding-3-small"),
@@ -161,6 +224,17 @@ class Settings:
             dream_policy=e("AGENT_MEMORY_DREAM_POLICY", "adaptive"),
             dream_every_n=_env_float("AGENT_MEMORY_DREAM_EVERY_N", 5.0),
             dream_token_budget=_env_int("AGENT_MEMORY_DREAM_TOKEN_BUDGET", 0),
+            verify_batch_size=max(1, _env_int("AGENT_MEMORY_VERIFY_BATCH", 10)),
+            page_batch_size=max(1, _env_int("AGENT_MEMORY_PAGE_BATCH", 5)),
+            deep_batch_api=e("AGENT_MEMORY_DEEP_BATCH_API", "0").lower() in ("1", "true", "yes"),
+            batch_poll_seconds=_env_int("AGENT_MEMORY_BATCH_POLL_SECONDS", 300),
+            save_mode=e("AGENT_MEMORY_SAVE_MODE", "batched"),
+            save_after_exchanges=_env_int("AGENT_MEMORY_SAVE_AFTER_EXCHANGES", 8),
+            save_after_tokens=_env_int("AGENT_MEMORY_SAVE_AFTER_TOKENS", 3000),
+            save_idle_seconds=_env_int("AGENT_MEMORY_SAVE_IDLE_SECONDS", 300),
+            save_min_tokens=_env_int("AGENT_MEMORY_SAVE_MIN_TOKENS", 200),
+            save_sweep_seconds=_env_int("AGENT_MEMORY_SAVE_SWEEP_SECONDS", 60),
+            cache_ttl_seconds=_env_int("AGENT_MEMORY_CACHE_TTL_SECONDS", 300),
         )
         clean = {k: v for k, v in overrides.items() if v is not None}
         for key in ("db_path", "skills_dir"):
@@ -180,6 +254,9 @@ class Settings:
     def resolved_model(self) -> str:
         return self.model or DEFAULT_MODELS.get(self.llm, "")
 
+    def resolved_small_model(self) -> str:
+        return self.small_model or DEFAULT_SMALL_MODELS.get(self.llm, "") or self.resolved_model()
+
     def resolved_embedder(self) -> str:
         if self.retrieval == "bm25":
             return "none"
@@ -196,6 +273,7 @@ class Settings:
         data["db_path"] = str(self.db_path)
         data["skills_dir"] = str(self.skills_dir)
         data["model"] = self.resolved_model()
+        data["small_model"] = self.resolved_small_model()
         data["embedder"] = self.resolved_embedder()
         return data
 

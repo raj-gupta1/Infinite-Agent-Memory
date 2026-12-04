@@ -237,9 +237,9 @@ function statusTags(n) {
 /* ================================================================== pipeline timeline */
 
 const NEXT_HINT = {
-  logged: 'Starting the pipeline', message: 'Preparing session context', session: 'Searching memory',
+  logged: 'Starting the pipeline', message: 'Routing to a topic', thread: 'Preparing session context', session: 'Searching memory',
   signals: 'Fusing rankings', fusion: 'Assembling the prompt', context: 'Thinking with memory', tool: 'Thinking with memory',
-  model: 'Checking citations', check: 'Grounding check', ground: 'Assembling the answer', answer: 'Logging the reply',
+  model: 'Checking citations', topic: 'Checking citations', check: 'Grounding check', ground: 'Assembling the answer', answer: 'Logging the reply',
   schedule: 'Running the passes it chose', light: 'Extracting notes from each session', extract: 'Extracting notes',
   light_done: 'Next pass', deep: 'Verifying unconfirmed notes', verify_notes: 'Applying verdicts', verify: 'Rebuilding wiki pages',
   pages: 'Learning skills', skills: 'Recompiling the injected context', core: 'Finishing the deep pass',
@@ -250,6 +250,7 @@ const NEXT_HINT = {
 const FLOWS = {
   answer: [
     { label: 'Log', steps: ['logged'], desc: 'The message is appended to the transcript, which is never rewritten.' },
+    { label: 'Topic', steps: ['thread', 'topic'], desc: 'Which topic of this chat the message belongs to (embeddings, no model call). A long chat with several topics shows only this one in full; the answer names the topic and can correct it.' },
     { label: 'Compact', steps: ['session'], desc: 'In a long session, older turns become a cited summary; recent turns stay verbatim.' },
     { label: 'Search', steps: ['signals'], desc: 'BM25 keywords, vector similarity and the memory graph each rank notes, pages and turns.' },
     { label: 'Fuse', steps: ['fusion'], desc: 'The rankings are merged (reciprocal rank fusion) and cut to the evidence token budget.' },
@@ -258,15 +259,17 @@ const FLOWS = {
     { label: 'Check', steps: ['check'], desc: 'Code drops any claim that cites nothing, or a turn the model was not shown.' },
     { label: 'Ground', steps: ['ground'], desc: 'A second model check: do the cited turns really say it?' },
     { label: 'Answer', steps: ['answer'], desc: 'The surviving segments become the reply, stored with this whole trace.' },
+    { label: 'Save', steps: ['saver'], desc: 'The memory saver (plain code) decides whether to save this chat now or in a later batch.' },
   ],
   dream: [
     { label: 'Schedule', steps: ['schedule', 'adapt'], desc: 'Memory debt against the learned threshold decides which passes run.' },
     { label: 'Extract', steps: ['light', 'extract', 'light_done'], desc: 'Light pass: notes and graph relations from each new session, checked by code.' },
-    { label: 'Verify', steps: ['deep', 'verify_notes', 'verify'], desc: 'Deep pass: unconfirmed notes checked against the transcript.' },
-    { label: 'Pages', steps: ['pages'], desc: 'Wiki pages rebuilt for entities whose notes changed.' },
+    { label: 'Verify', steps: ['deep', 'verify_notes', 'verify', 'deep_submitted', 'deep_waiting', 'verify_batch'], desc: 'Deep pass: unconfirmed notes checked against the transcript, ten per call (scheduled passes can go through the Batch API).' },
+    { label: 'Pages', steps: ['storylines', 'links', 'pages'], desc: 'Episodes linked into storylines across sessions (no model call), then wiki pages rebuilt for entities whose notes or storylines changed.' },
     { label: 'Skills', steps: ['skills'], desc: 'Skills learned from rules and preferences, behind a gate.' },
     { label: 'Injected', steps: ['core', 'deep_done'], desc: 'The briefing every prompt starts with, recompiled within its budget.' },
     { label: 'Index', steps: ['index'], desc: 'New notes and turns embedded for vector search.' },
+    { label: 'Cost', steps: ['meter'], desc: 'Every model and embedding call this update made, with its tokens.' },
   ],
 };
 const DREAM_STEPS = new Set(FLOWS.dream.flatMap((s) => s.steps));
@@ -303,8 +306,8 @@ class PipelineView {
     this.started = true;
     const index = this.events.push(event) - 1;
     let i = this.stages.findIndex((s) => s.steps.includes(event.step));
-    const last = this.stages.at(-1);
-    if (event.step === 'logged' && ['done', 'warn'].includes(last.state)) i = this.stages.length - 1;  // the reply is logged after the answer
+    const answerAt = this.stages.findIndex((s) => s.label === 'Answer');
+    if (event.step === 'logged' && answerAt >= 0 && ['done', 'warn'].includes(this.stages[answerAt].state)) i = answerAt;  // the reply is logged after the answer
     if (i < 0) return;
     this.stages.forEach((s, j) => { if (j < i && ['idle', 'active'].includes(s.state)) s.state = 'skipped'; });
     const st = this.stages[i];
@@ -418,6 +421,33 @@ function usageText(u) {
   return parts.join(' · ');
 }
 
+/* Call meter: what an answer or a memory update cost. `requests` counts API requests
+   (each tool round is one), which is what is billed. */
+const ROUTE_NAMES = {
+  answer: 'Answer', ground: 'Grounding check', compact: 'Compaction', extract: 'Save to memory (extract notes)',
+  verify: 'Verify notes', page: 'Wiki page', core: 'Injected context', skill: 'Skill proposal', skill_judge: 'Skill A/B judge',
+};
+function kTokens(n) {
+  n = n || 0;
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+}
+function meterText(m) {
+  if (!m || m.requests == null) return '';
+  const calls = plural(m.requests, 'call');
+  return m.input_tokens || m.output_tokens ? `${calls} · ${kTokens(m.input_tokens)} in / ${kTokens(m.output_tokens)} out` : `${calls} · no tokens (offline)`;
+}
+function meterView(m) {
+  const rows = (m.calls || []).map((c) => [ROUTE_NAMES[c.route] || c.route, c.model || '',
+    c.requests, kTokens(c.input_tokens + c.cache_read_input_tokens + c.cache_creation_input_tokens),
+    kTokens(c.cache_read_input_tokens), kTokens(c.output_tokens)]);
+  if (m.embedding_requests) rows.push(['Embeddings', '', m.embedding_requests, kTokens(m.embedding_tokens), '', '']);
+  return [
+    rows.length ? table(['step', 'model', 'calls', 'in', 'cached', 'out'], rows) : h('p', { class: 'muted small' }, 'No model calls.'),
+    h('p', { class: 'muted small' }, `Total: ${meterText(m)}${m.cached_input_tokens ? ` (${kTokens(m.cached_input_tokens)} of the input from the prompt cache)` : ''}`
+      + (m.reasoning_tokens ? ` · ${kTokens(m.reasoning_tokens)} of the output was reasoning` : '')
+      + '. A step that searches memory again makes one more call, and each call resends the prompt.')];
+}
+
 function countBy(items, key) {
   const counts = {};
   for (const item of items || []) counts[key(item)] = (counts[key(item)] || 0) + 1;
@@ -430,7 +460,7 @@ function statsLine(s) {
   const line = keys.filter((k) => s[k]).map((k) => `${k.replace('_', ' ')} ${s[k]}`).join(' · ') || 'nothing changed';
   const sum = s.summary;
   if (!sum) return line;
-  const extra = [sum.failures && plural(sum.failures, 'failure'), sum.tokens_used && `${sum.tokens_used.toLocaleString()} tokens`
+  const extra = [sum.model_requests && plural(sum.model_requests, 'model call'), sum.failures && plural(sum.failures, 'failure'), sum.tokens_used && `${sum.tokens_used.toLocaleString()} tokens`
     + (sum.token_budget ? ` of ${sum.token_budget.toLocaleString()}` : ''), sum.budget_exhausted && `budget reached, ${sum.skipped_for_budget} left for next run`].filter(Boolean);
   return extra.length ? `${line} · ${extra.join(' · ')}` : line;
 }
@@ -440,7 +470,8 @@ function stepSummary(e) {
   switch (e.step) {
     case 'logged': return `${d.turn_id} → ${d.layer}`;
     case 'message': return short(d.question, 120);
-    case 'session': return `${plural(d.history_turns, 'earlier turn')} (${d.history_tokens} of ${d.budget_tokens} tokens); `
+    case 'session': return (d.thread && d.session_turns ? `topic ${d.thread} (${plural(d.session_turns, 'turn')} in the chat): ` : '')
+      + `${plural(d.history_turns, 'earlier turn')} (${d.history_tokens} of ${d.budget_tokens} tokens); `
       + (d.compacted_now ? `compacted now: summary covers ${d.summarised_turns}, ${d.window_turns} verbatim`
         : d.summarised_turns ? `summary v${d.version} covers ${d.summarised_turns}, ${d.window_turns} verbatim` : `all ${d.window_turns} verbatim`);
     case 'signals': return `${d.mode}${d.graph ? ' + graph' : ''} · ` + Object.entries(d.rankings || {}).map(([kind, lists]) => `${kind}s: ` + lists.map((r) => `${r.signal} ${r.ids.length}`).join(', ')).join(' · ')
@@ -453,7 +484,10 @@ function stepSummary(e) {
     case 'model': return `${d.model} · ${plural((d.segments || []).length, 'segment')}${d.abstain ? ' · abstain' : ''} · ${plural(d.tool_calls || 0, 'tool call')} · ${usageText(d.usage)}`;
     case 'check': return `${plural(d.segments.length, 'segment')} · ${d.removed ? d.removed + ' removed' : 'all citations valid'}`;
     case 'ground': return d.status === 'off' ? 'off' : `${d.status}${d.error ? ': ' + d.error : ''} · ${(d.removed || []).length ? d.removed.length + ' removed' : 'nothing removed'}`;
-    case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · ${usageText(d.usage)}`;
+    case 'answer': return (d.abstained ? 'abstained · ' : '') + `${plural(d.claims.length, 'claim')}, ${d.removed.length} removed · `
+      + (d.meter ? meterText(d.meter) : usageText(d.usage));
+    case 'meter': return meterText(d);
+    case 'saver': return (d.saving ? 'saving in the background · ' : '') + (d.reason || '');
     case 'schedule': return d.signals ? `${d.policy}: debt ${d.signals.debt} vs threshold ${d.threshold} → light ${d.light ? 'yes' : 'no'}, deep ${d.deep ? 'yes' : 'no'}` : `deep ${d.deep ? 'yes' : 'no'}: ${d.reason}`;
     case 'light': return `${plural(d.pending_sessions.length, 'session')} to process` + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '')
       + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
@@ -461,7 +495,8 @@ function stepSummary(e) {
     case 'light_done': case 'deep_done': return statsLine(d.stats);
     case 'deep': return d.run_id + (d.estimated_tokens ? ` · ~${d.estimated_tokens.toLocaleString()} input tokens` : '') + (d.token_budget ? ` · budget ${d.token_budget.toLocaleString()}` : '');
     case 'verify_notes': return countBy(d.notes, (n) => n.verdict || 'error');
-    case 'verify': case 'pages': case 'skills': case 'core':
+    case 'links': return `${plural(d.links.length, 'episode')}: ` + countBy(d.links, (l) => l.link);
+    case 'verify': case 'storylines': case 'pages': case 'skills': case 'core':
       return (Object.entries(d.changes || {}).map(([k, v]) => `${k.replace('_', ' ')} ${v}`).join(', ') || 'no changes') + (d.version ? ` · injected context v${d.version}` : '') + (d.errors?.length ? ` · ${d.errors.length} errors` : '');
     case 'index': return Object.keys(d.embedded || {}).length ? `embedded ${Object.entries(d.embedded).map(([k, v]) => `${v} ${k}s`).join(', ')}` : 'up to date';
     case 'adapt': return `threshold ${d.before} → ${d.after}` + (d.correction_rate != null ? ` (correction rate ${(d.correction_rate * 100).toFixed(0)}%)` : '');
@@ -532,7 +567,11 @@ function stepDetail(e) {
       (d.removed || []).length ? [h('div', { class: 'label' }, 'Removed:'), h('ul', null, d.removed.map((r) => h('li', null, r.text, h('div', { class: 'muted' }, r.reason))))] : null];
     case 'answer': return [pre(d.answer),
       d.claims.length ? table(['claim', 'cites'], d.claims.map((c) => [c.text, h('div', null, c.turn_ids.map((t) => turnChip(t)))])) : null,
-      d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null];
+      d.removed.length ? table(['removed', 'reason'], d.removed.map((c) => [c.text, c.reason])) : null,
+      d.meter ? [h('div', { class: 'label' }, 'Calls and tokens for this answer:'), meterView(d.meter)] : null];
+    case 'meter': return meterView(d);
+    case 'saver': return kv([['mode', d.mode], ['decision', d.reason], ['not saved yet', `${plural(d.unsaved_exchanges, 'exchange')}, ~${d.unsaved_tokens} tokens`],
+      ['save job', d.job_id]]);
     case 'logged': return kv([['turn', d.turn_id], ['answer record', d.answer_id], ['layer', d.layer]]);
     case 'schedule': return [kv([['policy', d.policy], ['threshold', d.threshold], ['decision', d.reason]]),
       d.signals ? table(['signal', 'value'], Object.entries(d.signals).filter(([k]) => k !== 'user_id').map(([k, v]) => [k.replaceAll('_', ' '), v])) : null];
@@ -542,7 +581,8 @@ function stepDetail(e) {
       d.rejected.length ? [h('div', { class: 'label' }, 'Rejected by staging (plain code):'), table(['reason', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || '']))] : null];
     case 'verify_notes': return table(['note', 'text', 'verdict'], d.notes.map((n) => [noteChip(n.note_id), n.text,
       n.error ? h('span', { class: 'tag bad' }, n.error) : [h('span', { class: `tag ${n.verdict === 'supported' ? 'good' : 'bad'}` }, n.verdict), n.corrected_text ? ` → ${n.corrected_text}` : '']]));
-    case 'verify': case 'pages': case 'skills': case 'core': return [kv([['changes', JSON.stringify(d.changes)], ['errors', (d.errors || []).join('; ')]]),
+    case 'links': return `${plural(d.links.length, 'episode')}: ` + countBy(d.links, (l) => l.link);
+    case 'verify': case 'storylines': case 'pages': case 'skills': case 'core': return [kv([['changes', JSON.stringify(d.changes)], ['errors', (d.errors || []).join('; ')]]),
       (d.rejected || []).length ? table(['rejected', 'op', 'text'], d.rejected.map((r) => [r.reason, r.op || '', r.text || ''])) : null,
       d.body ? [h('div', { class: 'label' }, `Injected context v${d.version}:`), pre(d.body)] : null];
     case 'light_done': case 'deep_done': return pre(JSON.stringify(d.stats, null, 2));
@@ -712,14 +752,39 @@ function updateChatTitle() {
 const kTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /** Context usage of the open session, like the context indicator in Claude's apps. */
-function showContext(ctx) {
+/* Idle notice: after the provider's prompt cache has likely expired (no message for its lifetime),
+   the next message re-sends the whole prefix (instructions, skills, injected context, session) at full price. */
+let idleCache = null;
+
+function fmtIdle(seconds) {
+  const m = Math.floor(seconds / 60), hrs = Math.floor(m / 60), days = Math.floor(hrs / 24);
+  return days ? `${days}d ${hrs % 24}h` : hrs ? `${hrs}h ${m % 60}m` : `${m}m`;
+}
+
+function renderIdle() {
+  const el = $('#idle-notice');
+  if (!el) return;
+  const c = idleCache;
+  const idle = c && c.idle_seconds != null ? c.idle_seconds + (Date.now() - c.fetchedAt) / 1000 : null;
+  if (!state.session || idle == null || idle < c.ttl_seconds) { el.hidden = true; return; }
+  el.replaceChildren(icon('info'), `Idle ${fmtIdle(idle)}. The prompt cache has likely expired, so your next message will re-cache about ${kTokens(c.prefix_tokens)} tokens.`);
+  el.title = `Cached prompt prefixes live about ${Math.round(c.ttl_seconds / 60)} minutes unused (AGENT_MEMORY_CACHE_TTL_SECONDS). Instructions, skills, injected context and this chat are sent again at the full input price, then cached again.`;
+  el.hidden = false;
+}
+setInterval(() => { renderIdle(); recheckPendingSave(); }, 30000);
+
+function showContext(ctx, cache) {
+  idleCache = cache ? { ...cache, fetchedAt: Date.now() } : null;
+  renderIdle();
   const meter = $('#context-meter');
   if (!ctx || !state.session) { meter.hidden = true; $('#compact').hidden = true; return; }
   const share = ctx.tokens / ctx.budget_tokens;
   meter.className = `ctx ${share > 0.8 ? 'high' : ''}`;
   meter.replaceChildren(h('span', { class: 'bar' }, h('div', { style: { width: `${Math.min(100, share * 100)}%` } })), `${kTok(ctx.tokens)} / ${kTok(ctx.budget_tokens)}`);
-  meter.title = `This session adds about ${ctx.tokens} tokens to the next prompt (${ctx.verbatim_turns} turns verbatim`
-    + (ctx.summarised_turns ? `, plus a summary of ${ctx.summarised_turns} earlier turns` : '') + `). Above ${ctx.budget_tokens}, older turns are compacted automatically.`;
+  const what = ctx.thread ? `The current topic (${ctx.thread})` : 'This session';
+  meter.title = `${what} adds about ${ctx.tokens} tokens to the next prompt (${ctx.verbatim_turns} turns verbatim`
+    + (ctx.summarised_turns ? `, plus a summary of ${ctx.summarised_turns} earlier turns` : '') + `). Above ${ctx.budget_tokens}, older turns are compacted automatically`
+    + (ctx.thread ? '; each topic of this chat is compacted on its own.' : '.');
   meter.hidden = false;
   $('#compact').hidden = ctx.verbatim_turns <= 2;
   $('#composer-hint').textContent = share > 0.8 ? 'Context almost full: older turns will be compacted on the next message.' : '';
@@ -737,9 +802,18 @@ async function compactNow() {
 
 /** Where the summary takes over, like Claude's "conversation compacted" marker. */
 function compactionDivider(c) {
-  return h('div', { class: 'compact-divider' },
-    h('div', { class: 'line' }, icon('compress'), `Conversation compacted · ${plural(c.summarised_turn_ids.length, 'earlier turn')} summarised (v${c.version})`),
-    h('details', null, h('summary', null, 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
+  const what = c.thread ? `Topic ${c.thread} compacted` : 'Conversation compacted';
+  return h('div', { class: 'compact-divider', 'data-thread': c.thread || null },
+    h('div', { class: 'line' }, icon('compress'), `${what} · ${plural(c.summarised_turn_ids.length, 'earlier turn')} summarised (v${c.version})`),
+    h('details', null, h('summary', null, c.thread
+      ? `When this topic is current, the model sees this summary instead of its turns above. They stay in the transcript and stay citable.`
+      : 'The model now sees this summary instead of the turns above. They stay in the transcript and stay citable.'), pre(c.summary)));
+}
+
+/* Where a chat moves to another topic thread: "New topic" or "Back to" an earlier one. */
+function topicDivider(id, title, back) {
+  return h('div', { class: 'topic-divider', 'data-thread': id },
+    h('div', { class: 'line' }, `${back ? 'Back to' : 'New topic'} ${id}${title ? ` · ${title}` : ''}`));
 }
 
 function renderHero() {
@@ -753,7 +827,7 @@ function renderHero() {
       ['I prefer morning meetings, before 11am.', 'tell it something to remember'], ['What should I keep in mind this week?', 'plans and commitments']];
   $('#messages').replaceChildren(h('div', { class: 'hero' },
     h('h2', null, sample ? 'Ask Kalki\'s agent anything' : 'What can I help with?'),
-    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, open the guided demo and load them first.' : 'Answers come from your memory, with citations to the exact source. Everything you say is remembered as you go; use + to add notes or documents.'),
+    h('p', null, sample ? 'Demo profile: Kalki\'s sample conversations. If memory is empty, open the guided demo and load them first.' : 'Answers come from your memory, with citations to the exact source. What you say is saved to memory in batches (or ask it to remember something right away); use + to add notes or documents.'),
     h('div', { class: 'suggestions' }, ideas.map(([q, hint]) => h('button', { class: 'suggestion', onclick: () => { $('#message-input').value = q; send(); } }, h('b', null, q), h('span', null, hint)))),
     sample ? h('button', { class: 'demo-card', onclick: () => setView('demo') }, icon('spark'),
       h('span', null, h('b', null, 'Guided demo. '), 'Load the sample conversations (or your own), build memory, and watch ten steps run through the pipeline.')) : null));
@@ -772,15 +846,24 @@ async function openChat(id) {
     const [s, answers] = await Promise.all([api(userPath(`/sessions/${enc(id)}`)), api(userPath('/answers?limit=500'))]);
     const answerFor = Object.fromEntries(answers.items.filter((a) => a.turn_id).map((a) => [a.turn_id, a.id]));
     box.replaceChildren();
-    showContext(s.context);
-    const lastSummarised = s.compaction ? s.compaction.summarised_turn_ids.at(-1) : null;
+    showContext(s.context, s.cache);
+    const summaries = s.compactions?.length ? s.compactions : s.compaction ? [s.compaction] : [];  // one per topic thread
+    const dividerAfter = Object.fromEntries(summaries.map((c) => [c.summarised_turn_ids.at(-1), c]));
     const hydrate = [];
     let lastUser = null;
+    const threadOf = {};
+    const titles = {};
+    for (const th of s.threads || []) { titles[th.id] = th.title; for (const id of th.turn_ids) threadOf[id] = th.id; }
+    const seen = new Set();
+    let thread = null;
     for (const t of s.transcript) {
       if (t.role === 'user') {
+        const here = threadOf[t.id];
+        if ((s.threads || []).length > 1 && here && thread && here !== thread) box.append(topicDivider(here, titles[here], seen.has(here)));
+        if (here) { seen.add(here); thread = here; }
         box.append(userTurn(t.content));
         lastUser = t.id;
-        if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
+        if (dividerAfter[t.id]) box.append(compactionDivider(dividerAfter[t.id]));
         continue;
       }
       const answerId = lastUser && answerFor[lastUser];
@@ -788,13 +871,15 @@ async function openChat(id) {
       box.append(bot.el);
       if (answerId) hydrate.push([bot, answerId]);
       lastUser = null;
-      if (t.id === lastSummarised) box.append(compactionDivider(s.compaction));
+      if (dividerAfter[t.id]) box.append(compactionDivider(dividerAfter[t.id]));
     }
     if (!s.transcript.length) box.append(h('p', { class: 'muted', style: { textAlign: 'center', marginTop: '20vh' } }, 'Empty chat. Say something.'));
     box.scrollTop = box.scrollHeight;
     for (const [bot, answerId] of hydrate) {  // citations and pipelines of past answers, loaded after the text
       try { bot.fill(fromTrace(await api(userPath(`/answers/${enc(answerId)}`)))); } catch { /* the plain text stays */ }
     }
+    const tools = [...box.querySelectorAll('.bot-tools')].at(-1);
+    if (s.memory && state.session === id) memoryAfterReply(s.memory, tools);  // not saved yet, or a save running
   } catch (err) { box.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
 
@@ -819,7 +904,8 @@ async function openDocument(summary) {
 
 function fromTrace(t) {
   return { id: t.id, answer: t.answer, abstained: !!t.record?.abstained, claims: t.claims.map((c) => ({ text: c.text, turn_ids: c.turn_ids })),
-    removed: t.removed, sources: Object.fromEntries(t.claims.flatMap((c) => c.sources.map((s) => [s.id, s]))), pipeline: t.pipeline };
+    removed: t.removed, sources: Object.fromEntries(t.claims.flatMap((c) => c.sources.map((s) => [s.id, s]))), pipeline: t.pipeline,
+    meter: t.record?.meter };
 }
 
 function userTurn(text) {
@@ -853,6 +939,7 @@ function answerView(a, user = state.user) {
   for (const c of a.claims || []) c.turn_ids.forEach(num);
   const sources = h('div', { class: 'sources', hidden: true });
   const removed = h('div', { class: 'removed-list', hidden: true }, (a.removed || []).map((c) => h('div', { class: 'removed-item' }, h('s', null, c.text), h('span', { class: 'why' }, c.reason || 'no supporting turn'))));
+  const cost = a.meter?.requests != null ? h('div', { class: 'meter-list', hidden: true }, meterView(a.meter)) : null;
   const loadSources = async () => {
     if (sources.dataset.loaded) return;
     sources.dataset.loaded = '1';
@@ -880,8 +967,10 @@ function answerView(a, user = state.user) {
       refs.length ? h('button', { class: 'pill', onclick: () => { sources.hidden = !sources.hidden; loadSources(); } }, icon('book'), plural(refs.length, 'source')) : null,
       (a.removed || []).length ? h('button', { class: 'pill bad', onclick: () => { removed.hidden = !removed.hidden; } }, `${a.removed.length} removed by provenance check`) : null,
       h('button', { class: 'pill', onclick: showPipeline, title: 'Every step this answer went through' }, icon('flow'), 'Pipeline'),
+      cost ? h('button', { class: 'pill meter-pill', title: 'Model calls and tokens for this answer (what you waited for). Click for each step.',
+        onclick: () => { cost.hidden = !cost.hidden; } }, icon('chart'), meterText(a.meter)) : null,
       h('button', { class: 'pill', title: 'Copy', 'aria-label': 'Copy answer', onclick: () => { navigator.clipboard?.writeText(a.answer); toast('Copied'); } }, icon('copy'))),
-    sources, removed];
+    sources, removed, cost];
 }
 
 function newChat() {
@@ -925,9 +1014,16 @@ async function send(event) {
     });
     drawerTimeline.finish('done');
     bot.fill({ ...result.answer, pipeline: drawerTimeline.events.slice() });
-    rememberAfterReply(state.session, bot.el.querySelector('.bot-tools'));
+    memoryAfterReply(result.memory, bot.el.querySelector('.bot-tools'));
     const detail = await api(userPath(`/sessions/${enc(state.session)}`));
-    showContext(detail.context);
+    showContext(detail.context, detail.cache);
+    const th = result.thread;
+    const now = th && (th.label?.thread || th.thread);
+    if (th && th.previous && now && now !== th.previous) {
+      const title = (detail.threads || []).find((x) => x.id === now)?.title;
+      const back = th.label?.moved ? th.label.change === 'return' : th.decision === 'return';
+      box.insertBefore(topicDivider(now, title, back), bot.el.previousElementSibling);
+    }
     if (result.compaction?.compacted_now) {
       box.insertBefore(compactionDivider(detail.compaction), box.lastElementChild.previousElementSibling);
       toast('The session was compacted: older turns are now a cited summary.');
@@ -943,9 +1039,58 @@ async function send(event) {
   }
 }
 
-/* Memory updates after every reply: the scheduler runs the light pass on what was just said
-   (and the deep pass when due), one update at a time, in the background. */
+/* Saving to memory is batched by the server's memory saver: after a reply the chat shows what is
+   not saved yet (with Save now), or the background save the reply started. "Save now" and the demo
+   profile run the light pass right away (and the deep pass when due), one update at a time. */
 let memoryQueue = Promise.resolve();
+
+function costText(meter) {
+  const spent = (meter?.input_tokens || 0) + (meter?.output_tokens || 0);
+  return meter?.requests ? ` · ${plural(meter.requests, 'call')}${spent ? `, ${kTokens(spent)} tokens` : ''}` : '';
+}
+
+/* A chat left idle is saved by the server's sweep: once that time has passed, ask the server
+   again, so "not saved yet" turns into the save's result without a reload. */
+let pendingRecheck = null;
+
+async function recheckPendingSave() {
+  const p = pendingRecheck;
+  if (!p || Date.now() < p.at) return;
+  pendingRecheck = null;
+  if (state.session !== p.sessionId || !p.where.isConnected) return;
+  try { memoryAfterReply((await api(userPath(`/sessions/${enc(p.sessionId)}`))).memory, p.where, p.sessionId); } catch { /* the pill stays */ }
+}
+
+function memoryAfterReply(mem, where, sessionId = state.session) {
+  pendingRecheck = null;
+  if (!mem || !where) return;
+  for (const old of document.querySelectorAll('#messages .mem-pending')) old.remove();  // only the latest reply says what is pending
+  if (mem.saving && mem.job_id) { watchSave(mem.job_id, where); return; }
+  if (!mem.unsaved_turns) return;
+  const pending = h('span', { class: 'pill mem-pending', title: mem.reason || 'Saved to memory in a batch: after 8 exchanges, when the chat goes idle, or when you move to another chat.' },
+    icon('brain'), `${plural(mem.unsaved_exchanges, 'exchange')} not saved to memory yet`);
+  const now = h('button', { class: 'pill mem-pending save-now', title: 'Save this chat to memory now (one model call)',
+    onclick: () => { pending.remove(); now.remove(); rememberAfterReply(sessionId, where); } }, 'Save now');
+  where.append(pending, now);
+  if (mem.idle_save_in_seconds != null) pendingRecheck = { sessionId, where, at: Date.now() + (mem.idle_save_in_seconds + 5) * 1000 };
+}
+
+async function watchSave(jobId, where) {
+  const pill = h('span', { class: 'pill mem', title: 'This chat is being saved to memory in the background' }, h('span', { class: 'spinner' }), 'Saving to memory…');
+  where.append(pill);
+  for (let i = 0; i < 600; i += 1) {
+    await sleep(1500);
+    let job;
+    try { job = await api(`/jobs/${enc(jobId)}`); } catch { break; }
+    if (job.status === 'succeeded') {
+      pill.replaceChildren(icon('brain'), memoryLine(job.result.runs) + costText(job.result.meter));
+      pill.title = `Saved in the background${job.result.meter ? ` (${meterText(job.result.meter)})` : ''}.`;
+      return;
+    }
+    if (job.status === 'failed') { pill.replaceChildren(icon('alert'), 'Memory update failed'); pill.title = job.error || ''; return; }
+  }
+  pill.replaceChildren(icon('alert'), 'Memory update: no result yet');
+}
 
 function memoryLine(runs) {
   const t = { added: 0, superseded: 0, confirmed: 0, retracted: 0, conflicts: 0, relations: 0 };
@@ -963,8 +1108,9 @@ function rememberAfterReply(sessionId, where, user = state.user) {
     const events = [];
     try {
       const r = await streamPost(userPath(`/sessions/${enc(sessionId)}/end/stream`, user), { dream: 'auto' }, (e) => events.push(e));
-      pill.replaceChildren(icon('brain'), memoryLine(r.runs));
-      pill.title = 'What memory learned from this exchange. Click to see the dreaming pipeline.';
+      const cost = costText(r.meter);
+      pill.replaceChildren(icon('brain'), memoryLine(r.runs) + cost);
+      pill.title = `What memory learned from this exchange${cost ? `, and what the update cost (${meterText(r.meter)})` : ''}. Click to see the dreaming pipeline.`;
       pill.onclick = () => { setDrawer(true); $('#pipeline-title').textContent = 'Memory update'; drawerTimeline.showAll(events, 'memory updated'); };
     } catch (err) {
       pill.replaceChildren(icon('alert'), 'Memory update failed');
@@ -1330,7 +1476,7 @@ async function runDemoStep(i) {
 
 async function renderMemory() {
   const page = $('#view-memory');
-  const tabs = [['core', 'Injected context'], ['notes', 'Notes'], ['graph', 'Graph'], ['pages', 'Pages'], ['skills', 'Skills']];
+  const tabs = [['core', 'Injected context'], ['notes', 'Notes'], ['graph', 'Graph'], ['pages', 'Pages'], ['storylines', 'Storylines'], ['skills', 'Skills']];
   const body = h('div', null, h('p', { class: 'muted' }, 'Loading…'));
   const stats = h('span', { class: 'muted small' });
   page.replaceChildren(h('div', { class: 'page-inner' },
@@ -1340,7 +1486,7 @@ async function renderMemory() {
   try {
     const s = await api(userPath('/stats'));
     stats.textContent = `${plural(s.sessions, 'session')} · ${plural(s.turns, 'turn')} · ${plural(s.notes, 'note')} · ${plural(s.pages, 'page')} · ${plural(s.answers, 'answer')}`;
-    const view = { core: memCore, notes: memNotes, graph: memGraph, pages: memPages, skills: memSkills }[state.memTab];
+    const view = { core: memCore, notes: memNotes, graph: memGraph, pages: memPages, storylines: memStorylines, skills: memSkills }[state.memTab];
     body.replaceChildren(...nodes(await view()));
   } catch (err) { body.replaceChildren(h('p', { class: 'muted' }, err.message)); }
 }
@@ -1438,6 +1584,24 @@ async function memPages() {
     h('div', { style: { whiteSpace: 'pre-wrap', marginTop: '8px' } }, linkNotes(p.body))));
 }
 
+/* Episodes (one per topic of a session) linked across sessions into storylines by the deep pass. */
+async function memStorylines() {
+  const d = await api(userPath('/storylines'));
+  const episode = (e) => h('li', { class: 'episode', 'data-episode': e.id },
+    h('span', { class: 'mono muted' }, `${(e.date || '').slice(0, 10) || 'undated'} · ${e.id} `), e.title || '(untitled)',
+    h('span', { class: 'muted small' }, ` · ${e.session_id} ${e.thread} · `), e.note_ids.length ? e.note_ids.map((id) => noteChip(id)) : h('span', { class: 'muted small' }, 'no notes'));
+  if (!d.storylines.length && !d.unlinked.length) {
+    return h('div', { class: 'card' }, h('p', { class: 'muted' }, 'No episodes yet. The light pass records one per topic of each chat (in the same call that extracts notes); the deep pass links episodes on the same topic across chats into storylines.'));
+  }
+  return [h('p', { class: 'muted' }, 'Each topic of a chat is an episode, named by the light pass. The deep pass links episodes on the same topic across chats by embedding similarity (no model call), so a topic that comes back reads as one story on its wiki page.'),
+    ...d.storylines.map((st) => h('div', { class: 'card storyline', 'data-storyline': st.id },
+      h('h3', null, `${st.id} · ${st.title}`, ' ', h('span', { class: 'tag' }, plural(st.episodes.length, 'episode'))),
+      st.entities.length ? h('div', { class: 'muted small' }, `entities: ${st.entities.join(', ')}`) : null,
+      h('ul', { class: 'episodes' }, st.episodes.map(episode)))),
+    d.unlinked.length ? h('div', { class: 'card' }, h('h3', null, 'Not in a storyline'),
+      h('p', { class: 'muted small' }, 'Linked by the next deep pass, or nothing from them was remembered.'), h('ul', { class: 'episodes' }, d.unlinked.map(episode))) : null];
+}
+
 function linkNotes(text) {
   const out = [];
   let last = 0;
@@ -1469,6 +1633,22 @@ async function memSkills() {
 
 /* ================================================================== dreaming page */
 
+/* A scheduled deep pass sent to the Batch API (AGENT_MEMORY_DEEP_BATCH_API): waiting, or the latest outcome. */
+function batchNote(d) {
+  const latest = (d.batches || [])[0];
+  if (!d.batch_api && !latest) return '';
+  if (latest && latest.status === 'submitted') {
+    return h('p', { class: 'small batch-note', 'data-batch': latest.status },
+      h('span', { class: 'tag warn' }, 'waiting'), ` Deep pass sent to the Batch API ${fmtTime(latest.submitted_at)}: `
+      + `${plural(latest.notes, 'note')} to verify at batch price. It finishes when the results are back (within 24 h)`
+      + (latest.checked_at ? `; last checked ${fmtTime(latest.checked_at)} (${latest.detail || 'pending'}).` : '.'));
+  }
+  const last = latest ? ` Last batch: ${latest.status}${latest.finished_at ? ' ' + fmtTime(latest.finished_at) : ''}`
+    + (latest.status === 'failed' && latest.detail ? ` (${latest.detail})` : '') + '.' : '';
+  return h('p', { class: 'muted small batch-note', 'data-batch': latest ? latest.status : 'none' },
+    'Scheduled deep passes verify notes through the Batch API (about half price, results within 24 h).' + last);
+}
+
 async function renderDreaming() {
   const page = $('#view-dreaming');
   const pipeEl = h('div', { class: 'pipe' });
@@ -1488,7 +1668,8 @@ async function renderDreaming() {
         h('p', { class: 'muted small' }, `If a session ended now: light ${d.next_decision.light ? 'yes' : 'no'}, deep ${d.next_decision.deep ? 'yes' : 'no'} (${d.next_decision.reason}).`),
         d.estimate ? h('p', { class: 'muted small' }, `Running both passes now would send about ${d.estimate.input_tokens.toLocaleString()} input tokens`
           + ` (${plural(d.estimate.light.sessions, 'session')} to extract, ${plural(d.estimate.deep.notes_to_verify, 'note')} to verify, ${plural(d.estimate.deep.pages_to_rebuild, 'page')} to rebuild; outputs extra). `
-          + (d.estimate.token_budget_per_pass ? `Budget: ${d.estimate.token_budget_per_pass.toLocaleString()} tokens per pass.` : 'No token budget set.')) : ''));
+          + (d.estimate.token_budget_per_pass ? `Budget: ${d.estimate.token_budget_per_pass.toLocaleString()} tokens per pass.` : 'No token budget set.')) : '',
+        batchNote(d)));
       history.replaceChildren(d.runs.length ? table(['run', 'finished', 'result'], d.runs.map((r) => [h('span', { class: 'mono' }, r.id), r.finished_at ? fmtTime(r.finished_at) : h('span', { class: 'tag warn' }, 'interrupted'), statsLine(r.stats)]))
         : h('p', { class: 'muted' }, 'No runs yet.'));
     } catch (err) { schedCard.replaceChildren(h('p', { class: 'muted' }, err.message)); }

@@ -16,6 +16,8 @@ from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..streaming import SSE_RESPONSES, stream
 from ..schemas import (
+    CacheState,
+    ThreadState,
     CompactRequest,
     CompactResult,
     DreamResult,
@@ -33,7 +35,8 @@ from ..schemas import (
     SessionList,
     SessionSummary,
 )
-from .common import answer_out, compaction_state, context_state, require_session, session_summary
+from .common import (answer_out, compaction_state, context_state, current_thread, require_session, session_summary,
+                     thread_compactions)
 from .dreaming import dream_work
 
 router = APIRouter(tags=["sessions"])
@@ -85,12 +88,24 @@ def list_sessions(user_id: str, system: System, limit: Annotated[int, Query(ge=1
 
 @router.get("/users/{user_id}/sessions/{session_id}", response_model=SessionDetail,
             summary="A session's transcript and compaction state")
-def get_session(user_id: str, session_id: str, system: System) -> SessionDetail:
+def get_session(user_id: str, session_id: str, system: System, runtime: RuntimeDep) -> SessionDetail:
     session = require_session(system, user_id, session_id)
     turns = system.store.transcripts.session_turns(session_id)
     summary = session_summary(system, session)
-    return SessionDetail(**summary.model_dump(), transcript=turns, compaction=compaction_state(system, session_id),
-                         context=context_state(system, session_id))
+    context = context_state(system, session_id)
+    memory = runtime.saves.state(system, user_id, session_id)
+    of_turn = system.store.threads.of_turns(session_id, turns)
+    threads = [ThreadState(id=t.label, title=t.title, turn_ids=[i for i, n in of_turn.items() if n == t.num])
+               for t in system.store.threads.for_session(session_id)]
+    return SessionDetail(**summary.model_dump(), transcript=turns, threads=threads, compaction=compaction_state(system, session_id),
+                         compactions=thread_compactions(system, session_id), context=context, memory=memory, cache=cache_state(system, user_id, memory["last_turn_at"], context.tokens))
+
+
+def cache_state(system: MemorySystem, user_id: str, last_turn_at: str | None, session_tokens: int) -> CacheState:
+    ttl = system.settings.cache_ttl_seconds
+    idle = int((datetime.now(timezone.utc) - datetime.fromisoformat(last_turn_at)).total_seconds()) if last_turn_at else None
+    return CacheState(idle_seconds=idle, ttl_seconds=ttl, likely_expired=idle is not None and idle >= ttl,
+                      prefix_tokens=system.agent.cached_prefix_tokens(user_id, session_tokens))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/compact", response_model=CompactResult,
@@ -98,27 +113,29 @@ def get_session(user_id: str, session_id: str, system: System) -> SessionDetail:
 def compact_session(user_id: str, session_id: str, system: System, body: CompactRequest | None = None) -> CompactResult:
     """Folds everything but the last `keep_turns` turns into the session's cited running summary,
     whatever the budget. Long sessions are compacted automatically; this does it on request.
-    The turns stay in the transcript and stay citable."""
+    The turns stay in the transcript and stay citable. In a chat with several topic threads,
+    this compacts the current thread (the latest turn's); each thread has its own summary."""
     require_session(system, user_id, session_id)
     keep = (body or CompactRequest()).keep_turns
-    turns = system.store.transcripts.session_turns(session_id)
-    before = system.store.compactions.latest(session_id)
+    num, turns = current_thread(system, session_id)
+    before = system.store.compactions.latest(session_id, num)
     upto = before.upto_idx if before else -1
     pending = [t for t in turns if t.idx > upto]
     if len(pending) <= keep:
         return CompactResult(compacted=False, detail=f"nothing to compact: {len(pending)} turns since the last summary, {keep} kept verbatim",
                              compaction=compaction_state(system, session_id), context=context_state(system, session_id))
-    result = system.agent.compactor.compact_now(session_id, turns, keep)
+    result = system.agent.compactor.compact_now(session_id, turns, keep, thread=num)
     return CompactResult(compacted=result.compacted_now, detail=result.note or f"summary v{result.version} now stands in for {len(result.summary_turn_ids)} turns",
                          compaction=compaction_state(system, session_id), context=context_state(system, session_id))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/messages", response_model=MessageResult,
              summary="Send a message in a live session")
-def send_message(user_id: str, session_id: str, body: MessageCreate, system: System) -> MessageResult:
+def send_message(user_id: str, session_id: str, body: MessageCreate, system: System, runtime: RuntimeDep) -> MessageResult:
     """Logs the user's turn, answers it from memory (with claim-level citations and
-    in-session compaction when the session is long), and logs the reply."""
-    return _send(system, require_session(system, user_id, session_id), body, None)
+    in-session compaction when the session is long), and logs the reply. Then the memory
+    saver decides whether to save this chat (or chats the user left) in the background."""
+    return _send(system, require_session(system, user_id, session_id), body, None, runtime)
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/messages/stream", response_class=StreamingResponse,
@@ -131,10 +148,10 @@ def send_message_stream(user_id: str, session_id: str, body: MessageCreate, syst
     structural and grounding checks, the answer, reply logged), then `done` with the
     `MessageResult`."""
     session = require_session(system, user_id, session_id)  # 404 before the stream starts
-    return stream(runtime, lambda sys_, trace: _send(sys_, session, body, trace).model_dump())
+    return stream(runtime, lambda sys_, trace: _send(sys_, session, body, trace, runtime).model_dump())
 
 
-def _send(system: MemorySystem, session: Session, body: MessageCreate, trace: Trace | None) -> MessageResult:
+def _send(system: MemorySystem, session: Session, body: MessageCreate, trace: Trace | None, runtime) -> MessageResult:
     history = system.store.transcripts.session_turns(session.id)
     user_turn = log_turn(system.store, session, "user", body.content)
     if trace is not None:
@@ -145,8 +162,12 @@ def _send(system: MemorySystem, session: Session, body: MessageCreate, trace: Tr
     if trace is not None:
         trace.emit("logged", "Reply logged", turn_id=reply.id, answer_id=answer.id, layer="transcripts (append-only)")
     record = system.store.answers.get(answer.id) if answer.id else None
+    memory = runtime.saves.after_reply(system, session.user_id, session.id)
+    if trace is not None:
+        trace.emit("saver", "Memory saver", **memory)
     return MessageResult(user_turn_id=user_turn.id, reply_turn_id=reply.id, answer=answer_out(answer),
-                         compaction=(record or {}).get("compaction") or {})
+                         compaction=(record or {}).get("compaction") or {}, memory=memory,
+                         thread=(record or {}).get("thread"))
 
 
 @router.post("/users/{user_id}/sessions/{session_id}/end", response_model=DreamResult | Job,

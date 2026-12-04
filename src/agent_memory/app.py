@@ -39,7 +39,7 @@ from .llm import LLM, make_llm
 from .retrieval import Retriever
 from .storage import MemoryStore
 from .domain import Answer, Skill
-from .tracing import Trace
+from .tracing import NULL, Trace
 
 T = TypeVar("T")
 _UNSET = object()
@@ -88,7 +88,8 @@ class MemorySystem:
 
     @cached_property
     def dreamer(self) -> Dreamer:
-        return Dreamer(self.store, self.llm, self.settings, self.skill_gate if self.settings.skills else None)
+        return Dreamer(self.store, self.llm, self.settings, self.skill_gate if self.settings.skills else None,
+                       index=lambda: self.index)
 
     @cached_property
     def scheduler(self) -> DreamScheduler:
@@ -117,12 +118,20 @@ class MemorySystem:
         self.sync_index(user_id, trace)
         return runs
 
-    def end_session(self, user_id: str, trace: Trace | None = None) -> ScheduleOutcome:
-        """What to do when a session ends: the scheduler decides which passes run."""
-        outcome = self.scheduler.run(user_id, trace) if trace is not None else self.scheduler.run(user_id)
+    def end_session(self, user_id: str, trace: Trace | None = None, session_ids: list[str] | None = None) -> ScheduleOutcome:
+        """What to do when a session ends (or the memory saver saves a batch): the scheduler
+        decides which passes run. `session_ids` limits the light pass to those chats."""
+        outcome = self.scheduler.run(user_id, trace if trace is not None else NULL, session_ids)
         if outcome.runs:
             self.sync_index(user_id, trace)
         return outcome
+
+    def collect_batches(self, user_id: str, trace: Trace | None = None, min_interval: float = 0) -> list[DreamStats]:
+        """Finish scheduled deep passes whose Batch API results are back (see dreaming/deferred.py)."""
+        runs = self.scheduler.collect(user_id, trace if trace is not None else NULL, min_interval)
+        if runs:
+            self.sync_index(user_id, trace)
+        return runs
 
     def sync_index(self, user_id: str, trace: Trace | None = None) -> dict[str, int]:
         if self.index is None:

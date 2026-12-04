@@ -8,6 +8,8 @@ from fastapi import APIRouter, Response, status
 from fastapi.responses import StreamingResponse
 
 from ...app import MemorySystem
+from ...dreaming.saver import user_lock
+from ...meter import metered
 from ...tracing import Trace
 from ..deps import RuntimeDep, System
 from ..errors import NotFound
@@ -20,11 +22,11 @@ router = APIRouter(tags=["dreaming"])
 def dream_work(user_id: str, mode: str, trace: Trace | None = None,
                session_ids: list[str] | None = None) -> Callable[[MemorySystem], dict]:
     """One dreaming use case: `none`, `light`, `deep` (light then deep) or `auto` (the scheduler decides)."""
-    def work(system: MemorySystem) -> dict:
+    def run(system: MemorySystem) -> dict:
         if mode == "none":
             return {"user_id": user_id, "mode": "none", "decision": None, "runs": []}
         if mode == "auto":
-            outcome = system.end_session(user_id, trace)
+            outcome = system.end_session(user_id, trace, session_ids)
             return {"user_id": user_id, "mode": mode, "decision": outcome.as_dict(), "runs": [r.as_dict() for r in outcome.runs]}
         if mode == "light":
             runs = [system.dreamer.light_pass(user_id, session_ids, trace=trace)]
@@ -32,6 +34,25 @@ def dream_work(user_id: str, mode: str, trace: Trace | None = None,
         else:
             runs = system.dream(user_id, deep=True, trace=trace)
         return {"user_id": user_id, "mode": mode, "decision": None, "runs": [r.as_dict() for r in runs]}
+
+    def work(system: MemorySystem) -> dict:
+        # one save per user at a time (a background save and "save now" would read the same turns)
+        with user_lock(user_id), metered() as meter:  # the whole memory update: passes and the vector index
+            out = run(system)
+        out["meter"] = meter.summary()
+        if trace is not None:
+            trace.emit("meter", "Calls and tokens", **out["meter"])
+        return out
+    return work
+
+
+def collect_work(user_id: str, min_interval: float = 0) -> Callable[[MemorySystem], dict]:
+    """Finish the user's scheduled deep passes whose Batch API results are back."""
+    def work(system: MemorySystem) -> dict:
+        with user_lock(user_id), metered() as meter:
+            runs = system.collect_batches(user_id, min_interval=min_interval)
+        return {"user_id": user_id, "mode": "collect", "decision": None, "runs": [r.as_dict() for r in runs],
+                "meter": meter.summary()}
     return work
 
 
@@ -71,7 +92,9 @@ def dream_runs(user_id: str, system: System) -> DreamRuns:
                      threshold=scheduler.threshold(user_id), state=system.store.runs.scheduler_state(user_id),
                      signals={**signals.__dict__, "debt": round(signals.debt, 2)},
                      next_decision={"light": decision.light, "deep": decision.deep, "reason": decision.reason},
-                     estimate=system.dreamer.estimate(user_id))
+                     estimate=system.dreamer.estimate(user_id),
+                     batches=[b.as_dict() for b in system.store.batches.for_user(user_id)],
+                     batch_api=system.settings.deep_batch_api)
 
 
 @router.get("/jobs/{job_id}", response_model=Job, summary="Background job status")
